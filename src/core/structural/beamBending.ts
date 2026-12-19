@@ -1,0 +1,433 @@
+import type { ConcreteClassId, RebarGradeId } from '../field/rebar';
+import { REBAR_DIAMETERS_MM, REBAR_GRADE_PARAMS, getRebarSectionSpec } from '../field/rebar';
+
+export type BeamSupportKind = 'pinned-pinned' | 'cantilever' | 'fixed-pinned' | 'fixed-fixed';
+
+export interface BeamPointLoad {
+  id: string;
+  positionM: number;
+  forceKN: number;
+}
+
+export type SteelProfileFamily = 'i-beam' | 'channel' | 'tube' | 'angle';
+
+export interface SteelIBeamProfile {
+  id: string;
+  family?: SteelProfileFamily;
+  name: string;
+  hMm: number;
+  bMm: number;
+  areaCm2: number;
+  ixCm4: number;
+  wxCm3: number;
+  massKgPerM: number;
+}
+
+/** Справочный сортамент стальных двутавров (СТО АСЧМ 20-93 / ГОСТ Р 57837). */
+export const STEEL_IBEAM_CATALOG: readonly SteelIBeamProfile[] = [
+  { id: '16B1', family: 'i-beam', name: '16Б1', hMm: 157, bMm: 82, areaCm2: 16.2, ixCm4: 689, wxCm3: 87.8, massKgPerM: 12.7 },
+  { id: '18B1', family: 'i-beam', name: '18Б1', hMm: 177, bMm: 91, areaCm2: 19.6, ixCm4: 1063, wxCm3: 120.1, massKgPerM: 15.4 },
+  { id: '20B1', family: 'i-beam', name: '20Б1', hMm: 199, bMm: 99, areaCm2: 26.8, ixCm4: 1844, wxCm3: 185.3, massKgPerM: 21.0 },
+  { id: '25B1', family: 'i-beam', name: '25Б1', hMm: 248, bMm: 124, areaCm2: 32.7, ixCm4: 3541, wxCm3: 285.5, massKgPerM: 25.7 },
+  { id: '30B1', family: 'i-beam', name: '30Б1', hMm: 296, bMm: 149, areaCm2: 42.0, ixCm4: 6320, wxCm3: 427.0, massKgPerM: 32.9 },
+  { id: '35B1', family: 'i-beam', name: '35Б1', hMm: 346, bMm: 174, areaCm2: 53.3, ixCm4: 11120, wxCm3: 642.8, massKgPerM: 41.8 },
+  { id: '40B1', family: 'i-beam', name: '40Б1', hMm: 396, bMm: 199, areaCm2: 72.1, ixCm4: 20030, wxCm3: 1011.6, massKgPerM: 56.6 },
+  { id: '20SH1', family: 'i-beam', name: '20Ш1', hMm: 193, bMm: 150, areaCm2: 39.0, ixCm4: 2670, wxCm3: 276.7, massKgPerM: 30.6 },
+  { id: '25SH1', family: 'i-beam', name: '25Ш1', hMm: 244, bMm: 175, areaCm2: 56.2, ixCm4: 6046, wxCm3: 495.6, massKgPerM: 44.1 },
+  { id: '30SH1', family: 'i-beam', name: '30Ш1', hMm: 294, bMm: 200, areaCm2: 72.4, ixCm4: 11340, wxCm3: 771.4, massKgPerM: 56.8 },
+  { id: '20K1', family: 'i-beam', name: '20К1', hMm: 195, bMm: 200, areaCm2: 52.8, ixCm4: 3686, wxCm3: 378.1, massKgPerM: 41.5 },
+  { id: '25K1', family: 'i-beam', name: '25К1', hMm: 246, bMm: 249, areaCm2: 79.6, ixCm4: 8748, wxCm3: 711.2, massKgPerM: 62.5 },
+  { id: '30K1', family: 'i-beam', name: '30К1', hMm: 296, bMm: 299, areaCm2: 107.6, ixCm4: 17110, wxCm3: 1156.0, massKgPerM: 84.5 },
+];
+
+/** Справочный сортамент швеллеров (ГОСТ 8240-97, серия П). */
+export const STEEL_CHANNEL_CATALOG: readonly SteelIBeamProfile[] = [
+  { id: '10P', family: 'channel', name: 'Швеллер 10П', hMm: 100, bMm: 46, areaCm2: 10.9, ixCm4: 174, wxCm3: 34.8, massKgPerM: 8.59 },
+  { id: '12P', family: 'channel', name: 'Швеллер 12П', hMm: 120, bMm: 52, areaCm2: 13.3, ixCm4: 304, wxCm3: 50.6, massKgPerM: 10.4 },
+  { id: '14P', family: 'channel', name: 'Швеллер 14П', hMm: 140, bMm: 58, areaCm2: 15.6, ixCm4: 491, wxCm3: 70.2, massKgPerM: 12.3 },
+  { id: '16P', family: 'channel', name: 'Швеллер 16П', hMm: 160, bMm: 64, areaCm2: 18.1, ixCm4: 747, wxCm3: 93.4, massKgPerM: 14.2 },
+  { id: '18P', family: 'channel', name: 'Швеллер 18П', hMm: 180, bMm: 70, areaCm2: 20.7, ixCm4: 1090, wxCm3: 121.0, massKgPerM: 16.3 },
+  { id: '20P', family: 'channel', name: 'Швеллер 20П', hMm: 200, bMm: 76, areaCm2: 23.4, ixCm4: 1520, wxCm3: 152.0, massKgPerM: 18.4 },
+  { id: '24P', family: 'channel', name: 'Швеллер 24П', hMm: 240, bMm: 90, areaCm2: 30.6, ixCm4: 2900, wxCm3: 242.0, massKgPerM: 24.0 },
+  { id: '30P', family: 'channel', name: 'Швеллер 30П', hMm: 300, bMm: 100, areaCm2: 40.5, ixCm4: 5810, wxCm3: 387.0, massKgPerM: 31.8 },
+];
+
+/** Справочный сортамент гнутых замкнутых профильных труб (ГОСТ 30245). */
+export const STEEL_TUBE_CATALOG: readonly SteelIBeamProfile[] = [
+  { id: '80x80x4', family: 'tube', name: 'Труба 80×80×4', hMm: 80, bMm: 80, areaCm2: 11.9, ixCm4: 112, wxCm3: 28.1, massKgPerM: 9.31 },
+  { id: '100x100x4', family: 'tube', name: 'Труба 100×100×4', hMm: 100, bMm: 100, areaCm2: 15.1, ixCm4: 226, wxCm3: 45.3, massKgPerM: 11.8 },
+  { id: '120x120x5', family: 'tube', name: 'Труба 120×120×5', hMm: 120, bMm: 120, areaCm2: 22.4, ixCm4: 482, wxCm3: 80.3, massKgPerM: 17.6 },
+  { id: '160x120x5', family: 'tube', name: 'Труба 160×120×5', hMm: 160, bMm: 120, areaCm2: 26.4, ixCm4: 954, wxCm3: 119.0, massKgPerM: 20.7 },
+  { id: '200x160x6', family: 'tube', name: 'Труба 200×160×6', hMm: 200, bMm: 160, areaCm2: 40.3, ixCm4: 2305, wxCm3: 230.0, massKgPerM: 31.7 },
+];
+
+/** Справочный сортамент равнополочных уголков (ГОСТ 8509-93). */
+export const STEEL_ANGLE_CATALOG: readonly SteelIBeamProfile[] = [
+  { id: 'L50x5', family: 'angle', name: 'Уголок 50×50×5', hMm: 50, bMm: 50, areaCm2: 4.80, ixCm4: 11.2, wxCm3: 3.13, massKgPerM: 3.77 },
+  { id: 'L63x5', family: 'angle', name: 'Уголок 63×63×5', hMm: 63, bMm: 63, areaCm2: 6.13, ixCm4: 23.1, wxCm3: 5.08, massKgPerM: 4.81 },
+  { id: 'L75x6', family: 'angle', name: 'Уголок 75×75×6', hMm: 75, bMm: 75, areaCm2: 8.78, ixCm4: 46.6, wxCm3: 8.59, massKgPerM: 6.89 },
+  { id: 'L90x7', family: 'angle', name: 'Уголок 90×90×7', hMm: 90, bMm: 90, areaCm2: 12.3, ixCm4: 94.3, wxCm3: 14.5, massKgPerM: 9.64 },
+  { id: 'L100x8', family: 'angle', name: 'Уголок 100×100×8', hMm: 100, bMm: 100, areaCm2: 15.6, ixCm4: 147, wxCm3: 20.4, massKgPerM: 12.2 },
+  { id: 'L125x9', family: 'angle', name: 'Уголок 125×125×9', hMm: 125, bMm: 125, areaCm2: 22.0, ixCm4: 327, wxCm3: 36.2, massKgPerM: 17.3 },
+];
+
+export const ALL_STEEL_PROFILES_CATALOG: readonly SteelIBeamProfile[] = [
+  ...STEEL_IBEAM_CATALOG,
+  ...STEEL_CHANNEL_CATALOG,
+  ...STEEL_TUBE_CATALOG,
+  ...STEEL_ANGLE_CATALOG,
+];
+
+export interface BeamSamplePoint {
+  xM: number;
+  shearKN: number;
+  momentKNM: number;
+  deflectionMm: number;
+}
+
+export interface BeamBendingResult {
+  spanM: number;
+  supportKind: BeamSupportKind;
+  reactionLeftKN: number;
+  momentLeftKNM: number;
+  reactionRightKN: number;
+  momentRightKNM: number;
+  maxMomentPosKNM: number;
+  maxMomentNegKNM: number;
+  maxAbsMomentKNM: number;
+  maxAbsShearKN: number;
+  maxAbsDeflectionMm: number;
+  deflectionRatio: number | null;
+  maxStressMPa: number | null;
+  samples: BeamSamplePoint[];
+  warnings: string[];
+}
+
+export interface SteelProfileCheck {
+  profile: SteelIBeamProfile;
+  stressMPa: number;
+  stressRatio: number;
+  deflectionMm: number;
+  deflectionLimitMm: number;
+  passes: boolean;
+}
+
+export interface RcFlexuralResult {
+  effectiveDepthMm: number;
+  rbMPa: number;
+  rsMPa: number;
+  alphaM: number;
+  xi: number;
+  xiR: number;
+  overReinforced: boolean;
+  requiredAreaMm2: number;
+  minAreaMm2: number;
+  adoptedAreaMm2: number;
+  suggestions: Array<{ diameterMm: number; count: number; areaMm2: number }>;
+  warnings: string[];
+}
+
+/** Расчётные сопротивления сжатию бетона Rb (МПа) по СП 63.13330.2018 (табл. 6.8). */
+export const CONCRETE_RB_MPA: Record<ConcreteClassId, number> = {
+  B15: 8.5,
+  B20: 11.5,
+  B25: 14.5,
+  B30: 17.0,
+  B35: 19.5,
+  B40: 22.0,
+};
+
+function validatePositive(v: number, label: string) {
+  if (!Number.isFinite(v) || v <= 0) {
+    throw new RangeError(`${label}: значение должно быть конечным и больше нуля.`);
+  }
+}
+
+/** Аналитический расчёт однопролётной 2D-балки (M, Q, прогиб w) методом суперпозиции. */
+export function solveBeamBending(args: {
+  spanM: number;
+  supportKind: BeamSupportKind;
+  uniformLoadKNM: number;
+  pointLoads?: readonly BeamPointLoad[];
+  elasticModulusMPa: number;
+  inertiaM4: number;
+  sectionModulusM3?: number | null;
+  sampleCount?: number;
+}): BeamBendingResult {
+  const L = args.spanM;
+  validatePositive(L, 'Пролёт балки L, м');
+  validatePositive(args.elasticModulusMPa, 'Модуль упругости E, МПа');
+  validatePositive(args.inertiaM4, 'Момент инерции Ix, м⁴');
+  if (!Number.isFinite(args.uniformLoadKNM)) {
+    throw new RangeError('Распределённая нагрузка q должна быть конечным числом.');
+  }
+  const pointLoads = args.pointLoads ?? [];
+  for (const pl of pointLoads) {
+    if (!Number.isFinite(pl.positionM) || pl.positionM < 0 || pl.positionM > L) {
+      throw new RangeError(`Координата сосредоточенной силы (${pl.positionM} м) выходит за пределы пролёта [0; ${L}].`);
+    }
+    if (!Number.isFinite(pl.forceKN)) {
+      throw new RangeError('Сосредоточенная сила должна быть конечным числом.');
+    }
+  }
+
+  // EI in kN*m^2: 1 MPa = 1000 kN/m^2
+  const EI = args.elasticModulusMPa * 1000 * args.inertiaM4;
+  const q = args.uniformLoadKNM;
+
+  let reactionLeftKN = 0;
+  let reactionRightKN = 0;
+  let momentLeftKNM = 0;
+  let momentRightKNM = 0;
+
+  // Primary pinned-pinned reactions & end slopes (multiplied by EI)
+  let raPin = (q * L) / 2;
+  let rbPin = (q * L) / 2;
+  let alphaA = (q * L ** 3) / 24;
+  let alphaB = (q * L ** 3) / 24;
+
+  for (const pl of pointLoads) {
+    const a = pl.positionM;
+    const b = L - a;
+    const P = pl.forceKN;
+    raPin += (P * b) / L;
+    rbPin += (P * a) / L;
+    alphaA += (P * b * (L * L - b * b)) / (6 * L);
+    alphaB += (P * a * (L * L - a * a)) / (6 * L);
+  }
+
+  if (args.supportKind === 'cantilever') {
+    reactionLeftKN = q * L + pointLoads.reduce((s, p) => s + p.forceKN, 0);
+    reactionRightKN = 0;
+    momentLeftKNM = -(q * L * L) / 2 - pointLoads.reduce((s, p) => s + p.forceKN * p.positionM, 0);
+    momentRightKNM = 0;
+  } else if (args.supportKind === 'pinned-pinned') {
+    reactionLeftKN = raPin;
+    reactionRightKN = rbPin;
+    momentLeftKNM = 0;
+    momentRightKNM = 0;
+  } else if (args.supportKind === 'fixed-pinned') {
+    momentLeftKNM = -(3 / L) * alphaA;
+    momentRightKNM = 0;
+    reactionLeftKN = raPin - momentLeftKNM / L;
+    reactionRightKN = rbPin + momentLeftKNM / L;
+  } else {
+    momentLeftKNM = (2 / L) * (-2 * alphaA + alphaB);
+    momentRightKNM = (2 / L) * (alphaA - 2 * alphaB);
+    reactionLeftKN = raPin + (momentRightKNM - momentLeftKNM) / L;
+    reactionRightKN = rbPin - (momentRightKNM - momentLeftKNM) / L;
+  }
+
+  const evalAt = (x: number): BeamSamplePoint => {
+    if (args.supportKind === 'cantilever') {
+      let shearKN = q * (L - x);
+      let momentKNM = -(q * (L - x) ** 2) / 2;
+      let wM = ((q * x * x) / (24 * EI)) * (6 * L * L - 4 * L * x + x * x);
+      for (const pl of pointLoads) {
+        const a = pl.positionM;
+        const P = pl.forceKN;
+        if (x < a - 1e-12) {
+          shearKN += P;
+          momentKNM -= P * (a - x);
+          wM += ((P * x * x) / (6 * EI)) * (3 * a - x);
+        } else {
+          wM += ((P * a * a) / (6 * EI)) * (3 * x - a);
+        }
+      }
+      return { xM: x, shearKN, momentKNM, deflectionMm: wM * 1000 };
+    }
+
+    // Pinned-pinned primary + redundant moments M_A, M_B (positive = sagging)
+    let shearKN = raPin - q * x + (momentRightKNM - momentLeftKNM) / L;
+    let momentKNM =
+      raPin * x -
+      (q * x * x) / 2 +
+      momentLeftKNM * (1 - x / L) +
+      momentRightKNM * (x / L);
+    let wM =
+      ((q * x) / (24 * EI)) * (L ** 3 - 2 * L * x * x + x ** 3) +
+      (momentLeftKNM * x * (L - x) * (2 * L - x)) / (6 * L * EI) +
+      (momentRightKNM * (L - x) * x * (L + x)) / (6 * L * EI);
+
+    for (const pl of pointLoads) {
+      const a = pl.positionM;
+      const b = L - a;
+      const P = pl.forceKN;
+      if (x >= a - 1e-12) {
+        shearKN -= P;
+        momentKNM -= P * (x - a);
+        wM += ((P * b * x) / (6 * L * EI)) * (L * L - b * b - x * x) + (P * (x - a) ** 3) / (6 * EI);
+      } else {
+        wM += ((P * b * x) / (6 * L * EI)) * (L * L - b * b - x * x);
+      }
+    }
+    return { xM: x, shearKN, momentKNM, deflectionMm: wM * 1000 };
+  };
+
+  const steps = Math.max(40, args.sampleCount ?? 120);
+  const sampleCoords = new Set<number>();
+  for (let i = 0; i <= steps; i += 1) sampleCoords.add((L * i) / steps);
+  for (const pl of pointLoads) {
+    if (pl.positionM > 1e-9) sampleCoords.add(pl.positionM - 1e-7);
+    sampleCoords.add(pl.positionM);
+    if (pl.positionM < L - 1e-9) sampleCoords.add(pl.positionM + 1e-7);
+  }
+  const sortedX = [...sampleCoords].sort((a, b) => a - b);
+  const samples = sortedX.map(evalAt);
+
+  let maxMomentPosKNM = 0;
+  let maxMomentNegKNM = 0;
+  let maxAbsShearKN = 0;
+  let maxAbsDeflectionMm = 0;
+  for (const s of samples) {
+    if (s.momentKNM > maxMomentPosKNM) maxMomentPosKNM = s.momentKNM;
+    if (s.momentKNM < maxMomentNegKNM) maxMomentNegKNM = s.momentKNM;
+    maxAbsShearKN = Math.max(maxAbsShearKN, Math.abs(s.shearKN));
+    maxAbsDeflectionMm = Math.max(maxAbsDeflectionMm, Math.abs(s.deflectionMm));
+  }
+  const maxAbsMomentKNM = Math.max(Math.abs(maxMomentPosKNM), Math.abs(maxMomentNegKNM));
+  const deflectionRatio = maxAbsDeflectionMm > 1e-9 ? (L * 1000) / maxAbsDeflectionMm : null;
+  const maxStressMPa =
+    args.sectionModulusM3 && args.sectionModulusM3 > 0
+      ? (maxAbsMomentKNM / 1000) / args.sectionModulusM3
+      : null;
+
+  const warnings: string[] = [
+    'Расчёт выполнен по линейно-упругой теории Эйлера-Бернулли без учёта собственного веса балки (если он не включён в q) и потери устойчивости плоской формы изгиба.',
+  ];
+  if (deflectionRatio !== null && deflectionRatio < 200) {
+    warnings.push(`Относительный прогиб L/${Math.round(deflectionRatio)} превышает типичный предел L/200 (уточните предел по СП 20.13330, прил. Д).`);
+  }
+
+  return {
+    spanM: L,
+    supportKind: args.supportKind,
+    reactionLeftKN,
+    momentLeftKNM,
+    reactionRightKN,
+    momentRightKNM,
+    maxMomentPosKNM,
+    maxMomentNegKNM,
+    maxAbsMomentKNM,
+    maxAbsShearKN,
+    maxAbsDeflectionMm,
+    deflectionRatio,
+    maxStressMPa,
+    samples,
+    warnings,
+  };
+}
+
+/** Проверка балки по сортаменту стальных двутавров с заданным расчётным сопротивлением Ry и пределом прогиба L/k. */
+export function evaluateSteelIBeamCatalog(args: {
+  spanM: number;
+  supportKind: BeamSupportKind;
+  uniformLoadKNM: number;
+  pointLoads?: readonly BeamPointLoad[];
+  ryMPa: number;
+  deflectionLimitDenom?: number;
+  elasticModulusMPa?: number;
+  profiles?: readonly SteelIBeamProfile[];
+}): SteelProfileCheck[] {
+  validatePositive(args.ryMPa, 'Расчётное сопротивление Ry, МПа');
+  const denom = args.deflectionLimitDenom ?? 250;
+  validatePositive(denom, 'Предел прогиба L/k');
+  const E = args.elasticModulusMPa ?? 206000;
+  const deflectionLimitMm = (args.spanM * 1000) / denom;
+  const profiles = args.profiles ?? STEEL_IBEAM_CATALOG;
+
+  return profiles.map(profile => {
+    const inertiaM4 = profile.ixCm4 * 1e-8;
+    const wxM3 = profile.wxCm3 * 1e-6;
+    const res = solveBeamBending({
+      spanM: args.spanM,
+      supportKind: args.supportKind,
+      uniformLoadKNM: args.uniformLoadKNM,
+      pointLoads: args.pointLoads,
+      elasticModulusMPa: E,
+      inertiaM4,
+      sectionModulusM3: wxM3,
+      sampleCount: 80,
+    });
+    const stressMPa = res.maxStressMPa ?? 0;
+    const stressRatio = stressMPa / args.ryMPa;
+    const deflectionMm = res.maxAbsDeflectionMm;
+    return {
+      profile,
+      stressMPa,
+      stressRatio,
+      deflectionMm,
+      deflectionLimitMm,
+      passes: stressRatio <= 1 && deflectionMm <= deflectionLimitMm,
+    };
+  });
+}
+
+/** Оценочный подбор продольной растянутой арматуры прямоугольного ЖБ сечения по СП 63.13330. */
+export function calculateRcFlexuralRebar(args: {
+  momentKNM: number;
+  widthMm: number;
+  heightMm: number;
+  coverMm: number;
+  concreteClass: ConcreteClassId;
+  rebarGrade: Exclude<RebarGradeId, 'A240'>;
+}): RcFlexuralResult {
+  if (!Number.isFinite(args.momentKNM) || args.momentKNM < 0) {
+    throw new RangeError('Расчётный момент M должен быть неотрицательным.');
+  }
+  validatePositive(args.widthMm, 'Ширина сечения b, мм');
+  validatePositive(args.heightMm, 'Высота сечения h, мм');
+  validatePositive(args.coverMm, 'Привязка ц.т. арматуры a, мм');
+  const h0 = args.heightMm - args.coverMm;
+  if (h0 <= 0) throw new RangeError('Высота сечения h должна превышать расстояние до центра тяжести арматуры a.');
+
+  const rbMPa = CONCRETE_RB_MPA[args.concreteClass];
+  const rsMPa = REBAR_GRADE_PARAMS[args.rebarGrade].rsMPa;
+  // Граничная высота сжатой зоны по СП 63.13330.2018 п. 8.1.8 (Es = 200000 МПа, eps_b2 = 0.0035)
+  const epsS = rsMPa / 200000;
+  const xiR = 0.8 / (1 + epsS / 0.0035);
+  const alphaR = xiR * (1 - 0.5 * xiR);
+
+  // M in N*mm = momentKNM * 1e6; Rb in N/mm2 (=MPa)
+  const momentNmm = args.momentKNM * 1e6;
+  const alphaM = momentNmm / (rbMPa * args.widthMm * h0 * h0);
+  const overReinforced = alphaM > alphaR;
+  const xi = overReinforced ? xiR : 1 - Math.sqrt(Math.max(0, 1 - 2 * alphaM));
+  const requiredAreaMm2 = (xi * args.widthMm * h0 * rbMPa) / rsMPa;
+  const minAreaMm2 = 0.001 * args.widthMm * h0;
+  const adoptedAreaMm2 = Math.max(requiredAreaMm2, minAreaMm2);
+
+  const suggestions: RcFlexuralResult['suggestions'] = [];
+  for (const d of REBAR_DIAMETERS_MM) {
+    if (d < 10 || d > 32) continue;
+    const spec = getRebarSectionSpec(d);
+    const count = Math.max(2, Math.ceil(adoptedAreaMm2 / spec.areaMm2 - 1e-9));
+    if (count <= 8) {
+      suggestions.push({ diameterMm: d, count, areaMm2: spec.areaMm2 * count });
+    }
+  }
+
+  const warnings: string[] = [
+    'Подбор выполнен для одиночного прямоугольного сечения без сжатой арматуры; поперечная арматура (Qp) и трещиностойкость (II группа ПС) проверяются отдельно.',
+  ];
+  if (overReinforced) {
+    warnings.push(`ВНИМАНИЕ: αm=${alphaM.toFixed(3)} > αR=${alphaR.toFixed(3)} (ξ > ξR). Требуется увеличить высоту сечения h, класс бетона или учитывать сжатую арматуру.`);
+  } else if (requiredAreaMm2 < minAreaMm2) {
+    warnings.push(`Расчётная площадь (${requiredAreaMm2.toFixed(0)} мм²) ниже конструктивного минимума μ=0.1% (${minAreaMm2.toFixed(0)} мм²); принято As,min.`);
+  }
+
+  return {
+    effectiveDepthMm: h0,
+    rbMPa,
+    rsMPa,
+    alphaM,
+    xi,
+    xiR,
+    overReinforced,
+    requiredAreaMm2,
+    minAreaMm2,
+    adoptedAreaMm2,
+    suggestions,
+    warnings,
+  };
+}

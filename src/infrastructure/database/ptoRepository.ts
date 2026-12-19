@@ -1,0 +1,188 @@
+import { database } from './database';
+import type { DrawingOverlayMarkup, FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
+import type { ConcretePourLog } from '../../core/pto/concreteMaturity';
+import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
+import type { MaterialBatchRecord, WorkAcceptanceEntry } from '../../core/pto/workLogs';
+import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
+import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
+
+export const ptoRepository = {
+  listWorkItems: (projectId?: string) =>
+    projectId
+      ? database.ptoWorkItems.where('projectId').equals(projectId).toArray()
+      : database.ptoWorkItems.toArray(),
+
+  saveWorkItem: (item: WorkVolumeItem) => database.ptoWorkItems.put(item),
+
+  bulkSaveWorkItems: (items: WorkVolumeItem[]) => database.ptoWorkItems.bulkPut(items),
+
+  deleteWorkItem: async (id: string) => {
+    await database.transaction('rw', database.ptoWorkItems, database.workAcceptances, async () => {
+      await database.workAcceptances.where('workItemId').equals(id).delete();
+      await database.ptoWorkItems.delete(id);
+    });
+  },
+
+  listAcceptances: (projectId?: string) =>
+    projectId
+      ? database.workAcceptances.where('projectId').equals(projectId).toArray()
+      : database.workAcceptances.toArray(),
+
+  addAcceptance: async (entry: WorkAcceptanceEntry) => {
+    await database.transaction('rw', database.workAcceptances, database.ptoWorkItems, async () => {
+      await database.workAcceptances.put(entry);
+      const item = await database.ptoWorkItems.get(entry.workItemId);
+      if (item) {
+        const all = await database.workAcceptances.where('workItemId').equals(entry.workItemId).toArray();
+        const totalAccepted = all.reduce((s, a) => s + a.quantity, 0);
+        await database.ptoWorkItems.put({
+          ...item,
+          completedQuantity: Number(totalAccepted.toFixed(4)),
+          updatedAt: new Date().toISOString(),
+          revision: item.revision + 1,
+        });
+      }
+    });
+  },
+
+  deleteAcceptance: async (id: string) => {
+    await database.transaction('rw', database.workAcceptances, database.ptoWorkItems, async () => {
+      const existing = await database.workAcceptances.get(id);
+      await database.workAcceptances.delete(id);
+      if (existing) {
+        const item = await database.ptoWorkItems.get(existing.workItemId);
+        if (item) {
+          const all = await database.workAcceptances.where('workItemId').equals(existing.workItemId).toArray();
+          const totalAccepted = all.reduce((s, a) => s + a.quantity, 0);
+          await database.ptoWorkItems.put({
+            ...item,
+            completedQuantity: Number(totalAccepted.toFixed(4)),
+            updatedAt: new Date().toISOString(),
+            revision: item.revision + 1,
+          });
+        }
+      }
+    });
+  },
+
+  listBatches: (projectId?: string) =>
+    projectId
+      ? database.materialBatches.where('projectId').equals(projectId).toArray()
+      : database.materialBatches.toArray(),
+
+  saveBatch: (batch: MaterialBatchRecord) => database.materialBatches.put(batch),
+
+  deleteBatch: (id: string) => database.materialBatches.delete(id),
+
+  listGeodetic: (projectId?: string) =>
+    projectId
+      ? database.geodeticMeasurements.where('projectId').equals(projectId).toArray()
+      : database.geodeticMeasurements.toArray(),
+
+  saveGeodetic: (point: GeodeticMeasurement) => database.geodeticMeasurements.put(point),
+
+  deleteGeodetic: (id: string) => database.geodeticMeasurements.delete(id),
+
+  listInspections: (projectId?: string) =>
+    projectId
+      ? database.fieldInspections.where('projectId').equals(projectId).toArray()
+      : database.fieldInspections.toArray(),
+
+  saveInspection: (record: FieldInspectionRecord) => database.fieldInspections.put(record),
+
+  deleteInspection: async (id: string) => {
+    await database.transaction('rw', database.fieldInspections, database.fieldAttachments, async () => {
+      const existing = await database.fieldInspections.get(id);
+      if (existing?.attachmentIds.length) {
+        await database.fieldAttachments.where('id').anyOf(existing.attachmentIds).delete();
+      }
+      await database.fieldAttachments.where('ownerId').equals(id).delete();
+      await database.fieldInspections.delete(id);
+    });
+  },
+
+  listAttachments: (projectId?: string) =>
+    projectId
+      ? database.fieldAttachments.where('projectId').equals(projectId).toArray()
+      : database.fieldAttachments.toArray(),
+
+  saveAttachment: (attachment: FieldAttachment) => database.fieldAttachments.put(attachment),
+
+  deleteAttachment: (id: string) => database.fieldAttachments.delete(id),
+
+  listPourLogs: (projectId?: string) =>
+    projectId
+      ? database.concretePourLogs.where('projectId').equals(projectId).toArray()
+      : database.concretePourLogs.toArray(),
+
+  savePourLog: (log: ConcretePourLog) => database.concretePourLogs.put(log),
+
+  deletePourLog: (id: string) => database.concretePourLogs.delete(id),
+
+  listActs: (projectId?: string) =>
+    projectId
+      ? database.executiveActs.where('projectId').equals(projectId).toArray()
+      : database.executiveActs.toArray(),
+
+  saveAct: (act: ExecutiveActRecord) => database.executiveActs.put(act),
+
+  deleteAct: async (id: string) => {
+    await database.transaction('rw', database.executiveActs, database.fieldAttachments, async () => {
+      const existing = await database.executiveActs.get(id);
+      if (existing?.attachmentIds.length) {
+        await database.fieldAttachments.where('id').anyOf(existing.attachmentIds).delete();
+      }
+      await database.fieldAttachments.where('ownerId').equals(id).delete();
+      await database.executiveActs.delete(id);
+    });
+  },
+
+  getParticipantsTemplate: (projectId: string) => database.projectParticipants.get(projectId),
+
+  saveParticipantsTemplate: (template: ProjectParticipantsTemplate) => database.projectParticipants.put(template),
+
+  listSchedule: (projectId?: string) =>
+    projectId
+      ? database.ptoScheduleItems.where('projectId').equals(projectId).toArray()
+      : database.ptoScheduleItems.toArray(),
+
+  saveSchedule: (task: WorkScheduleTask) => database.ptoScheduleItems.put(task),
+
+  deleteSchedule: (id: string) => database.ptoScheduleItems.delete(id),
+
+  listWeldingLogs: (projectId?: string) =>
+    projectId
+      ? database.weldingLogs.where('projectId').equals(projectId).toArray()
+      : database.weldingLogs.toArray(),
+
+  saveWeldingLog: (entry: WeldingLogEntry) => database.weldingLogs.put(entry),
+
+  deleteWeldingLog: (id: string) => database.weldingLogs.delete(id),
+
+  listDrawingMarkups: (projectId?: string) =>
+    projectId
+      ? database.drawingMarkups.where('projectId').equals(projectId).toArray()
+      : database.drawingMarkups.toArray(),
+
+  saveDrawingMarkup: (markup: DrawingOverlayMarkup) => database.drawingMarkups.put(markup),
+
+  deleteDrawingMarkup: (id: string) => database.drawingMarkups.delete(id),
+
+  listTtkTemplates: (projectId?: string) =>
+    projectId
+      ? database.ttkTemplates.where('projectId').equals(projectId).toArray()
+      : database.ttkTemplates.toArray(),
+
+  saveTtkTemplate: (tpl: CustomTtkTemplate) => database.ttkTemplates.put(tpl),
+
+  deleteTtkTemplate: (id: string) => database.ttkTemplates.delete(id),
+
+  listKokkInspections: (projectId?: string) =>
+    projectId
+      ? database.kokkInspections.where('projectId').equals(projectId).toArray()
+      : database.kokkInspections.toArray(),
+
+  saveKokkInspection: (rec: KokkInspectionRecord) => database.kokkInspections.put(rec),
+
+  deleteKokkInspection: (id: string) => database.kokkInspections.delete(id),
+};

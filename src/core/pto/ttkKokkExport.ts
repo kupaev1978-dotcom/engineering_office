@@ -1,0 +1,92 @@
+import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
+import { KOKK_STAGE_LABELS, summarizeKokkInspection, type KokkInspectionRecord, type TtkTemplate } from './ttkKokk';
+
+const STATUS_RU: Record<KokkInspectionRecord['entries'][number]['status'], string> = {
+  pending: 'Ожидает',
+  passed: 'В допуске',
+  defect: 'Замечание',
+  fixed: 'Исправлено',
+};
+
+export function buildKokkReportDocx(args: {
+  kokk: KokkInspectionRecord;
+  template?: TtkTemplate;
+  projectName: string;
+}): Blob {
+  const { kokk, template, projectName } = args;
+  const stats = summarizeKokkInspection(kokk);
+
+  const blocks: DocxBlock[] = [
+    { kind: 'title', text: 'КАРТА ОПЕРАЦИОННОГО КОНТРОЛЯ КАЧЕСТВА (КОКК)', subtitle: `${kokk.ttkCode} · ${kokk.ttkTitle}` },
+    { kind: 'field', label: 'Объект', value: projectName },
+    { kind: 'field', label: 'Захватка / оси / этаж', value: kokk.locationAxis },
+    { kind: 'field', label: 'Дата проверки', value: kokk.inspectionDate },
+    { kind: 'field', label: 'Нормативное основание', value: kokk.normRef },
+    {
+      kind: 'paragraph',
+      bold: true,
+      text: `Итог контроля: выполнено ${stats.passed + stats.fixed} из ${stats.total} (${stats.completionPct}%), замечаний открыто: ${stats.defects}. Статус: ${stats.readyForAosr ? 'ПРИНЯТО (готово к АОСР)' : 'В РАБОТЕ / ЕСТЬ ЗАМЕЧАНИЯ'}.`,
+    },
+  ];
+
+  if (template) {
+    blocks.push(
+      { kind: 'heading', text: '1. Технологические требования (краткая ТТК)' },
+      { kind: 'field', label: 'Область применения', value: template.scopeConditions },
+      { kind: 'field', label: 'Звено и приборы контроля', value: template.crewAndTools },
+      ...template.operations.map((op, i) => ({ kind: 'paragraph' as const, text: `${i + 1}. ${op}` })),
+      { kind: 'heading', text: '2. Ключевые требования охраны труда и техники безопасности' },
+      ...template.safetyRules.map(rule => ({ kind: 'paragraph' as const, text: `• ${rule}` })),
+    );
+  }
+
+  blocks.push(
+    { kind: 'heading', text: '3. Таблица операционного контроля качества по стадиям' },
+    {
+      kind: 'table',
+      headers: ['Стадия', 'Контролируемый параметр', 'Допуск (норма)', 'Метод и объём', 'Факт. замер', 'Статус', 'Контролёр'],
+      rows: kokk.entries.map(e => [
+        KOKK_STAGE_LABELS[e.stage],
+        e.parameter,
+        e.tolerance,
+        `${e.methodAndTool} (${e.frequency})`,
+        e.actualValue ? `${e.actualValue}${e.unitHint ? ` ${e.unitHint}` : ''}` : '—',
+        STATUS_RU[e.status],
+        e.responsibleRole,
+      ]),
+    },
+    { kind: 'heading', text: '4. Подписи ответственных лиц' },
+    {
+      kind: 'signatures',
+      items: [
+        { role: 'Производитель работ (мастер / прораб)', signer: kokk.masterName || '____________________' },
+        { role: 'Представитель строительного контроля', signer: kokk.techSupervisionName || '____________________' },
+      ],
+    },
+    ...(kokk.notes ? [{ kind: 'paragraph' as const, text: `Примечания: ${kokk.notes}` }] : []),
+  );
+
+  return buildDocx({ blocks, landscape: true });
+}
+
+const escHtml = (text: string) => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+export function buildKokkPrintHtml(args: {
+  kokk: KokkInspectionRecord;
+  template?: TtkTemplate;
+  projectName: string;
+}): string {
+  const { kokk, template, projectName } = args;
+  const stats = summarizeKokkInspection(kokk);
+  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>КОКК ${escHtml(kokk.ttkCode)}</title>
+  <style>body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:20px}h1{font-size:16px;margin:0 0 4px}h2{font-size:13px;margin:14px 0 6px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #333;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5f9}.meta{margin-bottom:10px;line-height:1.45}.sign{margin-top:22px;display:grid;grid-template-columns:1fr 1fr;gap:18px}@media print{@page{size:A4 landscape;margin:12mm}}</style>
+  </head><body>
+  <h1>КАРТА ОПЕРАЦИОННОГО КОНТРОЛЯ КАЧЕСТВА (${escHtml(kokk.ttkCode)})</h1>
+  <div class="meta"><b>${escHtml(kokk.ttkTitle)}</b><br>Объект: ${escHtml(projectName)} · Участок/оси: ${escHtml(kokk.locationAxis)} · Дата: ${escHtml(kokk.inspectionDate)}<br>Нормативы: ${escHtml(kokk.normRef)} · Выполнено: ${stats.passed + stats.fixed}/${stats.total} (${stats.completionPct}%), замечаний: ${stats.defects}</div>
+  ${template ? `<h2>Краткая технология и ТБ</h2><p><b>Применение:</b> ${escHtml(template.scopeConditions)}<br><b>Инструмент/приборы:</b> ${escHtml(template.crewAndTools)}</p><ul>${template.safetyRules.map(s => `<li>${escHtml(s)}</li>`).join('')}</ul>` : ''}
+  <h2>Контрольные точки (входной / операционный / приёмочный)</h2>
+  <table><thead><tr><th>Стадия</th><th>Параметр</th><th>Допуск</th><th>Метод и объём</th><th>Факт</th><th>Статус</th><th>Ответств.</th></tr></thead>
+  <tbody>${kokk.entries.map(e => `<tr><td>${escHtml(KOKK_STAGE_LABELS[e.stage])}</td><td>${escHtml(e.parameter)}</td><td>${escHtml(e.tolerance)}</td><td>${escHtml(e.methodAndTool)} (${escHtml(e.frequency)})</td><td><b>${escHtml(e.actualValue || '—')}</b> ${escHtml(e.unitHint)}</td><td>${escHtml(STATUS_RU[e.status])}</td><td>${escHtml(e.responsibleRole)}</td></tr>`).join('')}</tbody></table>
+  <div class="sign"><div>Производитель работ (прораб): ________________ / ${escHtml(kokk.masterName || '________')} /</div><div>Строительный контроль: ________________ / ${escHtml(kokk.techSupervisionName || '________')} /</div></div>
+  </body></html>`;
+}

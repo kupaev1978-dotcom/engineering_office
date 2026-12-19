@@ -1,0 +1,1132 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowDownCircle, FileSpreadsheet, FileText, Save, Send, ShieldCheck } from 'lucide-react';
+import type { Project } from '../../core/projects/model';
+import type { ConcreteClassId, RebarGradeId } from '../../core/field/rebar';
+import type { WorkVolumeItem } from '../../core/pto/model';
+import { ptoRepository } from '../../infrastructure/database/ptoRepository';
+import {
+  analyzeBilinearPlasticBeam,
+  analyzeDynamicWindAndFrequency,
+  analyzeSecondOrderColumnPDelta,
+} from '../../core/structural/advancedMechanics';
+import {
+  checkCfrpStrengthening,
+  checkRetainingWallAndBuildDxf,
+  computeColumnInteractionDiagram,
+  type CfrpStrengtheningMode,
+} from '../../core/structural/advancedDesign290';
+import {
+  ANCHOR_BOLT_SPECS,
+  checkAnchorGroupAndBaseplate,
+  checkSlabPunchingSp63,
+  type AnchorBoltClass,
+  type PunchingColumnPosition,
+} from '../../core/structural/anchorsAndPunching';
+import {
+  listLoadTransfers,
+  publishLoadTransfer,
+  subscribeLoadTransfers,
+  type LoadTransferEntry,
+} from '../../core/structural/loadLinking';
+import {
+  calculateSnowWindAndFloorLoads,
+  calculateSoilSettlement,
+  checkBoltedConnection,
+  checkFilletWeld,
+  checkPileFoundation,
+  checkRcColumnEccentric,
+  checkRcSlabTwoWay,
+  checkRetainingWall,
+  checkSteelColumnBase,
+  checkStripFooting,
+  checkTimberElementSp64,
+  TIMBER_GRADE_PARAMS,
+  type TimberGradeId,
+} from '../../core/structural/loadsAndElements';
+import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
+import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { calculationRepository } from '../../infrastructure/database/calculationRepository';
+import { deliverExportFile } from '../../infrastructure/export/ooxml';
+
+type DesignerModule =
+  | 'snow-wind-floor'
+  | 'rc-slab'
+  | 'rc-column'
+  | 'nm-column'
+  | 'cfrp-strengthening'
+  | 'slab-punching'
+  | 'anchors-base'
+  | 'steel-joints'
+  | 'geotech'
+  | 'retaining-dxf'
+  | 'timber-sp64'
+  | 'advanced-mech';
+
+const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
+
+export function DesignerChecksWorkspace({
+  projects,
+  activeProjectId,
+  onNotify,
+  onCalculationSaved,
+}: {
+  projects: Project[];
+  activeProjectId?: string;
+  onNotify: (msg: string) => void;
+  onCalculationSaved?: () => void;
+}) {
+  const [mod, setMod] = useState<DesignerModule>('snow-wind-floor');
+  const [saving, setSaving] = useState(false);
+
+  const effectiveProjId = activeProjectId || projects[0]?.id || '';
+  const [transfers, setTransfers] = useState<LoadTransferEntry[]>(() => listLoadTransfers(effectiveProjId));
+  const [selectedTransferId, setSelectedTransferId] = useState('');
+
+  useEffect(() => {
+    const reload = () => {
+      const next = listLoadTransfers(effectiveProjId);
+      setTransfers(next);
+      if (next.length && !next.some(t => t.id === selectedTransferId)) setSelectedTransferId(next[0].id);
+    };
+    reload();
+    return subscribeLoadTransfers(reload);
+  }, [effectiveProjId]);
+
+  // 1. Snow/Wind/Floor
+  const [sg, setSg] = useState('1.5'), [muSnow, setMuSnow] = useState('1.0');
+  const [w0, setW0] = useState('0.30'), [kz, setKz] = useState('1.0'), [cWind, setCWind] = useState('1.4');
+  const [slabT, setSlabT] = useState('200'), [finishQ, setFinishQ] = useState('1.5'), [liveQ, setLiveQ] = useState('2.0');
+  const [floors, setFloors] = useState('5'), [tribArea, setTribArea] = useState('36');
+
+  // 2. RC Slab
+  const [lx, setLx] = useState('4.5'), [ly, setLy] = useState('6.0'), [sh, setSh] = useState('200'), [scov, setScov] = useState('30');
+  const [sq, setSq] = useState('10.5'), [sMode, setSMode] = useState<'four-sides' | 'one-way'>('four-sides');
+  const [sConc, setSConc] = useState<ConcreteClassId>('B25'), [sGrade, setSGrade] = useState<'A400' | 'A500C'>('A500C');
+
+  // 3. RC Column
+  const [colN, setColN] = useState('1400'), [colM, setColM] = useState('85'), [colB, setColB] = useState('400'), [colH, setColH] = useState('400');
+  const [colL0, setColL0] = useState('4.2'), [colCov, setColCov] = useState('40'), [colAsProv, setColAsProv] = useState('2512');
+
+  // 3a-2. N-M Interaction Diagram (SP 63)
+  const [nmB, setNmB] = useState('400'), [nmH, setNmH] = useState('500'), [nmCov, setNmCov] = useState('45');
+  const [nmConc, setNmConc] = useState<ConcreteClassId>('B25'), [nmGrade, setNmGrade] = useState<RebarGradeId>('A500C');
+  const [nmAs, setNmAs] = useState('1256'), [nmAsc, setNmAsc] = useState('1256');
+  const [nmL0, setNmL0] = useState('3.6'), [nmN, setNmN] = useState('1600'), [nmM, setNmM] = useState('145');
+
+  // 3a-3. CFRP Strengthening
+  const [cfMode, setCfMode] = useState<CfrpStrengtheningMode>('beam-flexure');
+  const [cfB, setCfB] = useState('300'), [cfH, setCfH] = useState('500'), [cfConc, setCfConc] = useState<ConcreteClassId>('B25');
+  const [cfAs, setCfAs] = useState('1018'), [cfDemand, setCfDemand] = useState('240');
+  const [cfThick, setCfThick] = useState('0.167'), [cfWidth, setCfWidth] = useState('250'), [cfEf, setCfEf] = useState('230000'), [cfLen, setCfLen] = useState('6.0');
+  const [sendingCfrp, setSendingCfrp] = useState(false);
+
+  // 5b. Retaining L/T-Wall + DXF
+  const [rwdH, setRwdH] = useState('3.5'), [rwdB, setRwdB] = useState('2.4'), [rwdToe, setRwdToe] = useState('0.45');
+  const [rwdStemT, setRwdStemT] = useState('0.35'), [rwdFootT, setRwdFootT] = useState('0.40');
+  const [rwdPhi, setRwdPhi] = useState('28'), [rwdGamma, setRwdGamma] = useState('18.5'), [rwdRgr, setRwdRgr] = useState('220');
+  const [rwdMu, setRwdMu] = useState('0.45'), [rwdQ, setRwdQ] = useState('10');
+
+  // 3b. Slab Punching (SP 63)
+  const [pchPos, setPchPos] = useState<PunchingColumnPosition>('interior');
+  const [pchA, setPchA] = useState('400'), [pchB, setPchB] = useState('400');
+  const [pchH, setPchH] = useState('220'), [pchCov, setPchCov] = useState('35');
+  const [pchConc, setPchConc] = useState<ConcreteClassId>('B25');
+  const [pchF, setPchF] = useState('520'), [pchMx, setPchMx] = useState('25'), [pchMy, setPchMy] = useState('10');
+  const [pchHole, setPchHole] = useState('0');
+
+  // 3c. Anchor Group & Baseplate / Embedded Plate
+  const [ancClass, setAncClass] = useState<AnchorBoltClass>('M24-09G2S');
+  const [ancConc, setAncConc] = useState<ConcreteClassId>('B25');
+  const [ancRows, setAncRows] = useState('2'), [ancPerRow, setAncPerRow] = useState('2');
+  const [ancS1, setAncS1] = useState('260'), [ancS2, setAncS2] = useState('240');
+  const [ancC1, setAncC1] = useState('250'), [ancC2, setAncC2] = useState('250');
+  const [ancHef, setAncHef] = useState('360');
+  const [ancN, setAncN] = useState('320'), [ancM, setAncM] = useState('48'), [ancV, setAncV] = useState('45');
+  const [ancCracked, setAncCracked] = useState(true);
+
+  // 4. Steel joints (Bolts, Weld, Base)
+  const [jointKind, setJointKind] = useState<'bolts' | 'weld' | 'base'>('bolts');
+  const [bN, setBN] = useState('180'), [bCnt, setBCnt] = useState('4'), [bDia, setBDia] = useState('20'), [bPlanes, setBPlanes] = useState('1'), [bThick, setBThick] = useState('12'), [bRbs, setBRbs] = useState('320'), [bRbp, setBRbp] = useState('400');
+  const [wForce, setWForce] = useState('240'), [wKf, setWKf] = useState('8'), [wLen, setWLen] = useState('300'), [wRwf, setWRwf] = useState('180'), [wRwz, setWRwz] = useState('170');
+  const [bpN, setBpN] = useState('950'), [bpM, setBpM] = useState('45'), [bpB, setBpB] = useState('420'), [bpL, setBpL] = useState('480'), [bpT, setBpT] = useState('28'), [bpC, setBpC] = useState('110'), [bpRb, setBpRb] = useState('14.5'), [bpRy, setBpRy] = useState('240');
+
+  // 5. Geotech (Settlement, Strip Footing, Piles, Retaining Wall)
+  const [geoKind, setGeoKind] = useState<'settlement' | 'strip' | 'pile' | 'retaining'>('settlement');
+  const [stripN, setStripN] = useState('220'), [stripM, setStripM] = useState('8'), [stripWall, setStripWall] = useState('0.3'), [stripB, setStripB] = useState('1.4'), [stripH, setStripH] = useState('400'), [stripD, setStripD] = useState('1.5'), [stripR, setStripR] = useState('210');
+
+  // 6. Timber SP 64
+  const [timGrade, setTimGrade] = useState<TimberGradeId>('grade-2'), [timB, setTimB] = useState('100'), [timH, setTimH] = useState('200'), [timL, setTimL] = useState('4.5'), [timQ, setTimQ] = useState('3.2'), [timN, setTimN] = useState('0'), [timLef, setTimLef] = useState('3.0');
+
+  // 7. Isolated Advanced Mechanics
+  const [advKind, setAdvKind] = useState<'p-delta' | 'plastic' | 'wind-dyn'>('p-delta');
+  const [pdScheme, setPdScheme] = useState<'cantilever' | 'pinned-pinned'>('cantilever');
+  const [pdH, setPdH] = useState('6.0'), [pdE, setPdE] = useState('206000'), [pdI, setPdI] = useState('8748'), [pdN, setPdN] = useState('650'), [pdQ, setPdQ] = useState('2.5'), [pdTopH, setPdTopH] = useState('25');
+  const [plSup, setPlSup] = useState<'pinned-pinned' | 'fixed-fixed' | 'cantilever'>('fixed-fixed');
+  const [plL, setPlL] = useState('6.0'), [plQ, setPlQ] = useState('45'), [plE, setPlE] = useState('206000'), [plI, setPlI] = useState('6320'), [plWel, setPlWel] = useState('427'), [plWpl, setPlWpl] = useState('488'), [plRy, setPlRy] = useState('240');
+  const [wdH, setWdH] = useState('42'), [wdB, setWdB] = useState('18'), [wdE, setWdE] = useState('30000'), [wdI, setWdI] = useState('24'), [wdMass, setWdMass] = useState('85'), [wdTopMass, setWdTopMass] = useState('40'), [wdW0, setWdW0] = useState('0.30'), [wdTerr, setWdTerr] = useState<'A' | 'B' | 'C'>('B');
+  const [geoP, setGeoP] = useState('180'), [geoD, setGeoD] = useState('1.8'), [geoB, setGeoB] = useState('2.2'), [geoL, setGeoL] = useState('2.4');
+  const [e1, setE1] = useState('14'), [h1, setH1] = useState('3.5'), [e2, setE2] = useState('24'), [h2, setH2] = useState('6.0');
+  const [pileSide, setPileSide] = useState('300'), [pileLen, setPileLen] = useState('9'), [pileR, setPileR] = useState('3200'), [pileF, setPileF] = useState('38'), [pileCnt, setPileCnt] = useState('4'), [pileN, setPileN] = useState('1600'), [pileM, setPileM] = useState('120'), [pileX, setPileX] = useState('0.5'), [pileSumX2, setPileSumX2] = useState('1.0');
+  const [rwH, setRwH] = useState('3.2'), [rwB, setRwB] = useState('2.2'), [rwG, setRwG] = useState('135'), [rwPhi, setRwPhi] = useState('28'), [rwGamma, setRwGamma] = useState('18.5'), [rwQ, setRwQ] = useState('10'), [rwMu, setRwMu] = useState('0.45');
+
+  const activeTransfer = transfers.find(t => t.id === selectedTransferId) ?? transfers[0] ?? null;
+
+  const applyTransferToActiveModule = () => {
+    if (!activeTransfer) return;
+    const nVal = String(Math.abs(activeTransfer.axialForceKN));
+    const vVal = String(Math.abs(activeTransfer.shearForceKN));
+    const mVal = String(Math.abs(activeTransfer.momentKNM));
+    if (mod === 'rc-column') {
+      setColN(nVal);
+      setColM(mVal);
+    } else if (mod === 'nm-column') {
+      setNmN(nVal);
+      setNmM(mVal);
+    } else if (mod === 'slab-punching') {
+      setPchF(nVal);
+      setPchMx(mVal);
+    } else if (mod === 'anchors-base') {
+      setAncN(nVal);
+      setAncV(vVal);
+      setAncM(mVal);
+    } else if (mod === 'steel-joints') {
+      if (jointKind === 'base') { setBpN(nVal); setBpM(mVal); }
+      else if (jointKind === 'bolts') setBN(vVal !== '0' ? vVal : nVal);
+      else setWForce(vVal !== '0' ? vVal : nVal);
+    } else if (mod === 'geotech') {
+      if (geoKind === 'pile') { setPileN(nVal); setPileM(mVal); }
+      else if (geoKind === 'strip') { setStripN(nVal); setStripM(mVal); }
+    } else if (mod === 'advanced-mech' && advKind === 'p-delta') {
+      setPdN(nVal);
+      if (activeTransfer.shearForceKN > 0) setPdTopH(vVal);
+    }
+    onNotify(`Нагрузка из «${activeTransfer.sourceTitle} · ${activeTransfer.supportLabel}» подставлена в текущий расчёт.`);
+  };
+
+  const computed = useMemo(() => {
+    try {
+      if (mod === 'snow-wind-floor') {
+        return {
+          ok: true as const, kind: mod,
+          res: calculateSnowWindAndFloorLoads({
+            snowSgKPa: parseNum(sg), snowMu: parseNum(muSnow), windW0KPa: parseNum(w0), windKHeight: parseNum(kz), windAeroC: parseNum(cWind),
+            slabThicknessMm: parseNum(slabT), floorFinishKPa: parseNum(finishQ), liveFloorKPa: parseNum(liveQ), floorCount: parseNum(floors), tributaryAreaM2: parseNum(tribArea),
+          }),
+        };
+      }
+      if (mod === 'rc-slab') {
+        return {
+          ok: true as const, kind: mod,
+          res: checkRcSlabTwoWay({
+            spanXM: parseNum(lx), spanYM: parseNum(ly), thicknessMm: parseNum(sh), coverMm: parseNum(scov),
+            designLoadKPa: parseNum(sq), supportMode: sMode, concreteClass: sConc, rebarGrade: sGrade,
+          }),
+        };
+      }
+      if (mod === 'rc-column') {
+        return {
+          ok: true as const, kind: mod,
+          res: checkRcColumnEccentric({
+            axialForceKN: parseNum(colN), momentKNM: parseNum(colM), widthMm: parseNum(colB), heightMm: parseNum(colH),
+            effectiveLengthM: parseNum(colL0), coverMm: parseNum(colCov), concreteClass: sConc, rebarGrade: sGrade,
+            providedTotalAsMm2: colAsProv.trim() ? parseNum(colAsProv) : undefined,
+          }),
+        };
+      }
+      if (mod === 'nm-column') {
+        return {
+          ok: true as const, kind: 'nm-column' as const,
+          res: computeColumnInteractionDiagram({
+            widthMm: parseNum(nmB), heightMm: parseNum(nmH), coverMm: parseNum(nmCov),
+            concreteClass: nmConc, rebarGrade: nmGrade, asTensionMm2: parseNum(nmAs), asCompMm2: parseNum(nmAsc),
+            effectiveLengthM: parseNum(nmL0), designAxialCompressionKN: parseNum(nmN), designMomentKNM: parseNum(nmM),
+          }),
+        };
+      }
+      if (mod === 'cfrp-strengthening') {
+        return {
+          ok: true as const, kind: 'cfrp-strengthening' as const,
+          res: checkCfrpStrengthening({
+            mode: cfMode, widthMm: parseNum(cfB), heightMm: parseNum(cfH), concreteClass: cfConc,
+            existingRebarAreaMm2: parseNum(cfAs), rebarGrade: 'A500C', targetDemandValue: parseNum(cfDemand),
+            cfrpThicknessMm: parseNum(cfThick), cfrpWidthMm: parseNum(cfWidth), cfrpModulusEfMPa: parseNum(cfEf), elementLengthM: parseNum(cfLen),
+          }),
+        };
+      }
+      if (mod === 'retaining-dxf') {
+        return {
+          ok: true as const, kind: 'retaining-dxf' as const,
+          res: checkRetainingWallAndBuildDxf({
+            wallHeightM: parseNum(rwdH), footingWidthM: parseNum(rwdB), toeLengthM: parseNum(rwdToe),
+            stemThicknessBaseM: parseNum(rwdStemT), footingThicknessM: parseNum(rwdFootT),
+            soilPhiDeg: parseNum(rwdPhi), soilUnitWeightKNM3: parseNum(rwdGamma), soilAllowableBearingKPa: parseNum(rwdRgr),
+            baseFrictionMu: parseNum(rwdMu), surchargeQKPa: parseNum(rwdQ || '0'), concreteClass: 'B25', rebarGrade: 'A500C',
+          }),
+        };
+      }
+      if (mod === 'slab-punching') {
+        return {
+          ok: true as const, kind: 'slab-punching' as const,
+          res: checkSlabPunchingSp63({
+            columnPosition: pchPos,
+            colWidthXMm: parseNum(pchA),
+            colDepthYMm: parseNum(pchB),
+            slabThicknessMm: parseNum(pchH),
+            coverMm: parseNum(pchCov),
+            concreteClass: pchConc,
+            punchingForceKN: parseNum(pchF),
+            momentXKNM: parseNum(pchMx || '0'),
+            momentYKNM: parseNum(pchMy || '0'),
+            openingDeductionMm: parseNum(pchHole || '0'),
+          }),
+        };
+      }
+      if (mod === 'anchors-base') {
+        return {
+          ok: true as const, kind: 'anchors-base' as const,
+          res: checkAnchorGroupAndBaseplate({
+            boltClass: ancClass,
+            concreteClass: ancConc,
+            rowsAlongM: Math.round(parseNum(ancRows)),
+            boltsPerRow: Math.round(parseNum(ancPerRow)),
+            spacingAlongMMm: parseNum(ancS1),
+            spacingAcrossMMm: parseNum(ancS2 || '200'),
+            edgeDistC1Mm: parseNum(ancC1),
+            edgeDistC2Mm: parseNum(ancC2),
+            embedmentDepthHefMm: parseNum(ancHef),
+            axialForceKN: parseNum(ancN),
+            momentKNM: parseNum(ancM || '0'),
+            shearForceKN: parseNum(ancV || '0'),
+            crackedConcrete: ancCracked,
+          }),
+        };
+      }
+      if (mod === 'steel-joints') {
+        if (jointKind === 'bolts') {
+          return { ok: true as const, kind: 'bolts' as const, res: checkBoltedConnection({ shearForceKN: parseNum(bN), boltCount: parseNum(bCnt), boltDiameterMm: parseNum(bDia), shearPlanes: parseNum(bPlanes), sumPlateThicknessMm: parseNum(bThick), rbsMPa: parseNum(bRbs), rbpMPa: parseNum(bRbp) }) };
+        }
+        if (jointKind === 'weld') {
+          return { ok: true as const, kind: 'weld' as const, res: checkFilletWeld({ forceKN: parseNum(wForce), legKfMm: parseNum(wKf), weldLengthMm: parseNum(wLen), rwfMPa: parseNum(wRwf), rwzMPa: parseNum(wRwz) }) };
+        }
+        return { ok: true as const, kind: 'base' as const, res: checkSteelColumnBase({ axialForceKN: parseNum(bpN), momentKNM: parseNum(bpM), plateWidthBMm: parseNum(bpB), plateLengthLMm: parseNum(bpL), plateThicknessMm: parseNum(bpT), cantileverMm: parseNum(bpC), concreteBearingRblocMPa: parseNum(bpRb), steelRyMPa: parseNum(bpRy) }) };
+      }
+      if (mod === 'timber-sp64') {
+        return {
+          ok: true as const, kind: 'timber-sp64' as const,
+          res: checkTimberElementSp64({
+            grade: timGrade, widthMm: parseNum(timB), heightMm: parseNum(timH),
+            spanM: parseNum(timL), uniformLoadKNM: parseNum(timQ), axialCompressionKN: parseNum(timN), effectiveLengthM: parseNum(timLef),
+          }),
+        };
+      }
+      if (mod === 'advanced-mech') {
+        if (advKind === 'p-delta') {
+          return {
+            ok: true as const, kind: 'p-delta' as const,
+            res: analyzeSecondOrderColumnPDelta({
+              scheme: pdScheme, heightM: parseNum(pdH), elasticModulusMPa: parseNum(pdE),
+              inertiaCm4: parseNum(pdI), axialCompressionKN: parseNum(pdN), transverseUniformKNM: parseNum(pdQ), topHorizontalForceKN: parseNum(pdTopH),
+            }),
+          };
+        }
+        if (advKind === 'plastic') {
+          return {
+            ok: true as const, kind: 'plastic' as const,
+            res: analyzeBilinearPlasticBeam({
+              supportKind: plSup, spanM: parseNum(plL), appliedUniformLoadKNM: parseNum(plQ),
+              elasticModulusMPa: parseNum(plE), inertiaCm4: parseNum(plI), elasticSectionModulusCm3: parseNum(plWel),
+              plasticSectionModulusCm3: parseNum(plWpl), yieldStrengthRyMPa: parseNum(plRy),
+            }),
+          };
+        }
+        return {
+          ok: true as const, kind: 'wind-dyn' as const,
+          res: analyzeDynamicWindAndFrequency({
+            heightM: parseNum(wdH), widthAcrossWindM: parseNum(wdB), elasticModulusMPa: parseNum(wdE),
+            inertiaM4: parseNum(wdI), linearMassTonsPerM: parseNum(wdMass), topLumpedMassTons: parseNum(wdTopMass || '0'),
+            windW0KPa: parseNum(wdW0), terrainType: wdTerr,
+          }),
+        };
+      }
+      if (geoKind === 'settlement') {
+        return { ok: true as const, kind: 'settlement' as const, res: calculateSoilSettlement({ pressureKPa: parseNum(geoP), depthM: parseNum(geoD), widthBM: parseNum(geoB), lengthLM: parseNum(geoL), layers: [{ name: 'Слой 1', thicknessM: parseNum(h1), modulusMPa: parseNum(e1), gammaKNM3: 18.5 }, { name: 'Слой 2', thicknessM: parseNum(h2), modulusMPa: parseNum(e2), gammaKNM3: 19.5 }] }) };
+      }
+      if (geoKind === 'strip') {
+        return { ok: true as const, kind: 'strip' as const, res: checkStripFooting({ linearLoadKNPerM: parseNum(stripN), momentKNMPerM: parseNum(stripM), wallThicknessM: parseNum(stripWall), footingWidthBM: parseNum(stripB), footingHeightMm: parseNum(stripH), embedmentDepthM: parseNum(stripD), soilRKPa: parseNum(stripR) }) };
+      }
+      if (geoKind === 'pile') {
+        return { ok: true as const, kind: 'pile' as const, res: checkPileFoundation({ pileSideMm: parseNum(pileSide), pileLengthM: parseNum(pileLen), tipResistanceR_KPa: parseNum(pileR), avgShaftFrictionF_KPa: parseNum(pileF), pileCount: parseNum(pileCnt), verticalLoadKN: parseNum(pileN), momentXKNM: parseNum(pileM), maxRowOffsetM: parseNum(pileX), sumX2M2: parseNum(pileSumX2) }) };
+      }
+      return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте числовые параметры.' };
+    }
+  }, [
+    mod, sg, muSnow, w0, kz, cWind, slabT, finishQ, liveQ, floors, tribArea,
+    lx, ly, sh, scov, sq, sMode, sConc, sGrade,
+    colN, colM, colB, colH, colL0, colCov, colAsProv,
+    pchPos, pchA, pchB, pchH, pchCov, pchConc, pchF, pchMx, pchMy, pchHole,
+    ancClass, ancConc, ancRows, ancPerRow, ancS1, ancS2, ancC1, ancC2, ancHef, ancN, ancM, ancV, ancCracked,
+    jointKind, bN, bCnt, bDia, bPlanes, bThick, bRbs, bRbp, wForce, wKf, wLen, wRwf, wRwz, bpN, bpM, bpB, bpL, bpT, bpC, bpRb, bpRy,
+    geoKind, geoP, geoD, geoB, geoL, e1, h1, e2, h2, stripN, stripM, stripWall, stripB, stripH, stripD, stripR,
+    pileSide, pileLen, pileR, pileF, pileCnt, pileN, pileM, pileX, pileSumX2, rwH, rwB, rwG, rwPhi, rwGamma, rwQ, rwMu,
+    timGrade, timB, timH, timL, timQ, timN, timLef,
+    advKind, pdScheme, pdH, pdE, pdI, pdN, pdQ, pdTopH, plSup, plL, plQ, plE, plI, plWel, plWpl, plRy, wdH, wdB, wdE, wdI, wdMass, wdTopMass, wdW0, wdTerr,
+    nmB, nmH, nmCov, nmConc, nmGrade, nmAs, nmAsc, nmL0, nmN, nmM,
+    cfMode, cfB, cfH, cfConc, cfAs, cfDemand, cfThick, cfWidth, cfEf, cfLen,
+    rwdH, rwdB, rwdToe, rwdStemT, rwdFootT, rwdPhi, rwdGamma, rwdRgr, rwdMu, rwdQ,
+  ]);
+
+  const buildSnapshot = async (projId: string) => {
+    if (!computed.ok) return null;
+    const steps = computed.res.steps;
+    let title = 'Конструктивный расчёт';
+    let results: Array<{ key: string; label: string; value: number | string | boolean; unitId?: string; precision?: number }> = [];
+    if (computed.kind === 'snow-wind-floor') {
+      title = `СП 20 Снег/ветер и сбор нагрузок (${floors} эт.)`;
+      results = [
+        { key: 'S', label: 'Снеговая расчётная S', value: computed.res.snowDesignKPa, unitId: 'kPa', precision: 2 },
+        { key: 'w', label: 'Ветровая расчётная w', value: computed.res.windDesignKPa, unitId: 'kPa', precision: 2 },
+        { key: 'Ncol', label: 'Суммарная нагрузка на колонну', value: computed.res.totalColumnForceKN, unitId: 'kN', precision: 1 },
+      ];
+    } else if (computed.kind === 'rc-slab') {
+      title = `СП 63 Плита ${lx}×${ly} м (h=${sh} мм)`;
+      results = [
+        { key: 'Asx', label: 'Арматура по lx', value: computed.res.asxMm2PerM, unitId: 'mm2', precision: 0 },
+        { key: 'Asy', label: 'Арматура по ly', value: computed.res.asyMm2PerM, unitId: 'mm2', precision: 0 },
+        { key: 'defl', label: 'Оценочный прогиб', value: computed.res.deflectionMm, unitId: 'mm', precision: 2 },
+      ];
+    } else if (computed.kind === 'rc-column') {
+      title = `СП 63 ЖБ колонна ${colB}×${colH} (N=${colN} кН)`;
+      results = [
+        { key: 'eta', label: 'Коэффициент продольного изгиба η', value: computed.res.eta, precision: 3 },
+        { key: 'As', label: 'Требуемая As,tot', value: computed.res.adoptedTotalAsMm2, unitId: 'mm2', precision: 0 },
+        { key: 'passes', label: 'Сечение проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'nm-column') {
+      title = `СП 63 N–M диаграмма колонны ${nmB}×${nmH}`;
+      results = [
+        { key: 'nmax', label: 'Макс. осевая сила N_max', value: computed.res.nMaxKN, unitId: 'kN', precision: 1 },
+        { key: 'mult', label: 'Предельный момент M_ult(N)', value: computed.res.capacityAtDesignN_KNM, unitId: 'kN_m', precision: 1 },
+        { key: 'passes', label: 'Точка (N, M·η) внутри кривой', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'cfrp-strengthening') {
+      title = `Усиление углеволокном CFRP (${cfMode}, слоёв: ${computed.res.selectedLayersCount})`;
+      results = [
+        { key: 'layers', label: 'Требуемое число слоёв CFRP', value: computed.res.selectedLayersCount },
+        { key: 'area', label: 'Расход холста', value: computed.res.fabricAreaM2, unitId: 'm2', precision: 2 },
+        { key: 'passes', label: 'Усиление обеспечено', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'retaining-dxf') {
+      title = `Подпорная L/T-стена H=${rwdH} м (B=${rwdB} м)`;
+      results = [
+        { key: 'kOvr', label: 'Запас опрокидывания K_опр', value: computed.res.overturningSafetyFactor, precision: 2 },
+        { key: 'kSld', label: 'Запас сдвига K_сдв', value: computed.res.slidingSafetyFactor, precision: 2 },
+        { key: 'pMax', label: 'Макс. давление на грунт p_max', value: computed.res.maxSoilPressureKPa, unitId: 'kPa', precision: 1 },
+      ];
+    } else if (computed.kind === 'slab-punching') {
+      title = `СП 63 Продавливание плиты h=${pchH} мм (${pchPos}, F=${pchF} кН)`;
+      results = [
+        { key: 'u', label: 'Критический контур u', value: computed.res.perimeterM, unitId: 'm', precision: 3 },
+        { key: 'fb', label: 'Несущая способность бетона F_b,ult', value: computed.res.fbUltKN, unitId: 'kN', precision: 1 },
+        { key: 'qsw', label: 'Поперечная арматура q_sw', value: computed.res.requiredQswKNPerM, precision: 1 },
+        { key: 'passes', label: 'Несущая способность обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'anchors-base') {
+      title = `Анкерный узел ${ancClass} (${ancRows}×${ancPerRow}, N=${ancN} кН, M=${ancM} кН·м)`;
+      results = [
+        { key: 'cone', label: 'Вырыв бетонного конуса группы', value: computed.res.concreteConeCapacityGroupKN, unitId: 'kN', precision: 1 },
+        { key: 'comb', label: 'Комбинированный критерий N–V', value: computed.res.utilizationCombinedPct, precision: 1 },
+        { key: 'passes', label: 'Узел проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'bolts' || computed.kind === 'weld' || computed.kind === 'base') {
+      title = `СП 16 Узел КМ (${computed.kind})`;
+      results = [{ key: 'passes', label: 'Условие прочности выполнено', value: computed.res.passes }];
+    } else if (computed.kind === 'strip') {
+      title = `СП 22/63 Ленточный фундамент b=${stripB} м`;
+      results = [
+        { key: 'pMax', label: 'Макс. давление p_max', value: computed.res.pMaxKPa, unitId: 'kPa', precision: 1 },
+        { key: 'As', label: 'Поперечная арматура ленты', value: computed.res.requiredAsMm2PerM, unitId: 'mm2', precision: 0 },
+        { key: 'passes', label: 'Основание проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'timber-sp64') {
+      title = `СП 64 Деревянный элемент ${timB}×${timH} мм`;
+      results = [
+        { key: 'sigma', label: 'Напряжение изгиба σ', value: computed.res.bendingStressMPa, unitId: 'MPa', precision: 2 },
+        { key: 'f', label: 'Прогиб f', value: computed.res.deflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'passes', label: 'Условия СП 64 выполнены', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'p-delta') {
+      title = `Нелинейность 2-го порядка P-Δ (H=${pdH} м, N=${pdN} кН)`;
+      results = [
+        { key: 'ncr', label: 'Критическая сила Эйлера Ncr', value: computed.res.eulerCriticalLoadKN, unitId: 'kN', precision: 1 },
+        { key: 'm2', label: 'Момент 2-го порядка M₂', value: computed.res.secondOrderMomentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'eta', label: 'Коэффициент усиления η = M₂/M₁', value: computed.res.amplificationFactorEta, precision: 3 },
+      ];
+    } else if (computed.kind === 'plastic') {
+      title = `Физическая нелинейность / пластический шарнир (L=${plL} м)`;
+      results = [
+        { key: 'qy', label: 'Нагрузка начала текучести q_y', value: computed.res.firstYieldLoadKNM, precision: 2 },
+        { key: 'qpl', label: 'Предельная нагрузка q_pl', value: computed.res.ultimatePlasticLoadKNM, precision: 2 },
+        { key: 'res', label: 'Пластический резерв q_pl/q_y', value: computed.res.plasticReserveFactor, precision: 2 },
+      ];
+    } else if (computed.kind === 'wind-dyn') {
+      title = `Динамика и пульсация ветра СП 20 (H=${wdH} м)`;
+      results = [
+        { key: 'f1', label: 'Собственная частота f₁', value: computed.res.firstFrequencyHz, precision: 3 },
+        { key: 'xi', label: 'Коэффициент динамичности ξ', value: computed.res.dynamicFactorXi, precision: 3 },
+        { key: 'wtot', label: 'Полное давление ветра w_m+w_p', value: computed.res.totalWindKPa, unitId: 'kPa', precision: 3 },
+      ];
+    } else if (computed.kind === 'settlement') {
+      title = `СП 22 Осадка фундамента ${geoB}×${geoL} м`;
+      results = [
+        { key: 'S', label: 'Осадка послойным суммированием', value: computed.res.settlementMm, unitId: 'mm', precision: 1 },
+        { key: 'Hc', label: 'Глубина сжимаемой толщи', value: computed.res.compressibleDepthM, unitId: 'm', precision: 2 },
+      ];
+    } else if (computed.kind === 'pile') {
+      title = `СП 24 Свайный ростверк (${pileCnt} сваи)`;
+      results = [
+        { key: 'Fd', label: 'Несущая способность сваи Fd', value: computed.res.fdKN, unitId: 'kN', precision: 1 },
+        { key: 'Nmax', label: 'Макс. нагрузка на сваю', value: computed.res.maxPileLoadKN, unitId: 'kN', precision: 1 },
+        { key: 'passes', label: 'Несущая способность обеспечена', value: computed.res.passes },
+      ];
+    } else {
+      title = `СП 22 Подпорная стена H=${rwH} м`;
+      results = [
+        { key: 'kSlide', label: 'Запас на сдвиг', value: computed.res.slidingSafety, precision: 2 },
+        { key: 'kOvr', label: 'Запас на опрокидывание', value: computed.res.overturningSafety, precision: 2 },
+        { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
+      ];
+    }
+    return createFieldCalculationRecord({
+      projectId: projId,
+      moduleId: `designer-${computed.kind}`,
+      title,
+      inputs: [],
+      results,
+      steps,
+      workspace: 'constructor',
+    });
+  };
+
+  const exportModule = async (format: 'docx' | 'xlsx', share: boolean) => {
+    const rec = await buildSnapshot(effectiveProjId || 'standalone');
+    if (!rec) return;
+    const pName = projects.find(p => p.id === effectiveProjId)?.name ?? 'Конструктор';
+    const blob = format === 'docx'
+      ? buildCalculationDocx(rec.task, pName, [rec.revision])
+      : buildCalculationXlsx(rec.task, pName, [rec.revision]);
+    const fileName = `${rec.task.moduleId}.${format}`;
+    const res = await deliverExportFile(blob, fileName, share, rec.task.title);
+    if (res === 'shared') onNotify(`Файл ${fileName} отправлен.`);
+    else if (res === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
+  };
+
+  const saveCalc = async () => {
+    if (!effectiveProjId) { onNotify('Сначала создайте проект.'); return; }
+    setSaving(true);
+    try {
+      const rec = await buildSnapshot(effectiveProjId);
+      if (!rec) return;
+      await calculationRepository.save(rec.task, rec.revision);
+      onCalculationSaved?.();
+      onNotify('Расчёт конструктора с пошаговыми формулами сохранён в «Расчёты».');
+    } finally { setSaving(false); }
+  };
+
+  const supportsLoadLinking = mod === 'rc-column' || mod === 'nm-column' || mod === 'slab-punching' || mod === 'anchors-base' || mod === 'steel-joints' || mod === 'geotech' || (mod === 'advanced-mech' && advKind === 'p-delta');
+
+  return (
+    <section className="surface-card settings-section" style={{ marginTop: 18 }}>
+      <div className="card-title">
+        <div>
+          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24</span>
+          <h3>Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника</h3>
+          <p className="muted-copy">Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.</p>
+        </div>
+        <ShieldCheck size={19} />
+      </div>
+
+      <div className="field-tab-bar" style={{ marginTop: 10 }}>
+        <button className={`field-tab-btn ${mod === 'snow-wind-floor' ? 'active' : ''}`} onClick={() => setMod('snow-wind-floor')}>СП 20 · Снег/Ветер/Этажи</button>
+        <button className={`field-tab-btn ${mod === 'rc-slab' ? 'active' : ''}`} onClick={() => setMod('rc-slab')}>СП 63 · Плита</button>
+        <button className={`field-tab-btn ${mod === 'rc-column' ? 'active' : ''}`} onClick={() => setMod('rc-column')}>СП 63 · Колонна</button>
+        <button className={`field-tab-btn ${mod === 'nm-column' ? 'active' : ''}`} onClick={() => setMod('nm-column')}>N–M Диаграмма</button>
+        <button className={`field-tab-btn ${mod === 'cfrp-strengthening' ? 'active' : ''}`} onClick={() => setMod('cfrp-strengthening')}>Усиление УВМ (CFRP)</button>
+        <button className={`field-tab-btn ${mod === 'slab-punching' ? 'active' : ''}`} onClick={() => setMod('slab-punching')}>СП 63 · Продавливание</button>
+        <button className={`field-tab-btn ${mod === 'anchors-base' ? 'active' : ''}`} onClick={() => setMod('anchors-base')}>Анкеры и закладные</button>
+        <button className={`field-tab-btn ${mod === 'steel-joints' ? 'active' : ''}`} onClick={() => setMod('steel-joints')}>СП 16 · Узлы КМ</button>
+        <button className={`field-tab-btn ${mod === 'geotech' ? 'active' : ''}`} onClick={() => setMod('geotech')}>СП 22/24 · Грунты/Сваи</button>
+        <button className={`field-tab-btn ${mod === 'retaining-dxf' ? 'active' : ''}`} onClick={() => setMod('retaining-dxf')}>Подпорная L/T-стена + DXF</button>
+        <button className={`field-tab-btn ${mod === 'timber-sp64' ? 'active' : ''}`} onClick={() => setMod('timber-sp64')}>СП 64 · Дерево</button>
+        <button className={`field-tab-btn ${mod === 'advanced-mech' ? 'active' : ''}`} onClick={() => setMod('advanced-mech')}>Нелинейность / Динамика</button>
+      </div>
+
+      {supportsLoadLinking && (
+        <div className="thermal-search-box" style={{ marginTop: 8, marginBottom: 12 }}>
+          <div className="field-inline-head">
+            <div>
+              <span className="kicker">СВЯЗЬ НАГРУЗОК «СВЕРХУ ВНИЗ» (LOAD LINKING)</span>
+              <small className="muted-copy" style={{ display: 'block' }}>
+                {transfers.length === 0
+                  ? 'Выполните расчёт балки или 2D-рамы выше и нажмите «Передать реакцию», чтобы подхватить N, V, M без ручного переписывания.'
+                  : 'Выберите сохранённую опорную реакцию для подстановки в текущий конструктивный узел:'}
+              </small>
+            </div>
+            {transfers.length > 0 && (
+              <div className="section-actions">
+                <select aria-label="Выбор переданной нагрузки" value={activeTransfer?.id ?? ''} onChange={e => setSelectedTransferId(e.target.value)}>
+                  {transfers.map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.sourceTitle} ({t.supportLabel}): N={t.axialForceKN} кН, V={t.shearForceKN} кН, M={t.momentKNM} кН·м
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="primary-button compact-button" onClick={applyTransferToActiveModule}>
+                  <ArrowDownCircle size={14} /> Подставить N / V / M
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {mod === 'snow-wind-floor' && (
+        <>
+          <div className="form-grid">
+            <label>Снег Sg (норматив), кПа<input inputMode="decimal" value={sg} onChange={e => setSg(e.target.value)} /></label>
+            <label>Коэффициент формы μ<input inputMode="decimal" value={muSnow} onChange={e => setMuSnow(e.target.value)} /></label>
+            <label>Ветер w0 (норматив), кПа<input inputMode="decimal" value={w0} onChange={e => setW0(e.target.value)} /></label>
+            <label>Коэф. высоты k(z)<input inputMode="decimal" value={kz} onChange={e => setKz(e.target.value)} /></label>
+            <label>Аэродинамический коэф. c<input inputMode="decimal" value={cWind} onChange={e => setCWind(e.target.value)} /></label>
+            <label>Толщина плиты, мм<input inputMode="numeric" value={slabT} onChange={e => setSlabT(e.target.value)} /></label>
+            <label>Пирог пола (норма), кПа<input inputMode="decimal" value={finishQ} onChange={e => setFinishQ(e.target.value)} /></label>
+            <label>Полезная (норма), кПа<input inputMode="decimal" value={liveQ} onChange={e => setLiveQ(e.target.value)} /></label>
+            <label>Число этажей<input inputMode="numeric" value={floors} onChange={e => setFloors(e.target.value)} /></label>
+            <label>Грузовая площадь, м²<input inputMode="decimal" value={tribArea} onChange={e => setTribArea(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'snow-wind-floor' && effectiveProjId && (
+            <div className="section-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="secondary-button compact-button"
+                onClick={() => {
+                  publishLoadTransfer({
+                    projectId: effectiveProjId,
+                    sourceModule: 'manual',
+                    sourceTitle: `Сбор нагрузок ${floors} эт. (${tribArea} м²)`,
+                    supportLabel: 'Грузовая колонна',
+                    axialForceKN: Number(computed.res.totalColumnForceKN.toFixed(1)),
+                    shearForceKN: 0,
+                    momentKNM: 0,
+                  });
+                  onNotify(`Нагрузка ${computed.res.totalColumnForceKN.toFixed(1)} кН передана в Колонны / Продавливание / Сваи.`);
+                }}
+              >
+                Передать нагрузку {computed.res.totalColumnForceKN.toFixed(0)} кН в Колонну / Фундамент →
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'rc-slab' && (
+        <div className="form-grid">
+          <label>Пролёт lx, м<input inputMode="decimal" value={lx} onChange={e => setLx(e.target.value)} /></label>
+          <label>Пролёт ly, м<input inputMode="decimal" value={ly} onChange={e => setLy(e.target.value)} /></label>
+          <label>Толщина h, мм<input inputMode="numeric" value={sh} onChange={e => setSh(e.target.value)} /></label>
+          <label>Привязка a, мм<input inputMode="numeric" value={scov} onChange={e => setScov(e.target.value)} /></label>
+          <label>Расчётная нагрузка q, кПа<input inputMode="decimal" value={sq} onChange={e => setSq(e.target.value)} /></label>
+          <label>Опирание<select value={sMode} onChange={e => setSMode(e.target.value as 'four-sides' | 'one-way')}><option value="four-sides">По 4 сторонам (контур)</option><option value="one-way">Балочная (2 стороны)</option></select></label>
+          <label>Класс бетона<select value={sConc} onChange={e => setSConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+          <label>Арматура<select value={sGrade} onChange={e => setSGrade(e.target.value as 'A400' | 'A500C')}><option value="A500C">А500С</option><option value="A400">А400</option></select></label>
+        </div>
+      )}
+
+      {mod === 'rc-column' && (
+        <div className="form-grid">
+          <label>Сила N, кН<input inputMode="decimal" value={colN} onChange={e => setColN(e.target.value)} /></label>
+          <label>Момент M, кН·м<input inputMode="decimal" value={colM} onChange={e => setColM(e.target.value)} /></label>
+          <label>Ширина b, мм<input inputMode="numeric" value={colB} onChange={e => setColB(e.target.value)} /></label>
+          <label>Высота h, мм<input inputMode="numeric" value={colH} onChange={e => setColH(e.target.value)} /></label>
+          <label>Расчётная длина l0, м<input inputMode="decimal" value={colL0} onChange={e => setColL0(e.target.value)} /></label>
+          <label>Привязка a, мм<input inputMode="numeric" value={colCov} onChange={e => setColCov(e.target.value)} /></label>
+          <label className="form-wide">Принятая сумма арматуры As,tot, мм² (опц.)<input inputMode="decimal" value={colAsProv} onChange={e => setColAsProv(e.target.value)} /></label>
+        </div>
+      )}
+
+      {mod === 'nm-column' && (
+        <>
+          <div className="form-grid">
+            <label>Ширина сечения b, мм<input inputMode="numeric" value={nmB} onChange={e => setNmB(e.target.value)} /></label>
+            <label>Высота в плоскости изгиба h, мм<input inputMode="numeric" value={nmH} onChange={e => setNmH(e.target.value)} /></label>
+            <label>Привязка до ц.т. стержней a, мм<input inputMode="numeric" value={nmCov} onChange={e => setNmCov(e.target.value)} /></label>
+            <label>Класс бетона<select value={nmConc} onChange={e => setNmConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Арматура<select value={nmGrade} onChange={e => setNmGrade(e.target.value as RebarGradeId)}><option value="A500C">А500С</option><option value="A400">А400</option></select></label>
+            <label>Площадь арматуры As, мм²<input inputMode="numeric" value={nmAs} onChange={e => setNmAs(e.target.value)} /></label>
+            <label>Площадь арматуры As', мм²<input inputMode="numeric" value={nmAsc} onChange={e => setNmAsc(e.target.value)} /></label>
+            <label>Расчётная длина l0, м<input inputMode="decimal" value={nmL0} onChange={e => setNmL0(e.target.value)} /></label>
+            <label>Сила N (+сж / −раст), кН<input inputMode="decimal" value={nmN} onChange={e => setNmN(e.target.value)} /></label>
+            <label>Момент M, кН·м<input inputMode="decimal" value={nmM} onChange={e => setNmM(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'nm-column' && (() => {
+            const c = computed.res;
+            const maxM = Math.max(20, ...c.curve.map(p => p.mKNM), c.designMEffectiveKNM) * 1.12;
+            const minN = Math.min(-100, c.nMinTensionKN, c.designNEffectiveKN) * 1.12;
+            const maxN = Math.max(200, c.nMaxKN, c.designNEffectiveKN) * 1.08;
+            const mapX = (m: number) => 42 + (m / maxM) * 265;
+            const mapY = (n: number) => 185 - ((n - minN) / (maxN - minN)) * 165;
+            const poly = c.curve.map(p => `${mapX(p.mKNM).toFixed(1)},${mapY(p.nKN).toFixed(1)}`).join(' ');
+            const yZero = mapY(0);
+            return (
+              <div className="structural-diagram-card" style={{ marginTop: 12 }}>
+                <div className="structural-diagram-bar">
+                  <span>N–M кривая несущей способности (η = {c.etaBucklingFactor.toFixed(2)})</span>
+                  <span className={`status-pill ${c.passes ? 'verified' : 'warning'}`}>
+                    {(c.utilizationRatio * 100).toFixed(0)}% ({c.passes ? 'Внутри кривой' : 'Перегруз'})
+                  </span>
+                </div>
+                <svg viewBox="0 0 330 210" className="structural-svg" style={{ maxHeight: 215 }}>
+                  <line x1={42} y1={15} x2={42} y2={190} stroke="#64748b" />
+                  <line x1={38} y1={yZero} x2={315} y2={yZero} stroke="#64748b" strokeDasharray="3 3" />
+                  <polygon points={`${mapX(0)},${mapY(c.nMinTensionKN)} ${poly} ${mapX(0)},${mapY(c.nMaxKN)}`} fill="rgba(56,189,248,0.14)" stroke="#38bdf8" strokeWidth={2.3} />
+                  {transfers.map(tr => (
+                    <circle key={tr.id} cx={mapX(Math.abs(tr.momentKNM))} cy={mapY(tr.axialForceKN)} r={3.5} fill="#facc15" />
+                  ))}
+                  <circle cx={mapX(c.designMEffectiveKNM)} cy={mapY(c.designNEffectiveKN)} r={5.5} fill={c.passes ? '#10b981' : '#ef4444'} stroke="#fff" strokeWidth={1.5} />
+                  <text x={312} y={yZero - 4} textAnchor="end" fill="#94a3b8" fontSize="10">M, кН·м</text>
+                  <text x={46} y={24} fill="#94a3b8" fontSize="10">N = {c.nMaxKN.toFixed(0)} кН</text>
+                  <text x={180} y={204} textAnchor="middle" fill="currentColor" fontSize="10">
+                    Точка (N={c.designNEffectiveKN.toFixed(0)} кН; M·η={c.designMEffectiveKNM.toFixed(1)} кН·м) · Допуст. M={c.capacityAtDesignN_KNM.toFixed(1)} кН·м
+                  </text>
+                </svg>
+              </div>
+            );
+          })()}
+        </>
+      )}
+
+      {mod === 'cfrp-strengthening' && (
+        <>
+          <div className="form-grid">
+            <label>Схема усиления УВМ (CFRP)
+              <select value={cfMode} onChange={e => setCfMode(e.target.value as CfrpStrengtheningMode)}>
+                <option value="beam-flexure">Балка / плита — наклеивание снизу (изгиб)</option>
+                <option value="beam-shear">Балка — поперечные U-хомуты (срез Q)</option>
+                <option value="column-wrap">Колонна — замкнутая обойма (сжатие N)</option>
+              </select>
+            </label>
+            <label>Класс бетона<select value={cfConc} onChange={e => setCfConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Ширина b (1000 для плиты), мм<input inputMode="numeric" value={cfB} onChange={e => setCfB(e.target.value)} /></label>
+            <label>Высота сечения h, мм<input inputMode="numeric" value={cfH} onChange={e => setCfH(e.target.value)} /></label>
+            <label>Существующая арматура As, мм²<input inputMode="numeric" value={cfAs} onChange={e => setCfAs(e.target.value)} /></label>
+            <label>{cfMode === 'beam-flexure' ? 'Требуемый момент M_ed, кН·м' : cfMode === 'beam-shear' ? 'Требуемый срез Q_ed, кН' : 'Требуемая сила N_ed, кН'}<input inputMode="decimal" value={cfDemand} onChange={e => setCfDemand(e.target.value)} /></label>
+            <label>Толщина 1 слоя холста, мм<input inputMode="decimal" value={cfThick} onChange={e => setCfThick(e.target.value)} /></label>
+            <label>Ширина полосы усиления, мм<input inputMode="numeric" value={cfWidth} onChange={e => setCfWidth(e.target.value)} /></label>
+            <label>Модуль углеволокна Ef, МПа<input inputMode="numeric" value={cfEf} onChange={e => setCfEf(e.target.value)} /></label>
+            <label>Длина зоны усиления, м<input inputMode="decimal" value={cfLen} onChange={e => setCfLen(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'cfrp-strengthening' && effectiveProjId && (
+            <div className="section-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="primary-button compact-button"
+                disabled={sendingCfrp}
+                onClick={async () => {
+                  setSendingCfrp(true);
+                  try {
+                    const exist = await ptoRepository.listWorkItems(effectiveProjId);
+                    const now = new Date().toISOString();
+                    const idx = exist.length;
+                    const rows: WorkVolumeItem[] = [
+                      { id: crypto.randomUUID(), projectId: effectiveProjId, elementId: null, code: `УВМ-${idx + 1}`, name: `Углеродный холст CFRP (слоёв: ${computed.res.selectedLayersCount}, t=${cfThick} мм)`, unitLabel: 'м²', plannedQuantity: Number(computed.res.fabricAreaM2.toFixed(2)), completedQuantity: 0, normativeMaterialQty: Number(computed.res.fabricAreaM2.toFixed(2)), actualMaterialQty: 0, unitRateCost: null, sourceSolidId: null, sourceSolidRevision: null, note: `Усиление ${cfMode}, длина ${cfLen} м`, createdAt: now, updatedAt: now, revision: 1 },
+                      { id: crypto.randomUUID(), projectId: effectiveProjId, elementId: null, code: `УВМ-${idx + 2}`, name: 'Двухкомпонентный эпоксидный праймер/клей для CFRP', unitLabel: 'кг', plannedQuantity: Number(computed.res.epoxyAdhesiveKg.toFixed(1)), completedQuantity: 0, normativeMaterialQty: Number(computed.res.epoxyAdhesiveKg.toFixed(1)), actualMaterialQty: 0, unitRateCost: null, sourceSolidId: null, sourceSolidRevision: null, note: 'Ориентир 1.45 кг/м²', createdAt: now, updatedAt: now, revision: 1 },
+                    ];
+                    await ptoRepository.bulkSaveWorkItems(rows);
+                    onNotify(`Холст CFRP (${computed.res.fabricAreaM2.toFixed(2)} м²) и клей (${computed.res.epoxyAdhesiveKg.toFixed(1)} кг) переданы в ВОР.`);
+                  } finally { setSendingCfrp(false); }
+                }}
+              >
+                <Save size={14} /> {sendingCfrp ? 'Передача…' : `Передать холст (${computed.res.fabricAreaM2.toFixed(2)} м²) и клей в ВОР`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'retaining-dxf' && (
+        <>
+          <div className="form-grid">
+            <label>Общая высота стены H, м<input inputMode="decimal" value={rwdH} onChange={e => setRwdH(e.target.value)} /></label>
+            <label>Ширина подошвы B, м<input inputMode="decimal" value={rwdB} onChange={e => setRwdB(e.target.value)} /></label>
+            <label>Вылет переднего носка, м (0 = L-стена)<input inputMode="decimal" value={rwdToe} onChange={e => setRwdToe(e.target.value)} /></label>
+            <label>Толщина стебля внизу, м<input inputMode="decimal" value={rwdStemT} onChange={e => setRwdStemT(e.target.value)} /></label>
+            <label>Толщина подошвы, м<input inputMode="decimal" value={rwdFootT} onChange={e => setRwdFootT(e.target.value)} /></label>
+            <label>Угол трения грунта φ, °<input inputMode="decimal" value={rwdPhi} onChange={e => setRwdPhi(e.target.value)} /></label>
+            <label>Удельный вес грунта γ, кН/м³<input inputMode="decimal" value={rwdGamma} onChange={e => setRwdGamma(e.target.value)} /></label>
+            <label>Расч. сопротивление R_гр, кПа<input inputMode="decimal" value={rwdRgr} onChange={e => setRwdRgr(e.target.value)} /></label>
+            <label>Трение по подошве μ<input inputMode="decimal" value={rwdMu} onChange={e => setRwdMu(e.target.value)} /></label>
+            <label>Нагрузка на бровке q, кПа<input inputMode="decimal" value={rwdQ} onChange={e => setRwdQ(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'retaining-dxf' && (
+            <div className="structural-diagram-card" style={{ marginTop: 12 }}>
+              <div className="structural-diagram-bar">
+                <span>Армирование: {computed.res.recommendedRebarText}</span>
+                <button
+                  type="button"
+                  className="primary-button compact-button"
+                  onClick={() => {
+                    const blob = new Blob([computed.res.dxfDrawingText], { type: 'application/dxf;charset=utf-8' });
+                    void deliverExportFile(blob, `retaining-wall-H${rwdH}.dxf`, false, 'DXF подпорной стены').then(() => onNotify('DXF-чертёж сечения и арматуры подпорной стены скачан.'));
+                  }}
+                >
+                  <FileText size={14} /> Скачать DXF-чертёж арматуры
+                </button>
+              </div>
+              <svg viewBox="0 0 320 190" className="structural-svg" style={{ maxHeight: 190 }}>
+                {(() => {
+                  const H = Math.max(0.5, parseNum(rwdH)), B = Math.max(0.5, parseNum(rwdB));
+                  const toe = Math.min(B - 0.1, Math.max(0, parseNum(rwdToe)));
+                  const tS = Math.max(0.1, parseNum(rwdStemT)), tF = Math.max(0.1, parseNum(rwdFootT));
+                  const sc = Math.min(180 / B, 130 / H);
+                  const ox = 70, oy = 158;
+                  const pts = [
+                    [ox, oy],
+                    [ox + B * sc, oy],
+                    [ox + B * sc, oy - tF * sc],
+                    [ox + (toe + tS) * sc, oy - tF * sc],
+                    [ox + (toe + tS) * sc, oy - H * sc],
+                    [ox + toe * sc, oy - H * sc],
+                    [ox + toe * sc, oy - tF * sc],
+                    [ox, oy - tF * sc],
+                  ].map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+                  return (
+                    <>
+                      <polygon points={pts} fill="rgba(148,163,184,0.22)" stroke="#38bdf8" strokeWidth={2} />
+                      <line x1={ox + (toe + tS - 0.04) * sc} y1={oy - 0.05 * sc} x2={ox + (toe + tS - 0.04) * sc} y2={oy - (H - 0.05) * sc} stroke="#f97316" strokeWidth={2.2} />
+                      <line x1={ox + 0.05 * sc} y1={oy - (tF - 0.05) * sc} x2={ox + (B - 0.05) * sc} y2={oy - (tF - 0.05) * sc} stroke="#f97316" strokeWidth={2} />
+                      <text x={160} y={180} textAnchor="middle" fill="currentColor" fontSize="10.5">
+                        K_опр = {computed.res.overturningSafetyFactor.toFixed(2)} · K_сдв = {computed.res.slidingSafetyFactor.toFixed(2)} · p_max = {computed.res.maxSoilPressureKPa.toFixed(0)} кПа
+                      </text>
+                    </>
+                  );
+                })()}
+              </svg>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'slab-punching' && (
+        <>
+          <div className="form-grid">
+            <label>Расположение колонны
+              <select value={pchPos} onChange={e => setPchPos(e.target.value as PunchingColumnPosition)}>
+                <option value="interior">Внутренняя (замкнутый контур)</option>
+                <option value="edge">Краевая (П-образный контур у края)</option>
+                <option value="corner">Угловая (Г-образный контур)</option>
+              </select>
+            </label>
+            <label>Класс бетона плиты<select value={pchConc} onChange={e => setPchConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Размер колонны a, мм<input inputMode="numeric" value={pchA} onChange={e => setPchA(e.target.value)} /></label>
+            <label>Размер колонны b, мм<input inputMode="numeric" value={pchB} onChange={e => setPchB(e.target.value)} /></label>
+            <label>Толщина плиты / фунд. h, мм<input inputMode="numeric" value={pchH} onChange={e => setPchH(e.target.value)} /></label>
+            <label>Привязка ц.т. арматуры a_защ, мм<input inputMode="numeric" value={pchCov} onChange={e => setPchCov(e.target.value)} /></label>
+            <label>Продавливающая сила F, кН<input inputMode="decimal" value={pchF} onChange={e => setPchF(e.target.value)} /></label>
+            <label>Неуравновешенный момент Mx, кН·м<input inputMode="decimal" value={pchMx} onChange={e => setPchMx(e.target.value)} /></label>
+            <label>Момент My, кН·м<input inputMode="decimal" value={pchMy} onChange={e => setPchMy(e.target.value)} /></label>
+            <label>Вычет проёма в контуре, мм<input inputMode="numeric" value={pchHole} onChange={e => setPchHole(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'slab-punching' && (
+            <div className="structural-diagram-card" style={{ marginTop: 12 }}>
+              <div className="structural-diagram-bar">
+                <span>Критический расчётный контур продавливания u = {computed.res.perimeterM.toFixed(3)} м (на расстоянии h₀/2 = {(computed.res.effectiveDepthMm / 2).toFixed(0)} мм)</span>
+                <span className={`status-pill ${computed.res.exceedsUpperLimit ? 'warning' : 'verified'}`}>
+                  {computed.res.exceedsUpperLimit ? 'Превышен 2·F_b,ult' : computed.res.needsShearRebar ? 'Нужно попер. армирование' : 'Достаточно бетона'}
+                </span>
+              </div>
+              <svg viewBox="0 0 320 210" className="structural-svg" style={{ maxHeight: 200 }}>
+                {/* Slab zone */}
+                <rect x={pchPos === 'interior' ? 20 : 80} y={pchPos === 'corner' ? 50 : 18} width={220} height={160} fill="rgba(56,189,248,0.08)" stroke="#64748b" strokeDasharray="4 4" />
+                {/* Critical contour */}
+                {pchPos === 'interior' && (
+                  <rect x={100} y={55} width={120} height={100} fill="none" stroke="#f97316" strokeWidth={2.5} strokeDasharray="6 4" />
+                )}
+                {pchPos === 'edge' && (
+                  <polyline points="80,55 210,55 210,155 80,155" fill="none" stroke="#f97316" strokeWidth={2.5} strokeDasharray="6 4" />
+                )}
+                {pchPos === 'corner' && (
+                  <polyline points="80,155 210,155 210,50" fill="none" stroke="#f97316" strokeWidth={2.5} strokeDasharray="6 4" />
+                )}
+                {/* Column */}
+                <rect x={pchPos === 'interior' ? 125 : 80} y={pchPos === 'corner' ? 50 : 75} width={70} height={60} fill="#334155" stroke="#38bdf8" strokeWidth={2} />
+                <text x={pchPos === 'interior' ? 160 : 115} y={pchPos === 'corner' ? 82 : 108} textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="700">{pchA}×{pchB}</text>
+                {Number(pchHole) > 0 && (
+                  <rect x={202} y={85} width={28} height={36} fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth={1.5} />
+                )}
+                <text x={160} y={196} textAnchor="middle" fill="currentColor" fontSize="10.5">
+                  F_b,ult = {computed.res.fbUltKN.toFixed(0)} кН · Загрузка бетона: {computed.res.utilizationConcretePct.toFixed(0)}%
+                </text>
+              </svg>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'anchors-base' && (
+        <>
+          <div className="form-grid">
+            <label className="form-wide">Тип и класс анкера / болта
+              <select value={ancClass} onChange={e => setAncClass(e.target.value as AnchorBoltClass)}>
+                {ANCHOR_BOLT_SPECS.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
+              </select>
+            </label>
+            <label>Класс бетона<select value={ancConc} onChange={e => setAncConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Рядов болтов (вдоль M)<input inputMode="numeric" value={ancRows} onChange={e => setAncRows(e.target.value)} /></label>
+            <label>Болтов в ряду<input inputMode="numeric" value={ancPerRow} onChange={e => setAncPerRow(e.target.value)} /></label>
+            <label>Шаг рядов s₁, мм<input inputMode="numeric" value={ancS1} onChange={e => setAncS1(e.target.value)} /></label>
+            <label>Шаг поперёк s₂, мм<input inputMode="numeric" value={ancS2} onChange={e => setAncS2(e.target.value)} /></label>
+            <label>Краевое c₁, мм<input inputMode="numeric" value={ancC1} onChange={e => setAncC1(e.target.value)} /></label>
+            <label>Краевое c₂, мм<input inputMode="numeric" value={ancC2} onChange={e => setAncC2(e.target.value)} /></label>
+            <label>Глубина анкеровки h_ef, мм<input inputMode="numeric" value={ancHef} onChange={e => setAncHef(e.target.value)} /></label>
+            <label>Осевая N (+сж / −отрыв), кН<input inputMode="decimal" value={ancN} onChange={e => setAncN(e.target.value)} /></label>
+            <label>Момент M, кН·м<input inputMode="decimal" value={ancM} onChange={e => setAncM(e.target.value)} /></label>
+            <label>Поперечный сдвиг V, кН<input inputMode="decimal" value={ancV} onChange={e => setAncV(e.target.value)} /></label>
+            <label className="checkbox-inline"><input type="checkbox" checked={ancCracked} onChange={e => setAncCracked(e.target.checked)} /> Бетон с трещинами в растянутой зоне</label>
+          </div>
+          {computed.ok && computed.kind === 'anchors-base' && (
+            <div className="structural-diagram-card" style={{ marginTop: 12 }}>
+              <div className="structural-diagram-bar">
+                <span>Схема опорной плиты {computed.res.plateWidthMm}×{computed.res.plateHeightMm} мм ({computed.res.totalBolts} болт.)</span>
+                <span className={`status-pill ${computed.res.passes ? 'verified' : 'warning'}`}>
+                  N–V: {computed.res.utilizationCombinedPct.toFixed(1)}% ({computed.res.passes ? 'Проходит' : 'Перегруз'})
+                </span>
+              </div>
+              <svg viewBox="0 0 300 200" className="structural-svg" style={{ maxHeight: 195 }}>
+                {(() => {
+                  const sc = Math.min(180 / computed.res.plateWidthMm, 145 / computed.res.plateHeightMm);
+                  const pw = computed.res.plateWidthMm * sc;
+                  const ph = computed.res.plateHeightMm * sc;
+                  const px = (300 - pw) / 2;
+                  const py = (180 - ph) / 2;
+                  return (
+                    <>
+                      <rect x={px} y={py} width={pw} height={ph} fill="rgba(56,189,248,0.14)" stroke="#38bdf8" strokeWidth={2} rx={4} />
+                      <rect x={px + pw * 0.25} y={py + ph * 0.25} width={pw * 0.5} height={ph * 0.5} fill="none" stroke="#94a3b8" strokeDasharray="3 3" />
+                      {computed.res.bolts.map((b, idx) => (
+                        <g key={idx}>
+                          <circle
+                            cx={150 + b.xMm * sc}
+                            cy={90 + b.yMm * sc}
+                            r={6}
+                            fill={b.tensionKN > 1 ? '#ef4444' : '#10b981'}
+                            stroke="#ffffff"
+                            strokeWidth={1.5}
+                          />
+                        </g>
+                      ))}
+                      <text x={150} y={192} textAnchor="middle" fill="currentColor" fontSize="10.5">
+                        Красные = растянутые болты ({computed.res.tensionPerOuterBoltKN.toFixed(1)} кН/болт) · Конус = {computed.res.concreteConeCapacityGroupKN.toFixed(0)} кН
+                      </text>
+                    </>
+                  );
+                })()}
+              </svg>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'steel-joints' && (
+        <>
+          <div className="section-actions" style={{ marginBottom: 12 }}>
+            <button className={`secondary-button compact-button ${jointKind === 'bolts' ? 'active' : ''}`} onClick={() => setJointKind('bolts')}>Болты</button>
+            <button className={`secondary-button compact-button ${jointKind === 'weld' ? 'active' : ''}`} onClick={() => setJointKind('weld')}>Сварка угловая</button>
+            <button className={`secondary-button compact-button ${jointKind === 'base' ? 'active' : ''}`} onClick={() => setJointKind('base')}>База колонны</button>
+          </div>
+          {jointKind === 'bolts' ? (
+            <div className="form-grid">
+              <label>Сила N, кН<input inputMode="decimal" value={bN} onChange={e => setBN(e.target.value)} /></label>
+              <label>Число болтов<input inputMode="numeric" value={bCnt} onChange={e => setBCnt(e.target.value)} /></label>
+              <label>Диаметр болта, мм<input inputMode="numeric" value={bDia} onChange={e => setBDia(e.target.value)} /></label>
+              <label>Плоскостей среза<input inputMode="numeric" value={bPlanes} onChange={e => setBPlanes(e.target.value)} /></label>
+              <label>Толщина пакета Σt, мм<input inputMode="decimal" value={bThick} onChange={e => setBThick(e.target.value)} /></label>
+              <label>Rbs, МПа<input inputMode="decimal" value={bRbs} onChange={e => setBRbs(e.target.value)} /></label>
+              <label>Rbp, МПа<input inputMode="decimal" value={bRbp} onChange={e => setBRbp(e.target.value)} /></label>
+            </div>
+          ) : jointKind === 'weld' ? (
+            <div className="form-grid">
+              <label>Сила N, кН<input inputMode="decimal" value={wForce} onChange={e => setWForce(e.target.value)} /></label>
+              <label>Катет kf, мм<input inputMode="decimal" value={wKf} onChange={e => setWKf(e.target.value)} /></label>
+              <label>Сумм. длина lw, мм<input inputMode="decimal" value={wLen} onChange={e => setWLen(e.target.value)} /></label>
+              <label>Rwf шва, МПа<input inputMode="decimal" value={wRwf} onChange={e => setWRwf(e.target.value)} /></label>
+              <label>Rwz сплавления, МПа<input inputMode="decimal" value={wRwz} onChange={e => setWRwz(e.target.value)} /></label>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <label>Сила N, кН<input inputMode="decimal" value={bpN} onChange={e => setBpN(e.target.value)} /></label>
+              <label>Момент M, кН·м<input inputMode="decimal" value={bpM} onChange={e => setBpM(e.target.value)} /></label>
+              <label>Ширина плиты B, мм<input inputMode="numeric" value={bpB} onChange={e => setBpB(e.target.value)} /></label>
+              <label>Длина плиты L, мм<input inputMode="numeric" value={bpL} onChange={e => setBpL(e.target.value)} /></label>
+              <label>Толщина t, мм<input inputMode="numeric" value={bpT} onChange={e => setBpT(e.target.value)} /></label>
+              <label>Консоль c, мм<input inputMode="numeric" value={bpC} onChange={e => setBpC(e.target.value)} /></label>
+              <label>Rb,loc бетона, МПа<input inputMode="decimal" value={bpRb} onChange={e => setBpRb(e.target.value)} /></label>
+              <label>Ry стали плиты, МПа<input inputMode="decimal" value={bpRy} onChange={e => setBpRy(e.target.value)} /></label>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'geotech' && (
+        <>
+          <div className="section-actions" style={{ marginBottom: 12 }}>
+            <button className={`secondary-button compact-button ${geoKind === 'settlement' ? 'active' : ''}`} onClick={() => setGeoKind('settlement')}>Осадка грунта</button>
+            <button className={`secondary-button compact-button ${geoKind === 'strip' ? 'active' : ''}`} onClick={() => setGeoKind('strip')}>Ленточный фунд.</button>
+            <button className={`secondary-button compact-button ${geoKind === 'pile' ? 'active' : ''}`} onClick={() => setGeoKind('pile')}>Свайный ростверк</button>
+            <button className={`secondary-button compact-button ${geoKind === 'retaining' ? 'active' : ''}`} onClick={() => setGeoKind('retaining')}>Подпорная стена</button>
+          </div>
+          {geoKind === 'settlement' ? (
+            <div className="form-grid">
+              <label>Давление p, кПа<input inputMode="decimal" value={geoP} onChange={e => setGeoP(e.target.value)} /></label>
+              <label>Глубина d, м<input inputMode="decimal" value={geoD} onChange={e => setGeoD(e.target.value)} /></label>
+              <label>Ширина B, м<input inputMode="decimal" value={geoB} onChange={e => setGeoB(e.target.value)} /></label>
+              <label>Длина L, м<input inputMode="decimal" value={geoL} onChange={e => setGeoL(e.target.value)} /></label>
+              <label>Слой 1 E1, МПа<input inputMode="decimal" value={e1} onChange={e => setE1(e.target.value)} /></label>
+              <label>Толщина h1, м<input inputMode="decimal" value={h1} onChange={e => setH1(e.target.value)} /></label>
+              <label>Слой 2 E2, МПа<input inputMode="decimal" value={e2} onChange={e => setE2(e.target.value)} /></label>
+              <label>Толщина h2, м<input inputMode="decimal" value={h2} onChange={e => setH2(e.target.value)} /></label>
+            </div>
+          ) : geoKind === 'strip' ? (
+            <div className="form-grid">
+              <label>Нагрузка N на 1 п.м., кН/м<input inputMode="decimal" value={stripN} onChange={e => setStripN(e.target.value)} /></label>
+              <label>Момент M, кН·м/м<input inputMode="decimal" value={stripM} onChange={e => setStripM(e.target.value)} /></label>
+              <label>Толщина стены, м<input inputMode="decimal" value={stripWall} onChange={e => setStripWall(e.target.value)} /></label>
+              <label>Ширина ленты b, м<input inputMode="decimal" value={stripB} onChange={e => setStripB(e.target.value)} /></label>
+              <label>Высота подошвы h, мм<input inputMode="numeric" value={stripH} onChange={e => setStripH(e.target.value)} /></label>
+              <label>Глубина заложения d, м<input inputMode="decimal" value={stripD} onChange={e => setStripD(e.target.value)} /></label>
+              <label>Расч. сопротивление грунта R, кПа<input inputMode="decimal" value={stripR} onChange={e => setStripR(e.target.value)} /></label>
+            </div>
+          ) : geoKind === 'pile' ? (
+            <div className="form-grid">
+              <label>Сторона сваи, мм<input inputMode="numeric" value={pileSide} onChange={e => setPileSide(e.target.value)} /></label>
+              <label>Длина L, м<input inputMode="decimal" value={pileLen} onChange={e => setPileLen(e.target.value)} /></label>
+              <label>Под остриём R, кПа<input inputMode="decimal" value={pileR} onChange={e => setPileR(e.target.value)} /></label>
+              <label>По боковой f, кПа<input inputMode="decimal" value={pileF} onChange={e => setPileF(e.target.value)} /></label>
+              <label>Свай в кусте<input inputMode="numeric" value={pileCnt} onChange={e => setPileCnt(e.target.value)} /></label>
+              <label>Сила N, кН<input inputMode="decimal" value={pileN} onChange={e => setPileN(e.target.value)} /></label>
+              <label>Момент M, кН·м<input inputMode="decimal" value={pileM} onChange={e => setPileM(e.target.value)} /></label>
+              <label>Отступ x_max, м<input inputMode="decimal" value={pileX} onChange={e => setPileX(e.target.value)} /></label>
+              <label>Сумма Σx², м²<input inputMode="decimal" value={pileSumX2} onChange={e => setPileSumX2(e.target.value)} /></label>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <label>Высота H, м<input inputMode="decimal" value={rwH} onChange={e => setRwH(e.target.value)} /></label>
+              <label>Ширина подошвы B, м<input inputMode="decimal" value={rwB} onChange={e => setRwB(e.target.value)} /></label>
+              <label>Вес стены G, кН/м<input inputMode="decimal" value={rwG} onChange={e => setRwG(e.target.value)} /></label>
+              <label>Угол трения φ, °<input inputMode="decimal" value={rwPhi} onChange={e => setRwPhi(e.target.value)} /></label>
+              <label>Плотность грунта, кН/м³<input inputMode="decimal" value={rwGamma} onChange={e => setRwGamma(e.target.value)} /></label>
+              <label>Нагрузка на бровке q, кПа<input inputMode="decimal" value={rwQ} onChange={e => setRwQ(e.target.value)} /></label>
+              <label>Трение по подошве μ<input inputMode="decimal" value={rwMu} onChange={e => setRwMu(e.target.value)} /></label>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'timber-sp64' && (
+        <div className="form-grid">
+          <label>Сорт древесины<select value={timGrade} onChange={e => setTimGrade(e.target.value as TimberGradeId)}>{Object.entries(TIMBER_GRADE_PARAMS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+          <label>Ширина b, мм<input inputMode="numeric" value={timB} onChange={e => setTimB(e.target.value)} /></label>
+          <label>Высота h, мм<input inputMode="numeric" value={timH} onChange={e => setTimH(e.target.value)} /></label>
+          <label>Пролёт балки L, м<input inputMode="decimal" value={timL} onChange={e => setTimL(e.target.value)} /></label>
+          <label>Нагрузка q (изгиб), кН/м<input inputMode="decimal" value={timQ} onChange={e => setTimQ(e.target.value)} /></label>
+          <label>Сжатие N (стойка), кН<input inputMode="decimal" value={timN} onChange={e => setTimN(e.target.value)} /></label>
+          <label>Расч. длина стойки l0, м<input inputMode="decimal" value={timLef} onChange={e => setTimLef(e.target.value)} /></label>
+        </div>
+      )}
+
+      {mod === 'advanced-mech' && (
+        <>
+          <div className="thermal-zone-note" style={{ marginBottom: 10 }}>
+            <b>Отдельные проверяемые модули нелинейности и динамики:</b> изолированы от линейно-упругого ядра МКЭ (для исключения смешения гипотез и упрощения ручной проверки).
+          </div>
+          <div className="section-actions" style={{ marginBottom: 10 }}>
+            <button className={advKind === 'p-delta' ? 'primary-button compact-button' : 'secondary-button compact-button'} onClick={() => setAdvKind('p-delta')}>Геометрическая нелинейность (P-Δ)</button>
+            <button className={advKind === 'plastic' ? 'primary-button compact-button' : 'secondary-button compact-button'} onClick={() => setAdvKind('plastic')}>Физическая нелинейность (M_pl)</button>
+            <button className={advKind === 'wind-dyn' ? 'primary-button compact-button' : 'secondary-button compact-button'} onClick={() => setAdvKind('wind-dyn')}>Динамика и пульсация ветра (СП 20)</button>
+          </div>
+          {advKind === 'p-delta' ? (
+            <div className="form-grid">
+              <label>Схема стойки<select value={pdScheme} onChange={e => setPdScheme(e.target.value as 'cantilever' | 'pinned-pinned')}><option value="cantilever">Консоль (l_ef = 2L)</option><option value="pinned-pinned">Шарнирная стойка (l_ef = L)</option></select></label>
+              <label>Высота стойки L, м<input inputMode="decimal" value={pdH} onChange={e => setPdH(e.target.value)} /></label>
+              <label>Модуль E, МПа<input inputMode="decimal" value={pdE} onChange={e => setPdE(e.target.value)} /></label>
+              <label>Момент инерции I, см⁴<input inputMode="decimal" value={pdI} onChange={e => setPdI(e.target.value)} /></label>
+              <label>Сжимающая сила N, кН<input inputMode="decimal" value={pdN} onChange={e => setPdN(e.target.value)} /></label>
+              <label>Поперечная q, кН/м<input inputMode="decimal" value={pdQ} onChange={e => setPdQ(e.target.value)} /></label>
+              <label>Гориз. сила H (верх/середина), кН<input inputMode="decimal" value={pdTopH} onChange={e => setPdTopH(e.target.value)} /></label>
+            </div>
+          ) : advKind === 'plastic' ? (
+            <div className="form-grid">
+              <label>Опирание балки<select value={plSup} onChange={e => setPlSup(e.target.value as 'pinned-pinned' | 'fixed-fixed' | 'cantilever')}><option value="fixed-fixed">Двусторонняя заделка (перераспределение)</option><option value="pinned-pinned">Шарнирная на двух опорах</option><option value="cantilever">Консоль</option></select></label>
+              <label>Пролёт L, м<input inputMode="decimal" value={plL} onChange={e => setPlL(e.target.value)} /></label>
+              <label>Нагрузка q, кН/м<input inputMode="decimal" value={plQ} onChange={e => setPlQ(e.target.value)} /></label>
+              <label>Модуль E, МПа<input inputMode="decimal" value={plE} onChange={e => setPlE(e.target.value)} /></label>
+              <label>Момент инерции I, см⁴<input inputMode="decimal" value={plI} onChange={e => setPlI(e.target.value)} /></label>
+              <label>Упругий момент W_el, см³<input inputMode="decimal" value={plWel} onChange={e => setPlWel(e.target.value)} /></label>
+              <label>Пластический W_pl, см³<input inputMode="decimal" value={plWpl} onChange={e => setPlWpl(e.target.value)} /></label>
+              <label>Предел текучести Ry, МПа<input inputMode="decimal" value={plRy} onChange={e => setPlRy(e.target.value)} /></label>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <label>Высота здания H, м<input inputMode="decimal" value={wdH} onChange={e => setWdH(e.target.value)} /></label>
+              <label>Ширина наветр. грани B, м<input inputMode="decimal" value={wdB} onChange={e => setWdB(e.target.value)} /></label>
+              <label>Модуль упругости E, МПа<input inputMode="decimal" value={wdE} onChange={e => setWdE(e.target.value)} /></label>
+              <label>Жёсткость (I здания), м⁴<input inputMode="decimal" value={wdI} onChange={e => setWdI(e.target.value)} /></label>
+              <label>Погонная масса m, т/м<input inputMode="decimal" value={wdMass} onChange={e => setWdMass(e.target.value)} /></label>
+              <label>Масса на верху, т<input inputMode="decimal" value={wdTopMass} onChange={e => setWdTopMass(e.target.value)} /></label>
+              <label>Ветровой район w0, кПа<input inputMode="decimal" value={wdW0} onChange={e => setWdW0(e.target.value)} /></label>
+              <label>Тип местности<select value={wdTerr} onChange={e => setWdTerr(e.target.value as 'A' | 'B' | 'C')}><option value="A">А — открытое побережье/степь</option><option value="B">В — городская застройка</option><option value="C">С — плотные высотные кварталы</option></select></label>
+            </div>
+          )}
+        </>
+      )}
+
+      {!computed.ok ? (
+        <div className="project-form-errors" style={{ marginTop: 14 }}><p>{computed.error}</p></div>
+      ) : (
+        <>
+          <div className="table-wrap" style={{ marginTop: 14 }}>
+            <table className="data-table">
+              <thead><tr><th>Шаг расчёта</th><th>Формула</th><th>Результат</th><th>Норма</th></tr></thead>
+              <tbody>
+                {computed.res.steps.map((s, idx) => (
+                  <tr key={idx}>
+                    <td>{s.stepTitle}</td>
+                    <td><code>{s.formula}</code>{'substitution' in s && s.substitution && <small className="muted-copy" style={{ display: 'block' }}>{s.substitution}</small>}</td>
+                    <td><b>{s.result}</b></td>
+                    <td>{s.clauseRef ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {'warnings' in computed.res && Array.isArray(computed.res.warnings) && computed.res.warnings.length > 0 && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              <b>Допущения и предупреждения:</b>
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {computed.res.warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}
+              </ul>
+            </div>
+          )}
+          <div className="section-actions" style={{ marginTop: 12 }}>
+            <button className="secondary-button" onClick={() => void exportModule('docx', false)}><FileText size={15} /> Word (.docx)</button>
+            <button className="secondary-button" onClick={() => void exportModule('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+            <button className="secondary-button" onClick={() => void exportModule('docx', true)}><Send size={15} /> На ноутбук</button>
+            <button className="primary-button" disabled={saving || !effectiveProjId} onClick={() => void saveCalc()}>
+              <Save size={16} /> {saving ? 'Сохранение…' : 'Сохранить в «Расчёты»'}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
