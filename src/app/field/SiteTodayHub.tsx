@@ -446,7 +446,7 @@ export function SiteTodayHub({
         </button>
         <button type="button" className={`site-tap-btn ${panel === 'kokk' ? 'active' : ''}`} onClick={() => setPanel(p => (p === 'kokk' ? 'none' : 'kokk'))}>
           <ClipboardCheck size={22} />
-          <span><b>Карта КОКК (14 ТТК)</b><small>Входной / операц. / приёмоч. → АОСР</small></span>
+          <span><b>Карта КОКК ({BUILTIN_TTK_TEMPLATES.length} ТТК)</b><small>Входной / операц. / приёмоч. → АОСР</small></span>
         </button>
       </div>
 
