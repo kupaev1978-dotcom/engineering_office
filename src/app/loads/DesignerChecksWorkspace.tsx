@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownCircle, FileSpreadsheet, FileText, Save, Send, ShieldCheck } from 'lucide-react';
-import type { Project } from '../../core/projects/model';
+import type { ConstructionElement, Project } from '../../core/projects/model';
 import type { ConcreteClassId, RebarGradeId } from '../../core/field/rebar';
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
@@ -50,6 +50,17 @@ import {
   checkSteelColumnBuckling,
   type SteelBucklingCurve,
 } from '../../core/structural/normChecks';
+import {
+  BATCH_CHECK_ELEMENT_HINTS,
+  BATCH_CHECK_ELEMENT_TYPES,
+  BATCH_CHECK_LABELS,
+  BATCH_LOAD_LABELS,
+  runBatchCheck,
+  summarizeBatchOutcomes,
+  type BatchCheckInput,
+  type BatchCheckKind,
+  type BatchCheckOutcome,
+} from '../../core/structural/batchChecks';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
@@ -77,11 +88,13 @@ const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(
 
 export function DesignerChecksWorkspace({
   projects,
+  elements = [],
   activeProjectId,
   onNotify,
   onCalculationSaved,
 }: {
   projects: Project[];
+  elements?: ConstructionElement[];
   activeProjectId?: string;
   onNotify: (msg: string) => void;
   onCalculationSaved?: () => void;
@@ -196,6 +209,14 @@ export function DesignerChecksWorkspace({
 
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
+
+  // Пакетный прогон проверок СП по элементам проекта
+  const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
+  const [batchIds, setBatchIds] = useState<string[]>([]);
+  const [batchLoads, setBatchLoads] = useState<Record<string, string>>({});
+  const [batchOutcomes, setBatchOutcomes] = useState<BatchCheckOutcome[] | null>(null);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [batchShowAll, setBatchShowAll] = useState(false);
 
   const activeTransfer = transfers.find(t => t.id === selectedTransferId) ?? transfers[0] ?? null;
 
@@ -608,6 +629,107 @@ export function DesignerChecksWorkspace({
       onCalculationSaved?.();
       onNotify('Расчёт конструктора с пошаговыми формулами сохранён в «Расчёты».');
     } finally { setSaving(false); }
+  };
+
+  const batchDefaultLoadText = () => (
+    batchKind === 'rc-shear-crack' ? nscQ
+      : batchKind === 'punching-shear' ? npsF
+      : batchKind === 'steel-buckling' ? nsbN
+      : nfbN
+  );
+
+  const batchCandidates = useMemo(() => elements.filter(e =>
+    e.projectId === effectiveProjId
+    && (batchShowAll || BATCH_CHECK_ELEMENT_TYPES[batchKind].includes(e.elementType)),
+  ), [elements, effectiveProjId, batchKind, batchShowAll]);
+
+  const buildBatchInput = (): BatchCheckInput => {
+    if (batchKind === 'rc-shear-crack') {
+      return {
+        kind: 'rc-shear-crack',
+        args: {
+          shearForceKN: parseNum(nscQ), serviceMomentKNM: parseNum(nscM), widthMm: parseNum(nscB), heightMm: parseNum(nscH),
+          coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia),
+          stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep),
+          mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim),
+        },
+      };
+    }
+    if (batchKind === 'punching-shear') {
+      return {
+        kind: 'punching-shear',
+        args: {
+          forceKN: parseNum(npsF), momentXKNM: parseNum(npsMx), momentYKNM: parseNum(npsMy),
+          columnAMm: parseNum(npsA), columnBMm: parseNum(npsB), slabThicknessMm: parseNum(npsH),
+          coverMm: parseNum(npsCov), concreteClass: npsClass,
+        },
+      };
+    }
+    if (batchKind === 'steel-buckling') {
+      return {
+        kind: 'steel-buckling',
+        args: {
+          axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA),
+          inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve,
+        },
+      };
+    }
+    return {
+      kind: 'footing-bearing',
+      args: {
+        verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy),
+        widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD), soilResistanceKPa: parseNum(nfbR),
+      },
+    };
+  };
+
+  const runBatchChecks = () => {
+    const chosen = batchCandidates.filter(e => batchIds.includes(e.id));
+    if (chosen.length === 0) { onNotify('Отметьте хотя бы один элемент для пакетного прогона.'); return; }
+    const fallback = parseNum(batchDefaultLoadText());
+    const loads: Record<string, number> = {};
+    for (const el of chosen) {
+      const raw = batchLoads[el.id];
+      const value = raw === undefined || raw.trim() === '' ? fallback : parseNum(raw);
+      if (Number.isFinite(value)) loads[el.id] = value;
+    }
+    const outcomes = runBatchCheck(
+      buildBatchInput(),
+      chosen.map(el => ({ id: el.id, code: el.code, name: el.name, elementType: el.elementType })),
+      loads,
+    );
+    setBatchOutcomes(outcomes);
+    const sum = summarizeBatchOutcomes(outcomes);
+    onNotify(`Пакетный прогон: ${sum.total} элем. · прошло ${sum.passed} · не прошло ${sum.failed.length}.`);
+  };
+
+  const saveBatchChecks = async () => {
+    if (!batchOutcomes || batchOutcomes.length === 0) return;
+    if (!effectiveProjId) { onNotify('Сначала создайте проект.'); return; }
+    setBatchSaving(true);
+    try {
+      for (const o of batchOutcomes) {
+        const rec = await createFieldCalculationRecord({
+          projectId: effectiveProjId,
+          elementId: o.elementId,
+          moduleId: `designer-batch-${o.kind}`,
+          title: `${BATCH_CHECK_LABELS[o.kind]} · ${o.code} ${o.name}`,
+          inputs: [],
+          results: [
+            { key: 'passes', label: 'Проверка пройдена', value: o.passes },
+            ...o.details.map((d, i) => ({ key: `d${i + 1}`, label: d.label, value: d.value })),
+          ],
+          steps: o.steps,
+          warnings: o.error ? [o.error] : undefined,
+          workspace: 'constructor',
+        });
+        await calculationRepository.save(rec.task, rec.revision);
+      }
+      onCalculationSaved?.();
+      onNotify(`Пакетный прогон сохранён в «Расчёты»: ${batchOutcomes.length} записей.`);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : 'Не удалось сохранить пакетные проверки.');
+    } finally { setBatchSaving(false); }
   };
 
   const supportsLoadLinking = mod === 'rc-column' || mod === 'nm-column' || mod === 'slab-punching' || mod === 'anchors-base' || mod === 'steel-joints' || mod === 'geotech' || (mod === 'advanced-mech' && advKind === 'p-delta');
@@ -1222,6 +1344,117 @@ export function DesignerChecksWorkspace({
           <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={nfbR} onChange={e => setNfbR(e.target.value)} /></label>
         </div>
       )}
+
+      <div className="surface-card settings-section" style={{ marginTop: 14 }}>
+        <div className="card-title">
+          <div>
+            <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · СП 63 / 16 / 22</span>
+            <h3>Прогнать проверки сразу по всем элементам</h3>
+            <p className="muted-copy">Общие параметры берутся из формы выбранной проверки выше, а нагрузка задаётся для каждого элемента своя. Не прошедшие элементы выводятся отдельным списком.</p>
+          </div>
+        </div>
+        <div className="form-grid">
+          <label>Проверка
+            <select value={batchKind} onChange={e => { const next = e.target.value as BatchCheckKind; setBatchKind(next); setMod(next); setBatchIds([]); setBatchOutcomes(null); }}>
+              <option value="rc-shear-crack">{BATCH_CHECK_LABELS['rc-shear-crack']}</option>
+              <option value="punching-shear">{BATCH_CHECK_LABELS['punching-shear']}</option>
+              <option value="steel-buckling">{BATCH_CHECK_LABELS['steel-buckling']}</option>
+              <option value="footing-bearing">{BATCH_CHECK_LABELS['footing-bearing']}</option>
+            </select>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input type="checkbox" checked={batchShowAll} onChange={e => { setBatchShowAll(e.target.checked); setBatchIds([]); setBatchOutcomes(null); }} />
+            Показывать все элементы проекта (не только «{BATCH_CHECK_ELEMENT_HINTS[batchKind]}»)
+          </label>
+        </div>
+        {batchCandidates.length === 0 ? (
+          <p className="muted-copy" style={{ marginTop: 8 }}>В проекте нет элементов типа «{BATCH_CHECK_ELEMENT_HINTS[batchKind]}» — создайте их в «Проектах и объектах» или включите показ всех элементов.</p>
+        ) : (
+          <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              {batchCandidates.map(el => {
+                const checked = batchIds.includes(el.id);
+                return (
+                  <label key={el.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 8px', border: '1px solid var(--border, #334155)', borderRadius: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={e => {
+                        setBatchIds(old => (e.target.checked ? [...old, el.id] : old.filter(x => x !== el.id)));
+                        setBatchOutcomes(null);
+                      }}
+                    />
+                    <span>{el.code} · {el.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {batchIds.length > 0 && (
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table className="data-table">
+                  <thead><tr><th>Элемент</th><th>Тип</th><th>{BATCH_LOAD_LABELS[batchKind]}</th></tr></thead>
+                  <tbody>
+                    {batchCandidates.filter(el => batchIds.includes(el.id)).map(el => (
+                      <tr key={el.id}>
+                        <td>{el.code} · {el.name}</td>
+                        <td>{el.elementType}</td>
+                        <td>
+                          <input
+                            inputMode="decimal"
+                            style={{ width: 96 }}
+                            aria-label={`Нагрузка ${el.code}`}
+                            value={batchLoads[el.id] ?? batchDefaultLoadText()}
+                            onChange={e => { const v = e.target.value; setBatchLoads(old => ({ ...old, [el.id]: v })); setBatchOutcomes(null); }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="section-actions" style={{ marginTop: 10 }}>
+              <button className="secondary-button" onClick={() => { setBatchIds(batchCandidates.map(e => e.id)); setBatchOutcomes(null); }}>Отметить все ({batchCandidates.length})</button>
+              <button className="secondary-button" onClick={() => { setBatchIds([]); setBatchLoads({}); setBatchOutcomes(null); }}>Снять отметки</button>
+              <button className="primary-button" disabled={batchIds.length === 0} onClick={runBatchChecks}>Прогнать проверку ({batchIds.length} элем.)</button>
+              {batchOutcomes && batchOutcomes.length > 0 && (
+                <button className="secondary-button" disabled={batchSaving} onClick={() => void saveBatchChecks()}>
+                  <Save size={15} /> {batchSaving ? 'Сохранение…' : 'Сохранить все в «Расчёты»'}
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {batchOutcomes && batchOutcomes.length > 0 && (
+          <>
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="data-table">
+                <thead><tr><th>Элемент</th><th>Проверка</th><th>Статус</th><th>Результат</th></tr></thead>
+                <tbody>
+                  {batchOutcomes.map(o => (
+                    <tr key={o.elementId}>
+                      <td>{o.code} · {o.name}</td>
+                      <td>{BATCH_CHECK_LABELS[o.kind]}</td>
+                      <td><span className={`status-pill ${o.passes ? 'verified' : 'warning'}`}>{o.passes ? 'Проходит' : o.error ? 'Ошибка данных' : 'Не проходит'}</span></td>
+                      <td><small>{o.headline}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {batchOutcomes.some(o => !o.passes) && (
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                <b>Не прошедшие проверку ({batchOutcomes.filter(o => !o.passes).length}):</b>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {batchOutcomes.filter(o => !o.passes).map(o => (
+                    <li key={o.elementId}>{o.code} · {o.name}: {o.headline}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {!computed.ok ? (
         <div className="project-form-errors" style={{ marginTop: 14 }}><p>{computed.error}</p></div>
