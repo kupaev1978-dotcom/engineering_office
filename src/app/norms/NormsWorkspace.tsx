@@ -1,0 +1,234 @@
+import { useEffect, useState } from 'react';
+import { Edit3, Layers, Plus, Trash2 } from 'lucide-react';
+import type { NormDocument, NormVerification, NormativeProfile } from '../../core/norms/model';
+import { normativeRepository } from '../../infrastructure/database/calculationRepository';
+
+const VERIFICATION_LABELS: Record<NormVerification, string> = {
+  unverified: 'Не проверен',
+  verified: 'Проверен',
+  superseded: 'Заменён',
+};
+
+export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => void }) {
+  const [documents, setDocuments] = useState<NormDocument[]>([]);
+  const [profiles, setProfiles] = useState<NormativeProfile[]>([]);
+
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [type, setType] = useState<'SP' | 'GOST' | 'OTHER'>('SP');
+  const [designation, setDesignation] = useState('');
+  const [title, setTitle] = useState('');
+  const [edition, setEdition] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
+  const [copyVerifiedAt, setCopyVerifiedAt] = useState('');
+  const [amendments, setAmendments] = useState('');
+  const [clauses, setClauses] = useState('');
+  const [usedInModulesText, setUsedInModulesText] = useState('');
+  const [verification, setVerification] = useState<NormVerification>('unverified');
+  const [notes, setNotes] = useState('');
+
+  const [profileName, setProfileName] = useState('');
+  const [profileJurisdiction, setProfileJurisdiction] = useState('РФ (СП / ГОСТ Р 21.101-2026)');
+  const [profileDesc, setProfileDesc] = useState('');
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+
+  const refresh = async () => {
+    try {
+      const [docs, profs] = await Promise.all([
+        normativeRepository.listDocuments(),
+        normativeRepository.listProfiles(),
+      ]);
+      setDocuments(docs);
+      setProfiles(profs);
+    } catch {
+      onNotify('Не удалось загрузить нормативный реестр.');
+    }
+  };
+
+  useEffect(() => { void refresh(); }, []);
+
+  const resetDocForm = () => {
+    setEditingDocId(null);
+    setDesignation(''); setTitle(''); setEdition(''); setEffectiveFrom('');
+    setCopyVerifiedAt(''); setAmendments(''); setClauses(''); setUsedInModulesText('');
+    setVerification('unverified'); setNotes('');
+  };
+
+  const saveDocument = async () => {
+    if (!designation.trim() || !title.trim() || !edition.trim()) {
+      onNotify('Заполните обозначение, название и редакцию.');
+      return;
+    }
+    const existing = editingDocId ? documents.find(d => d.id === editingDocId) ?? null : null;
+    const timestamp = new Date().toISOString();
+    const usedInModules = usedInModulesText.split(',').map(s => s.trim()).filter(Boolean);
+    const doc: NormDocument = {
+      id: existing?.id ?? crypto.randomUUID(),
+      type,
+      designation: designation.trim(),
+      title: title.trim(),
+      edition: edition.trim(),
+      effectiveFrom: effectiveFrom || null,
+      effectiveTo: existing?.effectiveTo ?? null,
+      verification,
+      sourceUrl: existing?.sourceUrl ?? null,
+      amendments: amendments.trim() || undefined,
+      copyVerifiedAt: copyVerifiedAt || null,
+      clauses: clauses.trim() || undefined,
+      usedInModules: usedInModules.length ? usedInModules : undefined,
+      relatedDocIds: existing?.relatedDocIds,
+      notes: notes.trim() || 'Добавлен пользователем. Актуальность требует сверки по официальному источнику.',
+      createdAt: existing?.createdAt ?? timestamp,
+      updatedAt: timestamp,
+    };
+    try {
+      await normativeRepository.saveDocument(doc);
+      resetDocForm();
+      await refresh();
+      onNotify(existing ? 'Нормативный документ обновлён.' : 'Документ добавлен в реестр.');
+    } catch {
+      onNotify('Не удалось сохранить документ.');
+    }
+  };
+
+  const startEditDoc = (doc: NormDocument) => {
+    setEditingDocId(doc.id);
+    setType(doc.type);
+    setDesignation(doc.designation);
+    setTitle(doc.title);
+    setEdition(doc.edition);
+    setEffectiveFrom(doc.effectiveFrom ?? '');
+    setCopyVerifiedAt(doc.copyVerifiedAt ?? '');
+    setAmendments(doc.amendments ?? '');
+    setClauses(doc.clauses ?? '');
+    setUsedInModulesText((doc.usedInModules ?? []).join(', '));
+    setVerification(doc.verification);
+    setNotes(doc.notes);
+  };
+
+  const saveProfile = async () => {
+    if (!profileName.trim()) { onNotify('Укажите название нормативного профиля.'); return; }
+    const timestamp = new Date().toISOString();
+    const profile: NormativeProfile = {
+      id: crypto.randomUUID(),
+      name: profileName.trim(),
+      description: profileDesc.trim(),
+      jurisdiction: profileJurisdiction.trim() || 'РФ',
+      documentIds: selectedDocIds,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await normativeRepository.saveProfile(profile);
+    setProfileName(''); setProfileDesc(''); setSelectedDocIds([]);
+    await refresh();
+    onNotify('Нормативный профиль сохранён.');
+  };
+
+  const toggleDocInProfile = (id: string) =>
+    setSelectedDocIds(old => (old.includes(id) ? old.filter(x => x !== id) : [...old, id]));
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="breadcrumb">Общие справочники</div>
+          <h1>Нормативная база и профили</h1>
+          <p>Реестр СП, ГОСТ, изменения, дата актуальности копии, применяемые пункты и профили. Оформление отчётов учитывает ГОСТ Р 21.101-2026.</p>
+        </div>
+      </div>
+
+      <div className="info-banner" style={{ marginBottom: 14 }}>
+        <b>СПДС / ГОСТ Р 21.101-2026:</b> каждый расчётный снимок фиксирует применённую редакцию норм и не пересчитывается автоматически при изменении справочника. Полные тексты стандартов добавляются пользователем при наличии прав использования.
+      </div>
+
+      <section className="surface-card settings-section">
+        <div className="card-title"><div><span className="kicker">РЕЕСТР ДОКУМЕНТОВ</span><h3>{editingDocId ? 'Редактировать документ' : 'Добавить нормативный документ'}</h3></div></div>
+        <div className="form-grid">
+          <label>Тип<select value={type} onChange={e => setType(e.target.value as typeof type)}><option value="SP">СП</option><option value="GOST">ГОСТ</option><option value="OTHER">Другой</option></select></label>
+          <label>Обозначение<input value={designation} onChange={e => setDesignation(e.target.value)} placeholder="СП 63.13330.2018 / ГОСТ Р 21.101-2026" /></label>
+          <label>Редакция<input value={edition} onChange={e => setEdition(e.target.value)} placeholder="2018 (с Изм. 1, 2)" /></label>
+          <label>Дата введения<input type="date" value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} /></label>
+          <label className="form-wide">Наименование<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Бетонные и железобетонные конструкции" /></label>
+          <label>Изменения и поправки<input value={amendments} onChange={e => setAmendments(e.target.value)} placeholder="Изм. № 1 от 2021, Изм. № 2" /></label>
+          <label>Дата актуальности копии<input type="date" value={copyVerifiedAt} onChange={e => setCopyVerifiedAt(e.target.value)} /></label>
+          <label>Ключевые пункты и таблицы<input value={clauses} onChange={e => setClauses(e.target.value)} placeholder="п. 8.1.8, 8.1.32, табл. 6.7" /></label>
+          <label>Использующие модули<input value={usedInModulesText} onChange={e => setUsedInModulesText(e.target.value)} placeholder="ЖБ балка, Срез/трещины, ПТО" /></label>
+          <label>Статус проверки<select value={verification} onChange={e => setVerification(e.target.value as NormVerification)}>{Object.entries(VERIFICATION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Примечание<input value={notes} onChange={e => setNotes(e.target.value)} /></label>
+        </div>
+        <div className="section-actions" style={{ marginTop: 12 }}>
+          <button className="primary-button" onClick={() => void saveDocument()}><Plus size={15} /> {editingDocId ? 'Сохранить изменения' : 'Добавить в реестр'}</button>
+          {editingDocId && <button className="secondary-button" onClick={resetDocForm}>Отмена</button>}
+        </div>
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title"><div><span className="kicker">ДОКУМЕНТЫ</span><h3>Записи · {documents.length}</h3></div></div>
+        {documents.length === 0 ? <p className="muted-copy">Реестр пока пуст. Документы добавляются вручную; автоматическое заполнение не выполняется.</p> : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Тип</th><th>Обозначение</th><th>Наименование / пункты</th><th>Редакция и поправки</th><th>Статус</th><th></th></tr></thead>
+              <tbody>
+                {documents.map(doc => (
+                  <tr key={doc.id}>
+                    <td>{doc.type === 'SP' ? 'СП' : doc.type === 'GOST' ? 'ГОСТ' : 'Другой'}</td>
+                    <td><b>{doc.designation}</b>{doc.effectiveFrom && <small className="muted-copy">введён {doc.effectiveFrom}</small>}{doc.copyVerifiedAt && <small className="muted-copy">копия от {doc.copyVerifiedAt}</small>}</td>
+                    <td>{doc.title}{doc.clauses && <small className="muted-copy">Пункты: {doc.clauses}</small>}{doc.usedInModules?.length ? <small className="muted-copy">Модули: {doc.usedInModules.join(', ')}</small> : null}</td>
+                    <td>{doc.edition}{doc.amendments && <small className="muted-copy">{doc.amendments}</small>}</td>
+                    <td>
+                      <select
+                        aria-label={`Статус ${doc.designation}`}
+                        value={doc.verification}
+                        onChange={e => void normativeRepository.saveDocument({ ...doc, verification: e.target.value as NormVerification, updatedAt: new Date().toISOString() }).then(refresh)}
+                      >
+                        {Object.entries(VERIFICATION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                      </select>
+                    </td>
+                    <td style={{ display: 'flex', gap: 6 }}>
+                      <button className="mini-icon-button" title="Изменить" onClick={() => startEditDoc(doc)}><Edit3 size={14} /></button>
+                      <button className="mini-icon-button danger" title="Удалить" onClick={() => { if (window.confirm(`Удалить «${doc.designation}»?`)) void normativeRepository.deleteDocument(doc.id).then(refresh); }}><Trash2 size={14} /></button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title"><div><span className="kicker">НОРМАТИВНЫЕ ПРОФИЛИ</span><h3>Сборка комплектов норм для объектов</h3></div><Layers size={18} /></div>
+        <div className="form-grid">
+          <label>Название профиля<input value={profileName} onChange={e => setProfileName(e.target.value)} placeholder="Комплект КЖ / Стройконтроль" /></label>
+          <label>Юрисдикция<input value={profileJurisdiction} onChange={e => setProfileJurisdiction(e.target.value)} /></label>
+          <label className="form-wide">Описание<input value={profileDesc} onChange={e => setProfileDesc(e.target.value)} placeholder="Набор стандартов, применяемых на объекте" /></label>
+        </div>
+        {documents.length > 0 && (
+          <div className="section-actions" style={{ marginTop: 10 }}>
+            {documents.map(doc => (
+              <label key={doc.id} className="snap-toggle">
+                <input type="checkbox" checked={selectedDocIds.includes(doc.id)} onChange={() => toggleDocInProfile(doc.id)} />
+                {doc.designation}
+              </label>
+            ))}
+          </div>
+        )}
+        <div className="section-actions" style={{ marginTop: 12 }}>
+          <button className="primary-button" onClick={() => void saveProfile()}><Plus size={15} /> Создать профиль</button>
+        </div>
+        {profiles.length > 0 && (
+          <div className="geometry-list" style={{ marginTop: 14 }}>
+            {profiles.map(p => (
+              <article className="geometry-item" key={p.id}>
+                <div className="geometry-item-head">
+                  <div><b>{p.name}</b><small>{p.jurisdiction} · документов: {p.documentIds.length}</small></div>
+                  <button className="mini-icon-button danger" onClick={() => void normativeRepository.deleteProfile(p.id).then(refresh)}><Trash2 size={14} /></button>
+                </div>
+                {p.description && <p className="muted-copy" style={{ margin: '6px 0 0' }}>{p.description}</p>}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}

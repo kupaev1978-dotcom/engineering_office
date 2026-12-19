@@ -1,0 +1,1640 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  CheckSquare, FileSpreadsheet, FileText, Flame, Home, PaintBucket, Printer, Save, Search, Send, Thermometer, Wind, Zap,
+} from 'lucide-react';
+import {
+  calculateElectricalLineModule,
+  calculateFacadeModule,
+  calculateFinishingModule,
+  calculatePipeDuctModule,
+  calculateRoofModule,
+  calculateSp50_2024RequiredR,
+  calculateThermalBridgesAndVor,
+  calculateWallThermalSp50,
+  deriveSp50MoistureClimateFromCity,
+  determineThermalOperatingMode,
+  QUALITY_CHECKLISTS,
+  SP131_2025_CITIES,
+  SP50_THERMAL_MATERIALS,
+  THERMAL_MATERIAL_CATEGORY_LABELS,
+  type MaterialHatchType,
+  type SlabJointThermoOption,
+  type Sp50MoistureClimate,
+  type ThermalBuildingCategory,
+  type ThermalEnclosureType,
+  type ThermalHumidityZone,
+  type ThermalMaterialCategory,
+  type WallThermalLayer,
+} from '../../core/field/buildingModules';
+import type { WorkVolumeItem } from '../../core/pto/model';
+import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
+import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { calculationRepository } from '../../infrastructure/database/calculationRepository';
+import { ptoRepository } from '../../infrastructure/database/ptoRepository';
+import { deliverExportFile } from '../../infrastructure/export/ooxml';
+
+const escPrintHtml = (v: unknown) =>
+  String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const THERMAL_ZONE_GROUP_ORDER: readonly { zone: ThermalHumidityZone; label: string }[] = [
+  { zone: 'dry', label: 'Сухая зона влажности (3)' },
+  { zone: 'normal', label: 'Нормальная зона влажности (2)' },
+  { zone: 'wet', label: 'Влажная зона влажности (1)' },
+];
+
+const THERMAL_MATERIAL_CATEGORY_ORDER: readonly ThermalMaterialCategory[] = [
+  'insulation',
+  'concrete',
+  'masonry',
+  'plaster',
+  'wood',
+  'membrane',
+];
+
+type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'checklist';
+const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
+const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
+
+const LAYER_COLORS: Record<MaterialHatchType, { fill: string; patId: string; legend: string }> = {
+  plaster: { fill: '#cbd5e1', patId: 'pat-plaster', legend: 'Штукатурка / стяжка / ГКЛ' },
+  aerated: { fill: '#e2e8f0', patId: 'pat-aerated', legend: 'Ячеистый бетон (газобетон)' },
+  brick: { fill: '#fca5a5', patId: 'pat-brick', legend: 'Кирпичная кладка' },
+  concrete: { fill: '#94a3b8', patId: 'pat-concrete', legend: 'Железобетон' },
+  insulation: { fill: '#fde68a', patId: 'pat-insulation', legend: 'Теплоизоляция (минвата / ППС / ЭППС)' },
+  wood: { fill: '#fdba74', patId: 'pat-wood', legend: 'Древесина' },
+  membrane: { fill: '#334155', patId: 'pat-membrane', legend: 'Паро-/гидроизоляция' },
+  air: { fill: '#f8fafc', patId: 'pat-air', legend: 'Воздушная прослойка' },
+};
+
+function wrapLayerLegendLines(
+  items: readonly { name: string; thicknessMm: number; lambdaWMK: number; mu: number }[],
+  prefix: string,
+  maxChars = 94,
+): string[] {
+  const parts = items.map((l, i) => `${i + 1}) ${l.name} — ${l.thicknessMm} мм (λ=${l.lambdaWMK}, μ=${l.mu})`);
+  const lines: string[] = [];
+  let current = prefix;
+  for (let i = 0; i < parts.length; i += 1) {
+    const sep = current === prefix ? '' : ' · ';
+    const candidate = `${current}${sep}${parts[i]}`;
+    if (candidate.length > maxChars && current !== prefix) {
+      lines.push(current);
+      current = parts[i];
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.trim().length > 0) lines.push(current);
+  return lines;
+}
+
+async function renderSvgToPngBytes(svgEl: SVGSVGElement | null): Promise<Uint8Array | null> {
+  if (!svgEl || typeof document === 'undefined' || typeof XMLSerializer === 'undefined') return null;
+  try {
+    const rawXml = new XMLSerializer().serializeToString(svgEl).replace(/currentColor/g, '#0f172a');
+    const vb = svgEl.viewBox?.baseVal;
+    const vbW = vb && vb.width > 0 ? vb.width : 900;
+    const vbH = vb && vb.height > 0 ? vb.height : 520;
+    const url = URL.createObjectURL(new Blob([rawXml], { type: 'image/svg+xml;charset=utf-8' }));
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('svg-img-error'));
+        el.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(vbW * 2);
+      canvas.height = Math.round(vbH * 2);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) return null;
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function BuildingModulesWorkspace({
+  projectId,
+  elementId,
+  onNotify,
+  onCalculationSaved,
+}: {
+  projectId: string;
+  elementId?: string;
+  onNotify: (msg: string) => void;
+  onCalculationSaved?: () => void;
+}) {
+  const [sub, setSub] = useState<SubMod>('thermal-sp50');
+  const [saving, setSaving] = useState(false);
+  const thermalSvgRef = useRef<SVGSVGElement | null>(null);
+
+  // SP 50.13330.2024 + SP 131.13330.2025 Thermal state
+  const initCity = SP131_2025_CITIES[0]; // Москва (СП 131.13330.2025)
+  const initMoisture = deriveSp50MoistureClimateFromCity(initCity);
+  const [cityId, setCityId] = useState<string>(initCity.id);
+  const [cityQuery, setCityQuery] = useState('');
+  const [baseClimateCityId, setBaseClimateCityId] = useState<string>(initCity.id);
+  const [enclosureType, setEnclosureType] = useState<ThermalEnclosureType>('wall');
+  const [buildingCategory, setBuildingCategory] = useState<ThermalBuildingCategory>('cat1-residential');
+  const [humidityZone, setHumidityZone] = useState<ThermalHumidityZone>(initCity.humidityZone);
+  // По умолчанию параметры Б (в запас по прим. к табл. 2 СП 50.13330.2024), с возможностью ручного переключения на Авто / А
+  const [condModeOverride, setCondModeOverride] = useState<'auto' | 'A' | 'B'>('B');
+
+  const [materialSearchOpen, setMaterialSearchOpen] = useState(false);
+  const [materialQuery, setMaterialQuery] = useState('');
+  const [materialCatFilter, setMaterialCatFilter] = useState<'all' | ThermalMaterialCategory>('all');
+  const [targetLayerIdx, setTargetLayerIdx] = useState<number>(1);
+  const [showSection8Climate, setShowSection8Climate] = useState(false);
+
+  // Thermal bridges, thermo-breaks, and VOR export
+  const [showBridgesVor, setShowBridgesVor] = useState(true);
+  const [vorAreaM2, setVorAreaM2] = useState('240');
+  const [slabJointM, setSlabJointM] = useState('42');
+  const [slabJointOpt, setSlabJointOpt] = useState<SlabJointThermoOption>('perforated-thermo');
+  const [concBridgePct, setConcBridgePct] = useState('25');
+  const [tbDepthMm, setTbDepthMm] = useState('120');
+  const [slabThkMm, setSlabThkMm] = useState('200');
+  const [winRevealM, setWinRevealM] = useState('36');
+  const [customPsi, setCustomPsi] = useState('0.22');
+  const [sendingVor, setSendingVor] = useState(false);
+
+  const [tIn, setTIn] = useState('20');
+  const [rhIn, setRhIn] = useState('55');
+  const [tOut, setTOut] = useState(String(initCity.t5_092C));
+  const [rhOut, setRhOut] = useState(String(initCity.phiColdMonthPct));
+  const [tOt, setTOt] = useState(String(initCity.tOt8C));
+  const [zOt, setZOt] = useState(String(initCity.zOt8Days));
+  const [mpManual, setMpManual] = useState('1.0');
+  const [rHomog, setRHomog] = useState('1.0');
+  const [alphaIn, setAlphaIn] = useState('8.7');
+  const [alphaOut, setAlphaOut] = useState('23');
+  const [rReqManual, setRReqManual] = useState('');
+
+  // Ручные поля климата для раздела 8 (синхронизируются с выбранным городом)
+  const [z0Manual, setZ0Manual] = useState(String(initMoisture.z0Days));
+  const [tNegManual, setTNegManual] = useState(initMoisture.tNegAvgC.toFixed(1));
+  const [eNegManual, setENegManual] = useState(String(Math.round(initMoisture.eNegAvgPa)));
+  const [eYearManual, setEYearManual] = useState(String(Math.round(initMoisture.eYearAvgPa)));
+
+  const [layers, setLayers] = useState<WallThermalLayer[]>([
+    { name: 'Штукатурка известково-песчаная (Прил. М.1, поз. 220)', thicknessMm: 20, lambdaWMK: 0.81, muMgMhPa: 0.12, densityKgM3: 1600, deltaWMaxPct: 2.0, hatch: 'plaster', materialId: 'plaster-lime' },
+    { name: 'Газобетон автоклавный D500 (Прил. М.1, поз. 192)', thicknessMm: 300, lambdaWMK: 0.162, muMgMhPa: 0.11, densityKgM3: 500, deltaWMaxPct: 6.0, hatch: 'aerated', materialId: 'aerated-d500' },
+    { name: 'Минвата каменная фасадная ρ=80–125 (Прил. М.1, поз. 25)', thicknessMm: 100, lambdaWMK: 0.044, muMgMhPa: 0.32, densityKgM3: 100, deltaWMaxPct: 3.0, hatch: 'insulation', materialId: 'mineral-wool-facade' },
+  ]);
+
+  const opMode = useMemo(() => {
+    const auto = determineThermalOperatingMode(parseNum(tIn) || 20, parseNum(rhIn) || 55, humidityZone);
+    return {
+      ...auto,
+      effectiveCondition: condModeOverride === 'auto' ? auto.operatingCondition : condModeOverride,
+    };
+  }, [tIn, rhIn, humidityZone, condModeOverride]);
+
+  const filteredCities = useMemo(() => {
+    const q = cityQuery.trim().toLowerCase();
+    if (!q) return SP131_2025_CITIES;
+    return SP131_2025_CITIES.filter(c =>
+      c.name.toLowerCase().includes(q) || (c.region && c.region.toLowerCase().includes(q)),
+    );
+  }, [cityQuery]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = materialQuery.trim().toLowerCase();
+    return SP50_THERMAL_MATERIALS.filter(m => {
+      if (materialCatFilter !== 'all' && m.category !== materialCatFilter) return false;
+      if (!q) return true;
+      const catLabel = THERMAL_MATERIAL_CATEGORY_LABELS[m.category].toLowerCase();
+      return m.name.toLowerCase().includes(q) || catLabel.includes(q);
+    });
+  }, [materialQuery, materialCatFilter]);
+
+  const selectedCityObj = useMemo(
+    () => (cityId === 'custom' ? undefined : SP131_2025_CITIES.find(c => c.id === cityId)),
+    [cityId],
+  );
+
+  const sp50Req = useMemo(() => {
+    return calculateSp50_2024RequiredR({
+      buildingCategory,
+      enclosureType,
+      tempInsideC: parseNum(tIn) || 20,
+      tOtC: parseNum(tOt) || -1.7,
+      zOtDays: Math.max(1, parseNum(zOt) || 202),
+      mpFactor: parseNum(mpManual) || 1.0,
+    });
+  }, [buildingCategory, enclosureType, tIn, tOt, zOt, mpManual]);
+
+  const effectiveRReq = rReqManual.trim() ? Math.max(0.1, parseNum(rReqManual) || sp50Req.rNormRequired) : sp50Req.rNormRequired;
+
+  const activeMoistureClimate = useMemo<Sp50MoistureClimate>(() => {
+    const baseCity = SP131_2025_CITIES.find(c => c.id === (cityId === 'custom' ? baseClimateCityId : cityId)) ?? SP131_2025_CITIES[0];
+    const base = deriveSp50MoistureClimateFromCity(baseCity);
+    const parsedZ0 = parseNum(z0Manual);
+    const parsedTNeg = parseNum(tNegManual);
+    const parsedENeg = parseNum(eNegManual);
+    const parsedEYear = parseNum(eYearManual);
+    return {
+      ...base,
+      z0Days: Number.isFinite(parsedZ0) && parsedZ0 >= 0 ? parsedZ0 : base.z0Days,
+      tNegAvgC: Number.isFinite(parsedTNeg) ? parsedTNeg : base.tNegAvgC,
+      eNegAvgPa: Number.isFinite(parsedENeg) && parsedENeg >= 0 ? parsedENeg : base.eNegAvgPa,
+      eYearAvgPa: Number.isFinite(parsedEYear) && parsedEYear >= 0 ? parsedEYear : base.eYearAvgPa,
+    };
+  }, [cityId, baseClimateCityId, z0Manual, tNegManual, eNegManual, eYearManual]);
+
+  const handleCitySelect = (nextCityId: string) => {
+    setCityId(nextCityId);
+    if (nextCityId === 'custom') return;
+    const c = SP131_2025_CITIES.find(item => item.id === nextCityId);
+    if (!c) return;
+    setBaseClimateCityId(c.id);
+    setTOut(String(c.t5_092C));
+    setRhOut(String(c.phiColdMonthPct));
+    setHumidityZone(c.humidityZone);
+    if (buildingCategory === 'cat1-social10') {
+      setTOt(String(c.tOt10C));
+      setZOt(String(c.zOt10Days));
+    } else {
+      setTOt(String(c.tOt8C));
+      setZOt(String(c.zOt8Days));
+    }
+    const mc = deriveSp50MoistureClimateFromCity(c);
+    setZ0Manual(String(mc.z0Days));
+    setTNegManual(mc.tNegAvgC.toFixed(1));
+    setENegManual(String(Math.round(mc.eNegAvgPa)));
+    setEYearManual(String(Math.round(mc.eYearAvgPa)));
+  };
+
+  const handleCategoryChange = (nextCat: ThermalBuildingCategory) => {
+    setBuildingCategory(nextCat);
+    const c = SP131_2025_CITIES.find(item => item.id === cityId);
+    if (!c) return;
+    if (nextCat === 'cat1-social10') {
+      setTOt(String(c.tOt10C));
+      setZOt(String(c.zOt10Days));
+    } else {
+      setTOt(String(c.tOt8C));
+      setZOt(String(c.zOt8Days));
+    }
+  };
+
+  const handleEnclosureChange = (nextEnc: ThermalEnclosureType) => {
+    setEnclosureType(nextEnc);
+    if (nextEnc === 'slab-basement') setAlphaOut('6');
+    else if (nextEnc === 'slab-attic') setAlphaOut('12');
+    else setAlphaOut('23');
+  };
+
+  const applyMaterialToLayer = (idx: number, matId: string) => {
+    if (!matId) return;
+    const mat = SP50_THERMAL_MATERIALS.find(m => m.id === matId);
+    if (!mat) return;
+    const condLambda = opMode.effectiveCondition === 'A' ? mat.lambdaA : mat.lambdaB;
+    setLayers(old => old.map((l, i) => (i === idx ? {
+      ...l,
+      materialId: mat.id,
+      name: mat.name,
+      lambdaWMK: condLambda,
+      muMgMhPa: mat.muMgMhPa,
+      densityKgM3: mat.densityKgM3,
+      deltaWMaxPct: mat.deltaWMaxPct,
+      vaporResistanceRvp: mat.vaporResistanceRvp,
+      hatch: mat.hatch,
+      thicknessMm: l.materialId !== mat.id && mat.defaultThicknessMm < 25 ? mat.defaultThicknessMm : (l.thicknessMm > 0 ? l.thicknessMm : mat.defaultThicknessMm),
+    } : l)));
+  };
+
+  const syncLambdasToCondition = (targetCond: 'A' | 'B' = opMode.effectiveCondition, onlyUntouched = false) => {
+    setLayers(old => old.map(l => {
+      if (!l.materialId) return l;
+      const mat = SP50_THERMAL_MATERIALS.find(m => m.id === l.materialId);
+      if (!mat) return l;
+      if (onlyUntouched) {
+        const matchesCatalog = Math.abs(l.lambdaWMK - mat.lambdaA) < 1e-4 || Math.abs(l.lambdaWMK - mat.lambdaB) < 1e-4;
+        if (!matchesCatalog) return l;
+      }
+      return {
+        ...l,
+        lambdaWMK: targetCond === 'A' ? mat.lambdaA : mat.lambdaB,
+        muMgMhPa: mat.muMgMhPa,
+        densityKgM3: mat.densityKgM3,
+        deltaWMaxPct: mat.deltaWMaxPct,
+        vaporResistanceRvp: mat.vaporResistanceRvp,
+      };
+    }));
+  };
+
+  const handleCondModeChange = (nextOverride: 'auto' | 'A' | 'B') => {
+    setCondModeOverride(nextOverride);
+    const auto = determineThermalOperatingMode(parseNum(tIn) || 20, parseNum(rhIn) || 55, humidityZone);
+    const nextEff = nextOverride === 'auto' ? auto.operatingCondition : nextOverride;
+    syncLambdasToCondition(nextEff, true);
+  };
+
+  const addLayerFromMaterial = (matId: string) => {
+    const mat = SP50_THERMAL_MATERIALS.find(m => m.id === matId);
+    if (!mat) return;
+    const condLambda = opMode.effectiveCondition === 'A' ? mat.lambdaA : mat.lambdaB;
+    setLayers(old => [...old, {
+      materialId: mat.id,
+      name: mat.name,
+      thicknessMm: mat.defaultThicknessMm,
+      lambdaWMK: condLambda,
+      muMgMhPa: mat.muMgMhPa,
+      densityKgM3: mat.densityKgM3,
+      deltaWMaxPct: mat.deltaWMaxPct,
+      vaporResistanceRvp: mat.vaporResistanceRvp,
+      hatch: mat.hatch,
+    }]);
+  };
+
+  const printThermalPdf = () => {
+    if (!computed.ok || computed.kind !== 'thermal-sp50') return;
+    const w = window.open('', '_blank', 'width=960,height=780');
+    if (!w) { onNotify('Разрешите всплывающие окна для формирования PDF/печати.'); return; }
+    const res = computed.res;
+    const cityLabel = selectedCityObj ? `${selectedCityObj.name}${selectedCityObj.region ? ` (${selectedCityObj.region})` : ''}` : 'Ручной ввод климата';
+    const rawSvg = thermalSvgRef.current ? new XMLSerializer().serializeToString(thermalSvgRef.current) : '';
+    const svgClean = rawSvg
+      .replace(/class="[^"]*"/g, '')
+      .replace(/style="[^"]*"/g, 'style="width:100%;height:auto;max-height:105mm;background:#fff"')
+      .replace(/currentColor/g, '#0f172a');
+    const s8 = res.moistureSection8;
+    const s8Line = s8
+      ? (s8.applicable
+          ? `Плоскость макс. увлажнения: ${s8.planeDescription}; Rп = ${s8.rVaporToPlane.toFixed(2)} ${s8.passesMoistureProtection ? '≥' : '<'} Rп^тр = ${Number.isFinite(s8.rPRequired) ? s8.rPRequired.toFixed(2) : '∞'} (Rп1^тр=${Number.isFinite(s8.rP1Required) ? s8.rP1Required.toFixed(2) : '∞'}, Rп2^тр=${Number.isFinite(s8.rP2Required) ? s8.rP2Required.toFixed(2) : '∞'})`
+          : (s8.reasonIfNotApplicable ?? 'Не применимо'))
+      : '—';
+    const layerRows = res.layerBreakdown.map((l, i) => `<tr><td>${i + 1}</td><td>${escPrintHtml(l.name)}</td><td>${l.thicknessMm}</td><td>${l.lambdaWMK}</td><td>${l.mu}</td><td>${l.rLayer.toFixed(3)}</td><td>${l.rVapor.toFixed(3)}</td></tr>`).join('');
+    const stepRows = res.steps.map(s => `<tr><td>${escPrintHtml(s.stepTitle)}</td><td><code>${escPrintHtml(s.formula)}</code></td><td><b>${escPrintHtml(s.result)}</b></td><td>${escPrintHtml(s.clauseRef ?? '—')}</td></tr>`).join('');
+    const fontOrigin = window.location.origin;
+    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>ТеплоРасчёт СП 50.13330.2024 — ${escPrintHtml(cityLabel)}</title><style>
+      @font-face{font-family:"EOP Sans";src:url("${fontOrigin}/fonts/LiberationSans-Regular.ttf") format("truetype");font-weight:400}
+      @font-face{font-family:"EOP Sans";src:url("${fontOrigin}/fonts/LiberationSans-Bold.ttf") format("truetype");font-weight:700}
+      @page{size:A4;margin:12mm}
+      body{font-family:"EOP Sans",Arial,sans-serif;font-size:9.5pt;line-height:1.35;color:#0f172a;margin:0}
+      h1{font-size:13pt;margin:0 0 4px}
+      .sub{font-size:8.5pt;color:#475569;margin-bottom:10px}
+      .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+      .kpi div{border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;background:#f8fafc}
+      .kpi b{display:block;font-size:11pt;margin:2px 0}
+      .kpi small{font-size:7.5pt;color:#475569}
+      table{width:100%;border-collapse:collapse;margin:8px 0 10px;font-size:8.5pt}
+      th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top}
+      th{background:#f1f5f9;font-weight:700}
+      code{font-family:monospace;font-size:8pt}
+      .svg-box{border:1px solid #cbd5e1;border-radius:6px;padding:6px;margin:8px 0;text-align:center}
+      .note{font-size:8pt;color:#475569;border-left:3px solid #0284c7;padding-left:8px;margin-top:8px}
+    </style></head><body>
+      <h1>Теплотехнический расчёт ограждающей конструкции (СП 50.13330.2024, СП 131.13330.2025)</h1>
+      <div class="sub">Пункт: ${escPrintHtml(cityLabel)} · Условия эксплуатации: ${escPrintHtml(opMode.effectiveCondition)} (${condModeOverride === 'B' ? 'по умолчанию в запас' : condModeOverride === 'A' ? 'ручной А' : 'авто'}) · ГСОП = ${sp50Req.gsop} °C·сут · t_в=${escPrintHtml(tIn)}°C / φ_в=${escPrintHtml(rhIn)}% · t5=${escPrintHtml(tOut)}°C · Дата: ${new Date().toLocaleString('ru-RU')}</div>
+      <div class="kpi">
+        <div><small>Требуемое R_норм</small><b>${effectiveRReq.toFixed(2)} м²·°C/Вт</b><small>R_тр=${sp50Req.rBaseRequired} × m_p=${sp50Req.mpFactorApplied}</small></div>
+        <div><small>Приведённое R0</small><b>${res.rTotal.toFixed(2)} м²·°C/Вт</b><small>${res.passesR ? 'Соответствует нормам' : 'Ниже нормы'}</small></div>
+        <div><small>Внутр. поверхность τ_в</small><b>${res.tempInnerSurfaceC.toFixed(1)} °C</b><small>Точка росы t_р = ${res.dewPointC.toFixed(1)} °C</small></div>
+        <div><small>Влагозащита (Разд. 8)</small><b>${s8?.applicable ? (s8.passesMoistureProtection ? 'Обеспечена' : 'Не обеспечена') : 'z0 = 0'}</b><small>${s8?.applicable ? `Rп=${s8.rVaporToPlane.toFixed(2)} / тр.=${Number.isFinite(s8.rPRequired) ? s8.rPRequired.toFixed(2) : '∞'}` : 'Без влагонакопления'}</small></div>
+      </div>
+      ${svgClean ? `<div class="svg-box">${svgClean}</div>` : ''}
+      <table><thead><tr><th>№</th><th>Материал слоя (справочно из Прил. М.1/Ж)</th><th>δ, мм</th><th>λ, Вт/(м·°C)</th><th>μ, мг/(м·ч·Па)</th><th>R_i</th><th>R_п,i</th></tr></thead><tbody>${layerRows}</tbody></table>
+      <div style="font-size:8.5pt;margin-bottom:6px"><b>Раздел 8 СП 50.13330.2024:</b> ${escPrintHtml(s8Line)}</div>
+      <table><thead><tr><th>Этап расчёта</th><th>Формула</th><th>Результат</th><th>Пункт норм</th></tr></thead><tbody>${stepRows}</tbody></table>
+      <div class="note">Справочные показатели городов и материалов должны быть сверены инженером с проектной документацией и действующими редакциями СП перед выпуском рабочей документации.</div>
+      <script>window.onload=()=>setTimeout(()=>window.print(),150)<\/script>
+    </body></html>`);
+    w.document.close();
+  };
+
+  // Roof / Facade / Finish / MEP / Electric / Checklists
+  const [rWidth, setRWidth] = useState('10'), [rLen, setRLen] = useState('14'), [rPitch, setRPitch] = useState('25'), [rEave, setREave] = useState('0.6'), [rStep, setRStep] = useState('0.6'), [rPurlin, setRPurlin] = useState('0.35');
+  const [fGross, setFGross] = useState('320'), [fOpen, setFOpen] = useState('48'), [fThick, setFThick] = useState('120');
+  const [finArea, setFinArea] = useState('85'), [tileW, setTileW] = useState('600'), [tileH, setTileH] = useState('600'), [finWaste, setFinWaste] = useState('10');
+  const [mMedium, setMMedium] = useState<'water' | 'air'>('water'), [mFlow, setMFlow] = useState('3.6'), [mDia, setMDia] = useState('32');
+  const [elP, setElP] = useState('15'), [elPhases, setElPhases] = useState<1 | 3>(3), [elLen, setElLen] = useState('45'), [elS, setElS] = useState('6'), [elCond, setElCond] = useState<'copper' | 'aluminum'>('copper');
+  const [chkId, setChkId] = useState(QUALITY_CHECKLISTS[0].id);
+  const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
+
+  const computed = useMemo(() => {
+    try {
+      if (sub === 'thermal-sp50') {
+        return {
+          ok: true as const,
+          kind: sub,
+          res: calculateWallThermalSp50({
+            layers,
+            tempInsideC: parseNum(tIn),
+            tempOutsideC: parseNum(tOut),
+            relHumidityInsidePct: parseNum(rhIn),
+            relHumidityOutsidePct: parseNum(rhOut),
+            requiredRM2KW: effectiveRReq,
+            alphaInside: parseNum(alphaIn) || 8.7,
+            alphaOutside: parseNum(alphaOut) || 23,
+            homogeneityFactorR: parseNum(rHomog) || 1.0,
+            enclosureType,
+            moistureClimate: activeMoistureClimate,
+          }),
+        };
+      }
+      if (sub === 'roof') {
+        return { ok: true as const, kind: sub, res: calculateRoofModule({ buildingWidthM: parseNum(rWidth), roofLengthM: parseNum(rLen), pitchDeg: parseNum(rPitch), eaveOverhangM: parseNum(rEave), rafterStepM: parseNum(rStep), purlinStepM: parseNum(rPurlin) }) };
+      }
+      if (sub === 'facade') {
+        return { ok: true as const, kind: sub, res: calculateFacadeModule({ grossAreaM2: parseNum(fGross), openingsM2: parseNum(fOpen), insulationThickMm: parseNum(fThick) }) };
+      }
+      if (sub === 'finish') {
+        return { ok: true as const, kind: sub, res: calculateFinishingModule({ areaM2: parseNum(finArea), tileWidthMm: parseNum(tileW), tileHeightMm: parseNum(tileH), wastePercent: parseNum(finWaste) }) };
+      }
+      if (sub === 'mep') {
+        return { ok: true as const, kind: sub, res: calculatePipeDuctModule({ medium: mMedium, flowRateValue: parseNum(mFlow), diameterMm: parseNum(mDia) }) };
+      }
+      if (sub === 'electric') {
+        return { ok: true as const, kind: sub, res: calculateElectricalLineModule({ powerKW: parseNum(elP), phases: elPhases, lengthM: parseNum(elLen), crossSectionMm2: parseNum(elS), conductor: elCond }) };
+      }
+      return { ok: true as const, kind: 'checklist' as const };
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
+    }
+  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond]);
+
+  const buildSnapshotRecord = async (projId: string) => {
+    if (!computed.ok || computed.kind === 'checklist') return null;
+    const steps = computed.res.steps;
+    const cityLabel = cityId === 'custom' ? 'Ручной ввод' : (SP131_2025_CITIES.find(c => c.id === cityId)?.name ?? '—');
+    const titleMap: Record<string, string> = {
+      'thermal-sp50': `ТеплоРасчёт СП 50.2024 (${cityLabel}, R0=${fmt(computed.kind === 'thermal-sp50' ? computed.res.rTotal : 0, 2)})`,
+      roof: `Кровля PRO (${rWidth}×${rLen} м)`,
+      facade: `Фасад PRO (${fGross} м²)`,
+      finish: `Отделка PRO (${finArea} м²)`,
+      mep: `Сети (${mMedium === 'water' ? 'вода' : 'воздух'} Ø${mDia})`,
+      electric: `Электрика (${elP} кВт, ${elS} мм²)`,
+    };
+    const encLabels: Record<ThermalEnclosureType, string> = {
+      wall: 'Наружная стена',
+      'slab-basement': 'Перекрытие над подвалом / техподпольем',
+      'slab-attic': 'Чердачное перекрытие',
+      'slab-passage': 'Перекрытие над проездом',
+      roof: 'Покрытие / совмещённая кровля',
+    };
+    const catLabels: Record<ThermalBuildingCategory, string> = {
+      'cat1-residential': 'Кат. 1: жилые, гостиницы (≤8 °C)',
+      'cat1-social10': 'Кат. 1: ДОО, школы, больницы (≤10 °C)',
+      'cat2-public': 'Кат. 2: общественные, административные',
+      'cat3-industrial': 'Кат. 3: производственные',
+    };
+    const zoneLabels: Record<ThermalHumidityZone, string> = {
+      dry: 'Сухая (3)',
+      normal: 'Нормальная (2)',
+      wet: 'Влажная (1)',
+    };
+    const inputs = computed.kind === 'thermal-sp50'
+      ? [
+          { key: 'city', label: 'Город (СП 131.13330.2025)', value: cityLabel },
+          { key: 'enclosureType', label: 'Тип ограждения', value: encLabels[enclosureType] },
+          { key: 'buildingCategory', label: 'Категория здания (табл. 3)', value: catLabels[buildingCategory] },
+          { key: 'humidityZone', label: 'Зона влажности (Прил. А)', value: zoneLabels[humidityZone] },
+          { key: 'cond', label: 'Условия эксплуатации (табл. 2)', value: `${opMode.roomRegimeLabel} → ${opMode.effectiveCondition} (${condModeOverride === 'auto' ? 'авто' : 'ручной'})` },
+          { key: 'gsop', label: 'ГСОП', value: sp50Req.gsop, unitId: '°C·сут' },
+          { key: 'tOt', label: 'Параметры отоп. периода t_от / z_от', value: `${tOt} °C / ${zOt} сут` },
+          { key: 'tIn', label: 'Внутренний воздух t_в / φ_в', value: `${tIn} °C / ${rhIn}%` },
+          { key: 'tOut', label: 'Холодная пятидневка t5,0.92 / φ_н', value: `${tOut} °C / ${rhOut}%` },
+          { key: 'alpha', label: 'Коэффициенты теплоотдачи α_в / α_н', value: `${alphaIn} / ${alphaOut} Вт/(м²·°C)` },
+          { key: 'mpR', label: 'Коэффициенты m_p / r_однородн', value: `${sp50Req.mpFactorApplied} / ${rHomog}` },
+          { key: 'rReq', label: 'Нормируемое R_норм', value: `${effectiveRReq.toFixed(2)} м²·°C/Вт (${rReqManual.trim() ? 'ручной ввод' : sp50Req.calculationMethod === 'formula' ? 'формула табл. 3' : 'интерп. табл. 3'})` },
+          { key: 'moistureClimate', label: 'Климат разд. 8 (z0 / t_н,отр / e_н,отр / e_н)', value: `${activeMoistureClimate.z0Days} сут / ${activeMoistureClimate.tNegAvgC.toFixed(1)} °C / ${Math.round(activeMoistureClimate.eNegAvgPa)} Па / ${Math.round(activeMoistureClimate.eYearAvgPa)} Па` },
+          { key: 'layers', label: 'Слои конструкции', value: layers.map((l, i) => `${i + 1}) ${l.name} (${l.thicknessMm} мм, λ=${l.lambdaWMK}, μ=${l.muMgMhPa ?? 0.12})`).join('; ') },
+        ]
+      : [];
+    const results = computed.kind === 'thermal-sp50'
+      ? [
+          { key: 'rTotal', label: 'Приведённое сопротивление R0', value: `${computed.res.rTotal.toFixed(2)} м²·°C/Вт (норма ${effectiveRReq.toFixed(2)})` },
+          { key: 'tauIn', label: 'Температура внутр. поверхности τ_в', value: `${computed.res.tempInnerSurfaceC.toFixed(1)} °C (t_р = ${computed.res.dewPointC.toFixed(1)} °C)` },
+          ...(computed.res.moistureSection8 ? [{
+            key: 'moistureSec8',
+            label: 'Влагозащита по разд. 8 СП 50.13330.2024',
+            value: computed.res.moistureSection8.applicable
+              ? `R_п = ${computed.res.moistureSection8.rVaporToPlane.toFixed(2)} ${computed.res.moistureSection8.passesMoistureProtection ? '≥' : '<'} R_п^тр = ${Number.isFinite(computed.res.moistureSection8.rPRequired) ? computed.res.moistureSection8.rPRequired.toFixed(2) : '∞'} (${computed.res.moistureSection8.planeDescription})`
+              : (computed.res.moistureSection8.reasonIfNotApplicable ?? 'z0 = 0 сут'),
+          }] : []),
+          ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+        ]
+      : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
+    return createFieldCalculationRecord({
+      projectId: projId,
+      elementId: elementId || null,
+      moduleId: `building-${computed.kind}`,
+      title: titleMap[computed.kind] ?? 'Строймодуль',
+      inputs,
+      results,
+      steps,
+    });
+  };
+
+  const saveCalc = async () => {
+    if (!projectId) { onNotify('Выберите проект для сохранения снимка.'); return; }
+    const rec = await buildSnapshotRecord(projectId);
+    if (!rec) return;
+    setSaving(true);
+    try {
+      await calculationRepository.save(rec.task, rec.revision);
+      onCalculationSaved?.();
+      onNotify('Расчёт строймодуля сохранён в «Расчёты».');
+    } finally { setSaving(false); }
+  };
+
+  const exportCalc = async (format: 'docx' | 'xlsx', share: boolean) => {
+    const rec = await buildSnapshotRecord(projectId || 'standalone');
+    if (!rec) return;
+    const embedded: Array<{ bytes: Uint8Array; mimeType: 'image/png'; caption?: string }> = [];
+    if (format === 'docx' && sub === 'thermal-sp50') {
+      const pngBytes = await renderSvgToPngBytes(thermalSvgRef.current);
+      if (pngBytes) {
+        embedded.push({
+          bytes: pngBytes,
+          mimeType: 'image/png',
+          caption: 'Рисунок 1 — Разрез ограждающей конструкции, условные обозначения слоёв, температурная кривая t(x) и положение точки росы.',
+        });
+      }
+    }
+    const blob = format === 'docx'
+      ? buildCalculationDocx(rec.task, 'Теплотехнический и строительный расчёт', [rec.revision], embedded)
+      : buildCalculationXlsx(rec.task, 'Теплотехнический и строительный расчёт', [rec.revision]);
+    const fileName = `${sub}-sp50-2024.${format}`;
+    const outcome = await deliverExportFile(blob, fileName, share, rec.task.title);
+    if (outcome === 'shared') onNotify(`Файл ${fileName} отправлен.`);
+    else if (outcome === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
+  };
+
+  const renderThermalDrawing = () => {
+    if (!computed.ok || computed.kind !== 'thermal-sp50') return null;
+    const res = computed.res;
+    const isWall = enclosureType === 'wall';
+
+    // Shared temperature axis range
+    const tMin = Math.min(parseNum(tOut) || -25, res.dewPointC - 3) - 3;
+    const tMax = Math.max(parseNum(tIn) || 20, res.dewPointC + 3) + 3;
+    const totalMm = Math.max(1, res.totalThicknessMm);
+
+    // Visual scaling for thin membranes so every layer stays clearly visible and clickable
+    const rawWidths = res.layerBreakdown.map(l => Math.max(16, (l.thicknessMm / totalMm) * 460));
+    const sumRawW = rawWidths.reduce((s, w) => s + w, 0);
+    const visualWidths = rawWidths.map(w => (w / sumRawW) * (isWall ? 540 : 250));
+
+    // Helper: map physical xMm to visual coordinate along thickness axis
+    const mapThicknessToCoord = (xMm: number, spanPx: number, offsetPx: number) => {
+      let accPhys = 0;
+      let accVis = 0;
+      for (let i = 0; i < res.layerBreakdown.length; i += 1) {
+        const l = res.layerBreakdown[i];
+        const vw = (visualWidths[i] / (isWall ? 540 : 250)) * spanPx;
+        if (xMm <= accPhys + l.thicknessMm + 1e-6 || i === res.layerBreakdown.length - 1) {
+          const frac = l.thicknessMm > 0 ? Math.max(0, Math.min(1, (xMm - accPhys) / l.thicknessMm)) : 0;
+          return offsetPx + accVis + frac * vw;
+        }
+        accPhys += l.thicknessMm;
+        accVis += vw;
+      }
+      return offsetPx + spanPx;
+    };
+
+    const hatchPatterns = (
+      <defs>
+        <pattern id="pat-concrete" width="16" height="16" patternUnits="userSpaceOnUse">
+          <rect width="16" height="16" fill="#94a3b8" fillOpacity="0.4" />
+          <polygon points="3,12 7,5 11,12" fill="none" stroke="#334155" strokeWidth="1.1" />
+          <circle cx="13" cy="5" r="1.3" fill="#334155" />
+        </pattern>
+        <pattern id="pat-brick" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="14" height="14" fill="#fca5a5" fillOpacity="0.35" />
+          <line x1="0" y1="0" x2="0" y2="14" stroke="#991b1b" strokeWidth="1.6" />
+          <line x1="7" y1="0" x2="7" y2="14" stroke="#991b1b" strokeWidth="0.9" strokeDasharray="3 2" />
+        </pattern>
+        <pattern id="pat-aerated" width="14" height="14" patternUnits="userSpaceOnUse">
+          <rect width="14" height="14" fill="#e2e8f0" fillOpacity="0.7" />
+          <circle cx="4" cy="4" r="1.4" fill="none" stroke="#475569" strokeWidth="1" />
+          <circle cx="11" cy="10" r="1.6" fill="none" stroke="#475569" strokeWidth="1" />
+          <line x1="0" y1="14" x2="14" y2="0" stroke="#94a3b8" strokeWidth="0.6" />
+        </pattern>
+        <pattern id="pat-insulation" width="16" height="16" patternUnits="userSpaceOnUse">
+          <rect width="16" height="16" fill="#fef08a" fillOpacity="0.6" />
+          <path d="M 0,4 Q 4,0 8,4 T 16,4 M 0,12 Q 4,8 8,12 T 16,12" fill="none" stroke="#a16207" strokeWidth="1.2" />
+        </pattern>
+        <pattern id="pat-wood" width="18" height="10" patternUnits="userSpaceOnUse">
+          <rect width="18" height="10" fill="#fed7aa" fillOpacity="0.65" />
+          <path d="M 0,3 Q 9,1 18,3 M 0,8 Q 9,6 18,8" fill="none" stroke="#9a3412" strokeWidth="1" />
+        </pattern>
+        <pattern id="pat-plaster" width="10" height="10" patternUnits="userSpaceOnUse">
+          <rect width="10" height="10" fill="#cbd5e1" fillOpacity="0.6" />
+          <circle cx="2" cy="3" r="1" fill="#475569" />
+          <circle cx="7" cy="7" r="1" fill="#475569" />
+        </pattern>
+        <pattern id="pat-membrane" width="6" height="6" patternUnits="userSpaceOnUse">
+          <rect width="6" height="6" fill="#1e293b" />
+        </pattern>
+        <pattern id="pat-air" width="12" height="12" patternUnits="userSpaceOnUse">
+          <rect width="12" height="12" fill="#f8fafc" />
+          <line x1="2" y1="6" x2="10" y2="6" stroke="#94a3b8" strokeWidth="0.8" strokeDasharray="2 2" />
+        </pattern>
+        <pattern id="pat-condense" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+          <rect width="10" height="10" fill="#38bdf8" fillOpacity="0.28" />
+          <line x1="0" y1="0" x2="0" y2="10" stroke="#0284c7" strokeWidth="2.4" />
+        </pattern>
+      </defs>
+    );
+
+    const s8 = res.moistureSection8;
+    const s8StatusText = !s8
+      ? (res.condensationZoneMm ? `Оценочно t5: ${fmt(res.condensationZoneMm.startMm, 0)}–${fmt(res.condensationZoneMm.endMm, 0)} мм` : 'Конденсация по t5 исключена')
+      : !s8.applicable
+        ? 'Разд. 8: z0 = 0 (без влагонакопления)'
+        : s8.passesMoistureProtection
+          ? `Разд. 8: влагозащита обеспечена (Rп=${fmt(s8.rVaporToPlane, 2)} ≥ ${fmt(s8.rPRequired, 2)})`
+          : `Разд. 8: требуется пароизоляция (Rп=${fmt(s8.rVaporToPlane, 2)} < ${Number.isFinite(s8.rPRequired) ? fmt(s8.rPRequired, 2) : '∞'})`;
+    const s8Passes = !s8 || !s8.applicable || s8.passesMoistureProtection;
+
+    if (isWall) {
+      const W = 900;
+      const xStart = 180;
+      const wallSpan = 540;
+      const yTop = 94;
+      const wallH = 260;
+      const legendLines = wrapLayerLegendLines(res.layerBreakdown, 'Слои: ', 92);
+      const legendStartY = 472;
+      const H = legendStartY + Math.max(1, legendLines.length) * 16 + 10;
+      const toYTemp = (tC: number) => yTop + ((tMax - tC) / Math.max(1e-6, tMax - tMin)) * wallH;
+
+      const tempPolyline = res.profilePoints.map(p => `${mapThicknessToCoord(p.xMm, wallSpan, xStart).toFixed(1)},${toYTemp(p.tempC).toFixed(1)}`).join(' ');
+      const dewPolyline = res.profilePoints.map(p => `${mapThicknessToCoord(p.xMm, wallSpan, xStart).toFixed(1)},${toYTemp(p.dewPointC).toFixed(1)}`).join(' ');
+      const yRoomDew = toYTemp(res.dewPointC);
+
+      return (
+        <div className="structural-diagram-card" style={{ marginTop: 14 }}>
+          <div className="structural-diagram-bar">
+            <span>Разрез наружной стены (мм), температура t(x) и точка росы · Толщина {fmt(totalMm, 0)} мм</span>
+            <span className={`status-pill ${s8Passes ? 'verified' : 'warning'}`}>{s8StatusText}</span>
+          </div>
+          <div className="thermal-svg-scroll">
+            <svg ref={thermalSvgRef} viewBox={`0 0 ${W} ${H}`} className="structural-svg thermal-svg" style={{ background: '#ffffff', color: '#0f172a' }} role="img" aria-label="Чертёж стены с условными обозначениями слоёв, размерами, температурой и точкой росы">
+              {hatchPatterns}
+              <rect width={W} height={H} fill="#ffffff" />
+
+              {/* Ambient zones */}
+              <rect x={16} y={yTop} width={xStart - 22} height={wallH} fill="#fff7ed" stroke="#fed7aa" rx={6} />
+              <text x={95} y={yTop + 26} textAnchor="middle" fontSize="13" fontWeight="700" fill="#9a3412">ПОМЕЩЕНИЕ</text>
+              <text x={95} y={yTop + 48} textAnchor="middle" fontSize="12" fill="#7c2d12">tв = {tIn} °C</text>
+              <text x={95} y={yTop + 66} textAnchor="middle" fontSize="12" fill="#7c2d12">φв = {rhIn}%</text>
+              <text x={95} y={yTop + 88} textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#0369a1">tр(комн) = {fmt(res.dewPointC, 1)} °C</text>
+              <text x={95} y={yTop + 110} textAnchor="middle" fontSize="11" fill="#9a3412">τв = {fmt(res.tempInnerSurfaceC, 1)} °C</text>
+
+              <rect x={xStart + wallSpan + 6} y={yTop} width={W - (xStart + wallSpan + 22)} height={wallH} fill="#eff6ff" stroke="#bfdbfe" rx={6} />
+              <text x={xStart + wallSpan + 86} y={yTop + 26} textAnchor="middle" fontSize="13" fontWeight="700" fill="#1e3a8a">УЛИЦА</text>
+              <text x={xStart + wallSpan + 86} y={yTop + 48} textAnchor="middle" fontSize="12" fill="#1e40af">tн = {tOut} °C</text>
+              <text x={xStart + wallSpan + 86} y={yTop + 66} textAnchor="middle" fontSize="12" fill="#1e40af">φн = {rhOut}%</text>
+              <text x={xStart + wallSpan + 86} y={yTop + 88} textAnchor="middle" fontSize="11" fill="#1e40af">αв={alphaIn} / αн={alphaOut}</text>
+
+              {/* Wall layers with GOST hatches, staggered circle markers, and staggered dimension lines */}
+              {(() => {
+                let xCurr = xStart;
+                let lastTopCircleX = -100;
+                let lastDimTier0Right = -100;
+                return res.layerBreakdown.map((l, idx) => {
+                  const lw = visualWidths[idx];
+                  const meta = LAYER_COLORS[l.hatch];
+                  const xMid = xCurr + lw / 2;
+                  const circleStagger = xMid - lastTopCircleX < 26;
+                  const cy = circleStagger ? 50 : 24;
+                  if (!circleStagger) lastTopCircleX = xMid;
+
+                  const dimText = `${l.thicknessMm}`;
+                  const needsStaggerDim = lw < 42 && xMid - 18 < lastDimTier0Right;
+                  const dimY = needsStaggerDim ? yTop + wallH + 42 : yTop + wallH + 22;
+                  if (!needsStaggerDim) lastDimTier0Right = xMid + 18;
+
+                  const el = (
+                    <g key={idx}>
+                      <rect x={xCurr} y={yTop} width={lw} height={wallH} fill={`url(#${meta.patId})`} stroke="#0f172a" strokeWidth={1.6} />
+                      <line x1={xMid} y1={yTop} x2={xMid} y2={cy + 11} stroke="#334155" strokeWidth={1} />
+                      <circle cx={xMid} cy={cy} r={10.5} fill="#ffffff" stroke="#0f172a" strokeWidth={1.6} />
+                      <text x={xMid} y={cy + 4} textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#0f172a">{idx + 1}</text>
+                      <line x1={xCurr} y1={yTop + wallH + 4} x2={xCurr} y2={dimY + 6} stroke="#334155" strokeWidth={0.9} />
+                      <line x1={xCurr + lw} y1={yTop + wallH + 4} x2={xCurr + lw} y2={dimY + 6} stroke="#334155" strokeWidth={0.9} />
+                      <line x1={xCurr} y1={dimY} x2={xCurr + lw} y2={dimY} stroke="#0f172a" strokeWidth={1.2} />
+                      <text x={xMid} y={dimY - 4} textAnchor="middle" fontSize="11" fontWeight="700" fill="#0f172a">{dimText}</text>
+                    </g>
+                  );
+                  xCurr += lw;
+                  return el;
+                });
+              })()}
+
+              {/* Overall thickness dimension */}
+              <line x1={xStart} y1={yTop + wallH + 48} x2={xStart} y2={yTop + wallH + 74} stroke="#0f172a" strokeWidth={1} />
+              <line x1={xStart + wallSpan} y1={yTop + wallH + 48} x2={xStart + wallSpan} y2={yTop + wallH + 74} stroke="#0f172a" strokeWidth={1} />
+              <line x1={xStart} y1={yTop + wallH + 66} x2={xStart + wallSpan} y2={yTop + wallH + 66} stroke="#0f172a" strokeWidth={1.6} />
+              <text x={xStart + wallSpan / 2} y={yTop + wallH + 61} textAnchor="middle" fontSize="12" fontWeight="700" fill="#0f172a">
+                Толщина Σδ = {fmt(totalMm, 0)} мм (R0 = {fmt(res.rTotal, 2)} м²·°C/Вт · норма {fmt(res.requiredRM2KW, 2)})
+              </text>
+
+              {/* Indicative t5 condensation zone highlight */}
+              {res.condensationZoneMm && (() => {
+                const xC1 = mapThicknessToCoord(res.condensationZoneMm.startMm, wallSpan, xStart);
+                const xC2 = mapThicknessToCoord(res.condensationZoneMm.endMm, wallSpan, xStart);
+                return (
+                  <g>
+                    <rect x={xC1} y={yTop} width={Math.max(6, xC2 - xC1)} height={wallH} fill="url(#pat-condense)" stroke="#0284c7" strokeWidth={1.8} strokeDasharray="5 3" />
+                    <text x={(xC1 + xC2) / 2} y={yTop + wallH - 10} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#0369a1">e ≥ E (t5, справочно)</text>
+                  </g>
+                );
+              })()}
+
+              {/* Section 8 plane of maximum moisture accumulation */}
+              {s8 && s8.applicable && s8.planeLocationKind !== 'outer-surface' && (() => {
+                const xP = mapThicknessToCoord(s8.planePositionMm, wallSpan, xStart);
+                const planeColor = s8.passesMoistureProtection ? '#15803d' : '#b45309';
+                const labelX = Math.min(xStart + wallSpan - 175, Math.max(xStart + 4, xP - 85));
+                return (
+                  <g>
+                    <line x1={xP} y1={yTop} x2={xP} y2={yTop + wallH} stroke={planeColor} strokeWidth={2.2} strokeDasharray="7 3 2 3" />
+                    <rect x={labelX} y={yTop + 8} width={172} height={20} rx={4} fill={planeColor} />
+                    <text x={labelX + 86} y={yTop + 22} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#ffffff">
+                      Плоск. Разд. 8 ({fmt(s8.planePositionMm, 0)} мм)
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {/* Horizontal reference lines: 0°C and indoor Dew Point t_p */}
+              {0 >= tMin && 0 <= tMax && (
+                <>
+                  <line x1={xStart} y1={toYTemp(0)} x2={xStart + wallSpan} y2={toYTemp(0)} stroke="#64748b" strokeDasharray="3 3" strokeWidth={1} />
+                  <text x={xStart - 6} y={toYTemp(0) + 4} textAnchor="end" fontSize="10.5" fill="#475569">0°C</text>
+                </>
+              )}
+              <line x1={xStart} y1={yRoomDew} x2={xStart + wallSpan} y2={yRoomDew} stroke="#0284c7" strokeDasharray="6 4" strokeWidth={1.3} />
+
+              {/* Local dew-point curve t_p(x) and Temperature curve t(x) */}
+              <polyline points={dewPolyline} fill="none" stroke="#0284c7" strokeWidth={2.2} strokeDasharray="5 3" />
+              <polyline points={tempPolyline} fill="none" stroke="#dc2626" strokeWidth={3.2} />
+
+              {/* Boundary temperature points & non-overlapping labels */}
+              {(() => {
+                let prevLabelX = -100;
+                let altBelow = false;
+                return res.boundaries.map((b, idx) => {
+                  const bx = mapThicknessToCoord(b.xMm, wallSpan, xStart);
+                  const by = toYTemp(b.tempC);
+                  if (bx - prevLabelX < 46) altBelow = !altBelow;
+                  else altBelow = false;
+                  prevLabelX = bx;
+                  const boxY = altBelow ? Math.min(yTop + wallH - 18, by + 8) : Math.max(yTop + 4, by - 21);
+                  const boxX = Math.min(xStart + wallSpan - 44, Math.max(xStart + 2, bx - 21));
+                  return (
+                    <g key={idx}>
+                      <circle cx={bx} cy={by} r={4.3} fill="#dc2626" stroke="#ffffff" strokeWidth={1.5} />
+                      <rect x={boxX} y={boxY} width={42} height={15} rx={3} fill="#ffffff" fillOpacity="0.92" stroke="#fca5a5" />
+                      <text x={boxX + 21} y={boxY + 11} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#991b1b">{fmt(b.tempC, 1)}°</text>
+                    </g>
+                  );
+                });
+              })()}
+
+              {/* Dew point marker where t(x) = t_p(indoor) */}
+              {res.dewPointPositionMm !== null && (() => {
+                const xDp = mapThicknessToCoord(res.dewPointPositionMm, wallSpan, xStart);
+                const yDp = yRoomDew;
+                const boxX = Math.min(xStart + wallSpan - 180, Math.max(xStart + 4, xDp - 90));
+                const boxY = Math.min(yTop + wallH - 26, yDp + 12);
+                return (
+                  <g>
+                    <line x1={xDp} y1={yTop} x2={xDp} y2={yTop + wallH} stroke="#0284c7" strokeWidth={1.5} strokeDasharray="3 3" />
+                    <circle cx={xDp} cy={yDp} r={6} fill="#0284c7" stroke="#ffffff" strokeWidth={2} />
+                    <rect x={boxX} y={boxY} width={178} height={21} rx={4} fill="#0284c7" />
+                    <text x={boxX + 89} y={boxY + 14.5} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#ffffff">
+                      t(x)=tр {fmt(res.dewPointC, 1)}°C ({fmt(res.dewPointPositionMm, 0)} мм)
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {/* Legend footer with wrapped layer lines */}
+              <line x1={18} y1={432} x2={W - 18} y2={432} stroke="#cbd5e1" strokeWidth={1} />
+              <line x1={26} y1={450} x2={56} y2={450} stroke="#dc2626" strokeWidth={3} />
+              <text x={62} y={454} fontSize="11.5" fontWeight="600" fill="#0f172a">Температура t(x), °C</text>
+              <line x1={215} y1={450} x2={245} y2={450} stroke="#0284c7" strokeWidth={2.2} strokeDasharray="5 3" />
+              <text x={251} y={454} fontSize="11.5" fontWeight="600" fill="#0369a1">Точка росы tр(x)</text>
+              <rect x={375} y={442} width={22} height={14} fill="url(#pat-condense)" stroke="#0284c7" strokeWidth={1.2} />
+              <text x={403} y={454} fontSize="11.5" fontWeight="600" fill="#0f172a">Справочно при t5 (e ≥ E)</text>
+              <line x1={590} y1={450} x2={622} y2={450} stroke={s8Passes ? '#15803d' : '#b45309'} strokeWidth={2.2} strokeDasharray="7 3 2 3" />
+              <text x={628} y={454} fontSize="11.5" fontWeight="600" fill={s8Passes ? '#15803d' : '#b45309'}>Плоскость Разд. 8 СП 50</text>
+              {legendLines.map((line, lIdx) => (
+                <text key={lIdx} x={lIdx === 0 ? 26 : 62} y={legendStartY + lIdx * 16} fontSize="11" fill="#475569">{line}</text>
+              ))}
+            </svg>
+          </div>
+          <div className="thermal-swipe-hint">Проведите пальцем по чертежу влево/вправо для просмотра всех деталей</div>
+        </div>
+      );
+    }
+
+    // Horizontal Slab / Roof Cross-Section + Synchronized Vertical Temperature & Dew-Point Graph
+    const W = 900;
+    const slabX = 95;
+    const slabW = 335;
+    const yStart = 88;
+    const slabSpan = 250;
+    const graphX = 535;
+    const graphW = 325;
+    const legendLines = wrapLayerLegendLines(res.layerBreakdown, 'Слои (сверху вниз): ', 92);
+    const legendStartY = 458;
+    const H = legendStartY + Math.max(1, legendLines.length) * 16 + 10;
+    const toXTemp = (tC: number) => graphX + ((tC - tMin) / Math.max(1e-6, tMax - tMin)) * graphW;
+
+    const tempPolyline = res.profilePoints.map(p => `${toXTemp(p.tempC).toFixed(1)},${mapThicknessToCoord(p.xMm, slabSpan, yStart).toFixed(1)}`).join(' ');
+    const dewPolyline = res.profilePoints.map(p => `${toXTemp(p.dewPointC).toFixed(1)},${mapThicknessToCoord(p.xMm, slabSpan, yStart).toFixed(1)}`).join(' ');
+
+    const encTitle = enclosureType === 'roof' ? 'покрытия / кровли' : enclosureType === 'slab-attic' ? 'чердачного перекрытия' : 'перекрытия';
+
+    return (
+      <div className="structural-diagram-card" style={{ marginTop: 14 }}>
+        <div className="structural-diagram-bar">
+          <span>Разрез {encTitle} (мм), t(y) и точка росы · Толщина {fmt(totalMm, 0)} мм</span>
+          <span className={`status-pill ${s8Passes ? 'verified' : 'warning'}`}>{s8StatusText}</span>
+        </div>
+        <div className="thermal-svg-scroll">
+          <svg ref={thermalSvgRef} viewBox={`0 0 ${W} ${H}`} className="structural-svg thermal-svg" style={{ background: '#ffffff', color: '#0f172a' }} role="img" aria-label="Разрез перекрытия с температурой и точкой росы">
+            {hatchPatterns}
+            <rect width={W} height={H} fill="#ffffff" />
+
+            {/* Indoor / Outdoor bands */}
+            <rect x={slabX} y={24} width={slabW} height={52} fill="#fff7ed" stroke="#fed7aa" rx={5} />
+            <text x={slabX + slabW / 2} y={46} textAnchor="middle" fontSize="12.5" fontWeight="700" fill="#9a3412">
+              ПОМЕЩЕНИЕ: tв = {tIn}°C · φв = {rhIn}% · tр = {fmt(res.dewPointC, 1)}°C
+            </text>
+            <text x={slabX + slabW / 2} y={66} textAnchor="middle" fontSize="11" fill="#7c2d12">Внутренняя поверхность τв = {fmt(res.tempInnerSurfaceC, 1)} °C</text>
+
+            <rect x={slabX} y={yStart + slabSpan + 12} width={slabW} height={46} fill="#eff6ff" stroke="#bfdbfe" rx={5} />
+            <text x={slabX + slabW / 2} y={yStart + slabSpan + 39} textAnchor="middle" fontSize="12" fontWeight="700" fill="#1e3a8a">
+              НАРУЖНАЯ СРЕДА / ПОДПОЛЬЕ: tн = {tOut}°C · φн = {rhOut}%
+            </text>
+
+            {/* Horizontal layers stacked top-to-bottom with staggered circle & thickness labels */}
+            {(() => {
+              let yCurr = yStart;
+              let lastLeftCircleY = -100;
+              let lastRightDimY = -100;
+              return res.layerBreakdown.map((l, idx) => {
+                const lh = visualWidths[idx];
+                const meta = LAYER_COLORS[l.hatch];
+                const yMid = yCurr + lh / 2;
+                const staggerCircle = yMid - lastLeftCircleY < 24;
+                const cx = staggerCircle ? 60 : 30;
+                if (!staggerCircle) lastLeftCircleY = yMid;
+                const staggerDim = yMid - lastRightDimY < 16;
+                const dimX = staggerDim ? slabX + slabW + 52 : slabX + slabW + 8;
+                if (!staggerDim) lastRightDimY = yMid;
+                const el = (
+                  <g key={idx}>
+                    <rect x={slabX} y={yCurr} width={slabW} height={lh} fill={`url(#${meta.patId})`} stroke="#0f172a" strokeWidth={1.6} />
+                    <line x1={slabX + slabW} y1={yCurr + lh} x2={graphX + graphW} y2={yCurr + lh} stroke="#cbd5e1" strokeDasharray="3 3" strokeWidth={1} />
+                    <line x1={cx + 10} y1={yMid} x2={slabX} y2={yMid} stroke="#334155" strokeWidth={1} />
+                    <circle cx={cx} cy={yMid} r={10.5} fill="#ffffff" stroke="#0f172a" strokeWidth={1.6} />
+                    <text x={cx} y={yMid + 4} textAnchor="middle" fontSize="11.5" fontWeight="700" fill="#0f172a">{idx + 1}</text>
+                    <text x={dimX} y={yMid + 4} fontSize="11" fontWeight="700" fill="#0f172a">{l.thicknessMm} мм</text>
+                  </g>
+                );
+                yCurr += lh;
+                return el;
+              });
+            })()}
+
+            {/* Temperature Graph Frame */}
+            <rect x={graphX} y={yStart} width={graphW} height={slabSpan} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1.2} />
+            <text x={graphX + graphW / 2} y={46} textAnchor="middle" fontSize="13" fontWeight="700" fill="#0f172a">
+              Распределение t(y) и точки росы tр(y)
+            </text>
+            <text x={toXTemp(tMin)} y={74} textAnchor="middle" fontSize="10.5" fill="#1e40af">{fmt(tMin, 0)}°C</text>
+            <text x={toXTemp(tMax)} y={74} textAnchor="middle" fontSize="10.5" fill="#9a3412">{fmt(tMax, 0)}°C</text>
+            {0 >= tMin && 0 <= tMax && (
+              <>
+                <line x1={toXTemp(0)} y1={yStart} x2={toXTemp(0)} y2={yStart + slabSpan} stroke="#64748b" strokeDasharray="3 3" strokeWidth={1} />
+                <text x={toXTemp(0)} y={74} textAnchor="middle" fontSize="10.5" fill="#475569">0°C</text>
+              </>
+            )}
+            <line x1={toXTemp(res.dewPointC)} y1={yStart} x2={toXTemp(res.dewPointC)} y2={yStart + slabSpan} stroke="#0284c7" strokeDasharray="6 4" strokeWidth={1.4} />
+
+            {/* Indicative t5 condensation zone highlight */}
+            {res.condensationZoneMm && (() => {
+              const yC1 = mapThicknessToCoord(res.condensationZoneMm.startMm, slabSpan, yStart);
+              const yC2 = mapThicknessToCoord(res.condensationZoneMm.endMm, slabSpan, yStart);
+              const ch = Math.max(6, yC2 - yC1);
+              return (
+                <g>
+                  <rect x={slabX} y={yC1} width={slabW} height={ch} fill="url(#pat-condense)" stroke="#0284c7" strokeWidth={1.8} />
+                  <rect x={graphX} y={yC1} width={graphW} height={ch} fill="url(#pat-condense)" stroke="#0284c7" strokeWidth={1.4} />
+                </g>
+              );
+            })()}
+
+            {/* Section 8 plane across slab & graph */}
+            {s8 && s8.applicable && s8.planeLocationKind !== 'outer-surface' && (() => {
+              const yP = mapThicknessToCoord(s8.planePositionMm, slabSpan, yStart);
+              const planeColor = s8.passesMoistureProtection ? '#15803d' : '#b45309';
+              return (
+                <g>
+                  <line x1={slabX} y1={yP} x2={graphX + graphW} y2={yP} stroke={planeColor} strokeWidth={2.2} strokeDasharray="7 3 2 3" />
+                  <rect x={slabX + 8} y={Math.max(yStart + 4, yP - 20)} width={174} height={18} rx={3} fill={planeColor} />
+                  <text x={slabX + 95} y={Math.max(yStart + 16, yP - 8)} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#ffffff">
+                    Плоск. Разд. 8 ({fmt(s8.planePositionMm, 0)} мм)
+                  </text>
+                </g>
+              );
+            })()}
+
+            <polyline points={dewPolyline} fill="none" stroke="#0284c7" strokeWidth={2.2} strokeDasharray="5 3" />
+            <polyline points={tempPolyline} fill="none" stroke="#dc2626" strokeWidth={3.2} />
+
+            {(() => {
+              let prevBy = -100;
+              let shiftRight = false;
+              return res.boundaries.map((b, idx) => {
+                const bx = toXTemp(b.tempC);
+                const by = mapThicknessToCoord(b.xMm, slabSpan, yStart);
+                if (by - prevBy < 15) shiftRight = !shiftRight;
+                else shiftRight = false;
+                prevBy = by;
+                const tx = shiftRight ? Math.min(graphX + graphW - 36, bx + 42) : Math.min(graphX + graphW - 36, bx + 8);
+                return (
+                  <g key={idx}>
+                    <circle cx={bx} cy={by} r={4.2} fill="#dc2626" stroke="#ffffff" strokeWidth={1.5} />
+                    <text x={tx} y={by + 4} fontSize="10.5" fontWeight="700" fill="#991b1b">{fmt(b.tempC, 1)}°</text>
+                  </g>
+                );
+              });
+            })()}
+
+            {res.dewPointPositionMm !== null && (() => {
+              const yDp = mapThicknessToCoord(res.dewPointPositionMm, slabSpan, yStart);
+              const xDp = toXTemp(res.dewPointC);
+              return (
+                <g>
+                  <line x1={slabX} y1={yDp} x2={graphX + graphW} y2={yDp} stroke="#0284c7" strokeWidth={1.4} strokeDasharray="3 3" />
+                  <circle cx={xDp} cy={yDp} r={6} fill="#0284c7" stroke="#ffffff" strokeWidth={2} />
+                  <text x={graphX + 8} y={Math.max(yStart + 14, yDp - 6)} fontSize="11" fontWeight="700" fill="#0369a1">
+                    t(y)=tр {fmt(res.dewPointC, 1)}°C ({fmt(res.dewPointPositionMm, 0)} мм)
+                  </text>
+                </g>
+              );
+            })()}
+
+            {/* Legend */}
+            <line x1={18} y1={416} x2={W - 18} y2={416} stroke="#cbd5e1" strokeWidth={1} />
+            <line x1={26} y1={436} x2={58} y2={436} stroke="#dc2626" strokeWidth={3} />
+            <text x={64} y={440} fontSize="11.5" fontWeight="600" fill="#0f172a">Температура t(y), °C</text>
+            <line x1={220} y1={436} x2={252} y2={436} stroke="#0284c7" strokeWidth={2.2} strokeDasharray="5 3" />
+            <text x={258} y={440} fontSize="11.5" fontWeight="600" fill="#0369a1">Точка росы tр(y)</text>
+            <line x1={405} y1={436} x2={437} y2={436} stroke={s8Passes ? '#15803d' : '#b45309'} strokeWidth={2.2} strokeDasharray="7 3 2 3" />
+            <text x={443} y={440} fontSize="11.5" fontWeight="600" fill={s8Passes ? '#15803d' : '#b45309'}>Плоскость Разд. 8 СП 50</text>
+            {legendLines.map((line, lIdx) => (
+              <text key={lIdx} x={lIdx === 0 ? 26 : 136} y={legendStartY + lIdx * 16} fontSize="11" fill="#475569">{line}</text>
+            ))}
+          </svg>
+        </div>
+        <div className="thermal-swipe-hint">Проведите пальцем по чертежу влево/вправо для просмотра всех деталей</div>
+      </div>
+    );
+  };
+
+  const activeChecklist = QUALITY_CHECKLISTS.find(c => c.id === chkId) ?? QUALITY_CHECKLISTS[0];
+  const checkedCount = activeChecklist.items.filter((_, idx) => checkedMap[`${chkId}:${idx}`]).length;
+
+  return (
+    <section className="surface-card settings-section">
+      <div className="card-title">
+        <div>
+          <span className="kicker">СТРОИТЕЛЬНЫЕ МОДУЛИ · СП 50.13330.2024 И СП 131.13330.2025 «ТЕПЛОРАСЧЁТ»</span>
+          <h3>Специализированные калькуляторы, теплотехника и чек-листы</h3>
+        </div>
+      </div>
+
+      <div className="field-tab-bar" style={{ marginTop: 10 }}>
+        <button className={`field-tab-btn ${sub === 'thermal-sp50' ? 'active' : ''}`} onClick={() => setSub('thermal-sp50')}><Thermometer size={15} /> ТеплоРасчёт СП 50.2024</button>
+        <button className={`field-tab-btn ${sub === 'roof' ? 'active' : ''}`} onClick={() => setSub('roof')}><Home size={15} /> Кровля</button>
+        <button className={`field-tab-btn ${sub === 'facade' ? 'active' : ''}`} onClick={() => setSub('facade')}><Flame size={15} /> Фасад</button>
+        <button className={`field-tab-btn ${sub === 'finish' ? 'active' : ''}`} onClick={() => setSub('finish')}><PaintBucket size={15} /> Отделка</button>
+        <button className={`field-tab-btn ${sub === 'mep' ? 'active' : ''}`} onClick={() => setSub('mep')}><Wind size={15} /> Сети</button>
+        <button className={`field-tab-btn ${sub === 'electric' ? 'active' : ''}`} onClick={() => setSub('electric')}><Zap size={15} /> Электрика</button>
+        <button className={`field-tab-btn ${sub === 'checklist' ? 'active' : ''}`} onClick={() => setSub('checklist')}><CheckSquare size={15} /> Чек-листы</button>
+      </div>
+
+      {sub === 'thermal-sp50' && (
+        <>
+          <div className="info-banner" style={{ marginBottom: 12 }}>
+            <b>Нормативы СП 131.13330.2025 (табл. 5.1, 7.1, 11.1) и СП 50.13330.2024 (табл. 1–3, разд. 8).</b> По умолчанию применены расчётные теплотехнические характеристики для <b>условий эксплуатации Б</b> (в запас, прим. к табл. 2); при необходимости переключите на режим А или «Авто» и обновите λ слоёв. Все значения справочные и редактируются вручную.
+          </div>
+
+          <div className="thermal-search-box">
+            <div className="field-inline-head">
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Search size={14} /> Быстрый поиск города (всего в каталоге: {SP131_2025_CITIES.length})
+              </label>
+              {cityQuery && (
+                <button type="button" className="text-button" onClick={() => setCityQuery('')}>Сбросить поиск</button>
+              )}
+            </div>
+            <input
+              type="search"
+              className="thermal-search-input"
+              placeholder="Начните вводить город или регион (например: Казань, Крым, Тюмень, Сочи)…"
+              value={cityQuery}
+              onChange={e => setCityQuery(e.target.value)}
+            />
+            {cityQuery.trim().length > 0 && (
+              <div className="quick-chip-row" style={{ margin: '4px 0 0' }}>
+                {filteredCities.slice(0, 8).map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="quick-chip"
+                    onClick={() => { handleCitySelect(c.id); setCityQuery(''); }}
+                  >
+                    <b>{c.name}</b>{c.region ? ` · ${c.region}` : ''} · t5={c.t5_092C}°C
+                  </button>
+                ))}
+                {filteredCities.length === 0 && (
+                  <span style={{ fontSize: 12, color: '#94a3b8' }}>Совпадений нет — используйте «Ручной ввод» в списке ниже.</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {selectedCityObj?.humidityZoneNote && (
+            <div className="thermal-zone-note">
+              <b>Пограничная зона по Прил. А СП 50.13330.2024 ({selectedCityObj.name}):</b> {selectedCityObj.humidityZoneNote}
+            </div>
+          )}
+
+          <div className="form-grid mobile-single-col">
+            <label>Город строительства (СП 131.13330.2025)
+              <select value={cityId} onChange={e => handleCitySelect(e.target.value)}>
+                {THERMAL_ZONE_GROUP_ORDER.map(grp => {
+                  const groupCities = filteredCities.filter(c => c.humidityZone === grp.zone);
+                  if (!groupCities.length) return null;
+                  return (
+                    <optgroup key={grp.zone} label={grp.label}>
+                      {groupCities.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}{c.region ? ` (${c.region})` : ''} · t5={c.t5_092C}°C, z={c.zOt8Days} сут
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+                <option value="custom">Задать параметры города вручную</option>
+              </select>
+            </label>
+            <label>Тип ограждения
+              <select value={enclosureType} onChange={e => handleEnclosureChange(e.target.value as ThermalEnclosureType)}>
+                <option value="wall">Наружная стена (чертёж вертикально)</option>
+                <option value="slab-attic">Чердачное перекрытие (п. 8.2 ф. 8.6, αн=12)</option>
+                <option value="slab-basement">Перекрытие над подвалом / техподпольем (αн=6)</option>
+                <option value="slab-passage">Перекрытие над проездом (αн=23)</option>
+                <option value="roof">Покрытие / совмещённая кровля (αн=23)</option>
+              </select>
+            </label>
+            <label>Категория здания (табл. 3 СП 50.2024)
+              <select value={buildingCategory} onChange={e => handleCategoryChange(e.target.value as ThermalBuildingCategory)}>
+                <option value="cat1-residential">1. Жилые, гостиницы (≤ 8 °C)</option>
+                <option value="cat1-social10">1. ДОО, школы, больницы (≤ 10 °C)</option>
+                <option value="cat2-public">2. Общественные, админ. (интерп. табл. 3 для покр./перекр.)</option>
+                <option value="cat3-industrial">3. Производственные</option>
+              </select>
+            </label>
+            <label>Зона влажности района (Прил. А)
+              <select value={humidityZone} onChange={e => setHumidityZone(e.target.value as ThermalHumidityZone)}>
+                <option value="dry">Сухая зона (3)</option>
+                <option value="normal">Нормальная зона (2)</option>
+                <option value="wet">Влажная зона (1)</option>
+              </select>
+            </label>
+
+            <label>t внутренняя tв, °C<input inputMode="decimal" value={tIn} onChange={e => setTIn(e.target.value)} /></label>
+            <label>Влажность внутри φв, %<input inputMode="decimal" value={rhIn} onChange={e => setRhIn(e.target.value)} /></label>
+            <label>t холодной пятидневки (0,92), °C<input inputMode="decimal" value={tOut} onChange={e => { setCityId('custom'); setTOut(e.target.value); }} /></label>
+            <label>Влажность снаружи (холод. мес.), %<input inputMode="decimal" value={rhOut} onChange={e => { setCityId('custom'); setRhOut(e.target.value); }} /></label>
+            <label>Ср. t отопит. периода tот, °C<input inputMode="decimal" value={tOt} onChange={e => { setCityId('custom'); setTOt(e.target.value); }} /></label>
+            <label>Длит. отопит. периода zот, сут<input inputMode="numeric" value={zOt} onChange={e => { setCityId('custom'); setZOt(e.target.value); }} /></label>
+            <label>Условия эксплуатации (табл. 2)
+              <select value={condModeOverride} onChange={e => handleCondModeChange(e.target.value as 'auto' | 'A' | 'B')}>
+                <option value="B">Б — по умолчанию (в запас)</option>
+                <option value="auto">Авто ({opMode.roomRegimeLabel} → условия {opMode.operatingCondition})</option>
+                <option value="A">А — принудительно</option>
+              </select>
+              <button
+                type="button"
+                className="text-button"
+                style={{ justifySelf: 'start', marginTop: 4, fontSize: 11.5 }}
+                onClick={() => syncLambdasToCondition(opMode.effectiveCondition, false)}
+              >
+                Обновить λ каталожных слоёв по «{opMode.effectiveCondition}»
+              </button>
+            </label>
+            <label>Региональный коэфф. mp (≥ {sp50Req.mpMinAllowed})<input inputMode="decimal" value={mpManual} onChange={e => setMpManual(e.target.value)} /></label>
+            <label>Коэфф. однородности r (≤ 1.0)<input inputMode="decimal" value={rHomog} onChange={e => setRHomog(e.target.value)} /></label>
+            <label>α внутр. / α наруж., Вт/(м²·°C)
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input inputMode="decimal" aria-label="alpha inside" value={alphaIn} onChange={e => setAlphaIn(e.target.value)} />
+                <input inputMode="decimal" aria-label="alpha outside" value={alphaOut} onChange={e => setAlphaOut(e.target.value)} />
+              </div>
+              <div className="quick-chip-row" style={{ margin: '4px 0 0' }}>
+                {[
+                  { v: '6', lbl: '6 подвал' },
+                  { v: '12', lbl: '12 чердак' },
+                  { v: '17', lbl: '17 вентфасад' },
+                  { v: '23', lbl: '23 улица' },
+                ].map(ch => (
+                  <button
+                    key={ch.v}
+                    type="button"
+                    className="quick-chip"
+                    style={{ minHeight: 28, padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => setAlphaOut(ch.v)}
+                  >
+                    αн={ch.lbl}
+                  </button>
+                ))}
+              </div>
+            </label>
+            <label>R_норм ручной (пусто = авто {sp50Req.rNormRequired})<input inputMode="decimal" value={rReqManual} onChange={e => setRReqManual(e.target.value)} placeholder={`Авто: ${sp50Req.rNormRequired}`} /></label>
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="secondary-button compact-button"
+              onClick={() => setShowSection8Climate(v => !v)}
+            >
+              {showSection8Climate ? 'Скрыть климат Раздела 8' : 'Параметры Раздела 8 СП 50 (z0, t_отр, e_отр, e_год)'}
+            </button>
+            {showSection8Climate && (
+              <div className="form-grid mobile-single-col" style={{ marginTop: 8 }}>
+                <label>Длит. периода с t &lt; 0 °C (z0), сут
+                  <input inputMode="numeric" value={z0Manual} onChange={e => setZ0Manual(e.target.value)} />
+                </label>
+                <label>Ср. температура t_н,отр, °C
+                  <input inputMode="decimal" value={tNegManual} onChange={e => setTNegManual(e.target.value)} />
+                </label>
+                <label>Ср. давление пара e_н,отр, Па
+                  <input inputMode="numeric" value={eNegManual} onChange={e => setENegManual(e.target.value)} />
+                </label>
+                <label>Среднегодовое e_н,год, Па
+                  <input inputMode="numeric" value={eYearManual} onChange={e => setEYearManual(e.target.value)} />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="field-inline-head" style={{ marginTop: 14, marginBottom: 8 }}>
+            <h4 style={{ margin: 0 }}>Слои конструкции (от тёплого помещения наружу / сверху вниз)</h4>
+            <button
+              type="button"
+              className="secondary-button compact-button"
+              onClick={() => setMaterialSearchOpen(v => !v)}
+            >
+              <Search size={14} /> {materialSearchOpen ? 'Свернуть поиск материалов' : `Поиск материала из каталога (${SP50_THERMAL_MATERIALS.length})`}
+            </button>
+          </div>
+
+          {materialSearchOpen && (
+            <div className="thermal-search-box">
+              <div className="field-inline-head">
+                <input
+                  type="search"
+                  className="thermal-search-input"
+                  style={{ flex: '1 1 240px' }}
+                  placeholder="Поиск по материалам (газобетон, ЭППС, минвата, PIR, кирпич, пароизоляция)…"
+                  value={materialQuery}
+                  onChange={e => setMaterialQuery(e.target.value)}
+                />
+                <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  Заменять слой №:
+                  <select
+                    value={Math.min(targetLayerIdx, Math.max(0, layers.length - 1))}
+                    onChange={e => setTargetLayerIdx(Number(e.target.value))}
+                    style={{ height: 34, borderRadius: 6, padding: '0 8px' }}
+                  >
+                    {layers.map((l, idx) => (
+                      <option key={idx} value={idx}>№ {idx + 1} ({l.name.slice(0, 22)})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="quick-chip-row" style={{ margin: '2px 0' }}>
+                <button
+                  type="button"
+                  className="quick-chip"
+                  style={{ minHeight: 30, padding: '4px 10px', fontSize: 11.5, borderColor: materialCatFilter === 'all' ? '#60a5fa' : undefined }}
+                  onClick={() => setMaterialCatFilter('all')}
+                >
+                  Все ({SP50_THERMAL_MATERIALS.length})
+                </button>
+                {THERMAL_MATERIAL_CATEGORY_ORDER.map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className="quick-chip"
+                    style={{ minHeight: 30, padding: '4px 10px', fontSize: 11.5, borderColor: materialCatFilter === cat ? '#60a5fa' : undefined }}
+                    onClick={() => setMaterialCatFilter(cat)}
+                  >
+                    {THERMAL_MATERIAL_CATEGORY_LABELS[cat]}
+                  </button>
+                ))}
+              </div>
+              <div className="thermal-mat-results">
+                {filteredMaterials.map(m => (
+                  <div key={m.id} className="thermal-mat-row">
+                    <div style={{ flex: '1 1 280px' }}>
+                      <b>{m.name}</b>
+                      <div style={{ fontSize: 11, opacity: 0.8 }}>
+                        ρ={m.densityKgM3} кг/м³ · λБ={m.lambdaB} / λА={m.lambdaA} · μ={m.muMgMhPa} · Δw={m.deltaWMaxPct}%
+                        {m.vaporResistanceRvp ? ` · Rп=${m.vaporResistanceRvp}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="secondary-button compact-button"
+                        onClick={() => applyMaterialToLayer(Math.min(targetLayerIdx, layers.length - 1), m.id)}
+                      >
+                        Заменить №{Math.min(targetLayerIdx, layers.length - 1) + 1}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button compact-button"
+                        onClick={() => addLayerFromMaterial(m.id)}
+                      >
+                        + Слой
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {filteredMaterials.length === 0 && (
+                  <div style={{ fontSize: 12, padding: 6, color: '#94a3b8' }}>Материалы не найдены — проверьте запрос или сбросьте фильтр.</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th>№</th><th>Выбор из каталога ({SP50_THERMAL_MATERIALS.length})</th><th>Название слоя</th><th>δ, мм</th><th>λ, Вт/(м·°C)</th><th>μ, мг/(м·ч·Па)</th><th></th></tr></thead>
+              <tbody>
+                {layers.map((l, idx) => (
+                  <tr key={idx}>
+                    <td><b>{idx + 1}</b></td>
+                    <td>
+                      <select
+                        aria-label={`Материал слоя ${idx + 1}`}
+                        value={l.materialId ?? ''}
+                        onChange={e => applyMaterialToLayer(idx, e.target.value)}
+                      >
+                        <option value="">— свой материал —</option>
+                        {THERMAL_MATERIAL_CATEGORY_ORDER.map(cat => (
+                          <optgroup key={cat} label={THERMAL_MATERIAL_CATEGORY_LABELS[cat]}>
+                            {SP50_THERMAL_MATERIALS.filter(m => m.category === cat).map(m => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} (λ{opMode.effectiveCondition}={opMode.effectiveCondition === 'A' ? m.lambdaA : m.lambdaB})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </td>
+                    <td><input value={l.name} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} /></td>
+                    <td><input type="number" step="0.5" style={{ width: 78 }} value={l.thicknessMm} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, thicknessMm: Number(e.target.value) || 0.1 } : x))} /></td>
+                    <td><input type="number" step="0.005" style={{ width: 82 }} value={l.lambdaWMK} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, lambdaWMK: Number(e.target.value) || 0.01 } : x))} /></td>
+                    <td><input type="number" step="0.005" style={{ width: 82 }} value={l.muMgMhPa ?? 0.12} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, muMgMhPa: Number(e.target.value) || 0.00001 } : x))} /></td>
+                    <td>{layers.length > 1 && <button className="text-button" onClick={() => setLayers(old => old.filter((_, i) => i !== idx))}>Удалить</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-actions" style={{ marginTop: 8 }}>
+            <button
+              className="secondary-button compact-button"
+              onClick={() => addLayerFromMaterial('mineral-wool-facade')}
+            >
+              + Добавить слой утеплителя
+            </button>
+          </div>
+        </>
+      )}
+
+      {sub === 'roof' && (
+        <div className="form-grid">
+          <label>Ширина здания, м<input inputMode="decimal" value={rWidth} onChange={e => setRWidth(e.target.value)} /></label>
+          <label>Длина кровли, м<input inputMode="decimal" value={rLen} onChange={e => setRLen(e.target.value)} /></label>
+          <label>Угол ската, °<input inputMode="decimal" value={rPitch} onChange={e => setRPitch(e.target.value)} /></label>
+          <label>Карнизный свес, м<input inputMode="decimal" value={rEave} onChange={e => setREave(e.target.value)} /></label>
+          <label>Шаг стропил, м<input inputMode="decimal" value={rStep} onChange={e => setRStep(e.target.value)} /></label>
+          <label>Шаг обрешётки, м<input inputMode="decimal" value={rPurlin} onChange={e => setRPurlin(e.target.value)} /></label>
+        </div>
+      )}
+
+      {sub === 'facade' && (
+        <div className="form-grid">
+          <label>Площадь стен общая, м²<input inputMode="decimal" value={fGross} onChange={e => setFGross(e.target.value)} /></label>
+          <label>Вычет проёмов, м²<input inputMode="decimal" value={fOpen} onChange={e => setFOpen(e.target.value)} /></label>
+          <label>Толщина утеплителя, мм<input inputMode="numeric" value={fThick} onChange={e => setFThick(e.target.value)} /></label>
+        </div>
+      )}
+
+      {sub === 'finish' && (
+        <div className="form-grid">
+          <label>Площадь отделки, м²<input inputMode="decimal" value={finArea} onChange={e => setFinArea(e.target.value)} /></label>
+          <label>Ширина плитки, мм<input inputMode="numeric" value={tileW} onChange={e => setTileW(e.target.value)} /></label>
+          <label>Высота плитки, мм<input inputMode="numeric" value={tileH} onChange={e => setTileH(e.target.value)} /></label>
+          <label>Запас на подрезку, %<input inputMode="numeric" value={finWaste} onChange={e => setFinWaste(e.target.value)} /></label>
+        </div>
+      )}
+
+      {sub === 'mep' && (
+        <div className="form-grid">
+          <label>Среда<select value={mMedium} onChange={e => setMMedium(e.target.value as 'water' | 'air')}><option value="water">Водопровод / теплосеть</option><option value="air">Вентиляция (воздуховод)</option></select></label>
+          <label>Расход, м³/ч<input inputMode="decimal" value={mFlow} onChange={e => setMFlow(e.target.value)} /></label>
+          <label>Внутренний диаметр, мм<input inputMode="decimal" value={mDia} onChange={e => setMDia(e.target.value)} /></label>
+        </div>
+      )}
+
+      {sub === 'electric' && (
+        <div className="form-grid">
+          <label>Мощность P, кВт<input inputMode="decimal" value={elP} onChange={e => setElP(e.target.value)} /></label>
+          <label>Сеть<select value={elPhases} onChange={e => setElPhases(Number(e.target.value) as 1 | 3)}><option value={3}>3 фазы (380 В)</option><option value={1}>1 фаза (220 В)</option></select></label>
+          <label>Длина трассы, м<input inputMode="decimal" value={elLen} onChange={e => setElLen(e.target.value)} /></label>
+          <label>Сечение жилы, мм²<input inputMode="decimal" value={elS} onChange={e => setElS(e.target.value)} /></label>
+          <label>Материал<select value={elCond} onChange={e => setElCond(e.target.value as 'copper' | 'aluminum')}><option value="copper">Медь</option><option value="aluminum">Алюминий</option></select></label>
+        </div>
+      )}
+
+      {sub === 'checklist' ? (
+        <div style={{ marginTop: 12 }}>
+          <label className="field-label">Карта приёмки
+            <select value={chkId} onChange={e => setChkId(e.target.value)}>
+              {QUALITY_CHECKLISTS.map(c => <option key={c.id} value={c.id}>{c.title} ({c.normRef})</option>)}
+            </select>
+          </label>
+          <div className="info-banner" style={{ marginTop: 8 }}>Отмечено пунктов: <b>{checkedCount} из {activeChecklist.items.length}</b></div>
+          <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+            {activeChecklist.items.map((item, idx) => {
+              const key = `${chkId}:${idx}`;
+              return (
+                <label key={key} className="snap-toggle" style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
+                  <input type="checkbox" checked={Boolean(checkedMap[key])} onChange={e => setCheckedMap(old => ({ ...old, [key]: e.target.checked }))} />
+                  {item}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ) : !computed.ok ? (
+        <div className="project-form-errors" style={{ marginTop: 14 }}><p>{computed.error}</p></div>
+      ) : computed.kind !== 'checklist' && (
+        <>
+          {computed.kind === 'thermal-sp50' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card">
+                  <span>ГСОП / Треб. R0 ({sp50Req.calculationMethod === 'formula' ? 'ф. табл. 3' : 'интерп. табл. 3'})</span>
+                  <b>{sp50Req.gsop} · {fmt(effectiveRReq, 2)}</b>
+                  <small>Rтр={sp50Req.rBaseRequired} × mp={sp50Req.mpFactorApplied}{sp50Req.outOfTableRange ? ' (вне шкалы ГСОП 1000..12000)' : ''}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Приведённое R0 факт ({opMode.effectiveCondition})</span>
+                  <b>{fmt(computed.res.rTotal, 2)}</b>
+                  <small>{computed.res.passesR ? 'Соответствует СП 50.13330.2024' : `Ниже нормы (${fmt(effectiveRReq, 2)})`}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Темп. поверхности / росы</span>
+                  <b>{fmt(computed.res.tempInnerSurfaceC, 1)} °C</b>
+                  <small>{computed.res.noSurfaceCondensation ? `Без конденсата (tр=${fmt(computed.res.dewPointC, 1)}°C)` : `Риск на поверхности! tр=${fmt(computed.res.dewPointC, 1)}°C`}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Защита от переувлажнения (Разд. 8)</span>
+                  <b>
+                    {computed.res.moistureSection8?.applicable
+                      ? (computed.res.moistureSection8.passesMoistureProtection ? 'Обеспечена' : 'Нужна пароизоляция')
+                      : 'Без накопления (z0=0)'}
+                  </b>
+                  <small>
+                    {computed.res.moistureSection8?.applicable
+                      ? `Rп=${fmt(computed.res.moistureSection8.rVaporToPlane, 2)} / Rп^тр=${Number.isFinite(computed.res.moistureSection8.rPRequired) ? fmt(computed.res.moistureSection8.rPRequired, 2) : '∞'}`
+                      : `Справ. отм. tр при t5: ${computed.res.dewPointPositionMm !== null ? `${fmt(computed.res.dewPointPositionMm, 0)} мм` : 'вне стены'}`}
+                  </small>
+                </div>
+              </div>
+              {computed.res.moistureSection8 && (
+                <div className="info-banner" style={{ marginTop: 10 }}>
+                  <b>Влагозащита по Разделу 8 СП 50.13330.2024 (годовой баланс влаги):</b>{' '}
+                  {computed.res.moistureSection8.applicable ? (
+                    <>
+                      {computed.res.moistureSection8.planeDescription}. Сопротивление до плоскости{' '}
+                      <b>Rп = {fmt(computed.res.moistureSection8.rVaporToPlane, 2)}</b> (м²·ч·Па)/мг; нормируемое{' '}
+                      <b>Rп^тр = {Number.isFinite(computed.res.moistureSection8.rPRequired) ? fmt(computed.res.moistureSection8.rPRequired, 2) : '∞'}</b>{' '}
+                      (из условия недопустимости накопления за год Rп1^тр = {Number.isFinite(computed.res.moistureSection8.rP1Required) ? fmt(computed.res.moistureSection8.rP1Required, 2) : '∞'}, за период с t&lt;0 °C Rп2^тр = {Number.isFinite(computed.res.moistureSection8.rP2Required) ? fmt(computed.res.moistureSection8.rP2Required, 2) : '∞'}
+                      {computed.res.moistureSection8.rAtticRequired !== null ? `, чердачное п.8.2 Rп^черд = ${fmt(computed.res.moistureSection8.rAtticRequired, 2)}` : ''}).
+                    </>
+                  ) : computed.res.moistureSection8.reasonIfNotApplicable}
+                </div>
+              )}
+              {renderThermalDrawing()}
+
+              {(() => {
+                let bridgeRes: ReturnType<typeof calculateThermalBridgesAndVor> | null = null;
+                let bridgeErr = '';
+                try {
+                  bridgeRes = calculateThermalBridgesAndVor({
+                    rConditionalM2KW: computed.res.rPlain,
+                    requiredRM2KW: effectiveRReq,
+                    tempInsideC: parseNum(tIn) || 20,
+                    tempOutsideC: parseNum(tOut) || -23,
+                    dewPointC: computed.res.dewPointC,
+                    facadeAreaM2: parseNum(vorAreaM2),
+                    slabJointLengthM: parseNum(slabJointM),
+                    slabJointOption: slabJointOpt,
+                    concreteBridgeShare: (parseNum(concBridgePct) || 25) / 100,
+                    thermoBreakDepthMm: parseNum(tbDepthMm) || 120,
+                    slabThicknessMm: parseNum(slabThkMm) || 200,
+                    customSlabPsiWPerMK: parseNum(customPsi) || 0.22,
+                    windowRevealLengthM: parseNum(winRevealM) || 0,
+                    layers,
+                  });
+                } catch (e) {
+                  bridgeErr = e instanceof Error ? e.message : 'Проверьте параметры узлов опирания.';
+                }
+
+                const pushThermalToVor = async () => {
+                  if (!projectId) { onNotify('Выберите проект для передачи спецификации в ВОР.'); return; }
+                  if (!bridgeRes) return;
+                  setSendingVor(true);
+                  try {
+                    const existing = await ptoRepository.listWorkItems(projectId);
+                    const nowIso = new Date().toISOString();
+                    const baseIdx = existing.length;
+                    const items: WorkVolumeItem[] = bridgeRes.vorItems.map((draft, i) => ({
+                      id: crypto.randomUUID(),
+                      projectId,
+                      elementId: elementId || null,
+                      code: `${draft.code}-${baseIdx + i + 1}`,
+                      name: draft.name,
+                      unitLabel: draft.unitLabel,
+                      plannedQuantity: draft.plannedQuantity,
+                      completedQuantity: 0,
+                      normativeMaterialQty: draft.normativeMaterialQty,
+                      actualMaterialQty: 0,
+                      unitRateCost: null,
+                      sourceSolidId: null,
+                      sourceSolidRevision: null,
+                      note: `Из ТеплоРасчёта СП 50 (${selectedCityObj?.name ?? 'климат'}): ${draft.note}`,
+                      createdAt: nowIso,
+                      updatedAt: nowIso,
+                      revision: 1,
+                    }));
+                    await ptoRepository.bulkSaveWorkItems(items);
+                    onNotify(`В ВОР / ПТО проекта передано позиций: ${items.length} (включая слои и термовкладыши).`);
+                  } finally {
+                    setSendingVor(false);
+                  }
+                };
+
+                return (
+                  <div className="thermal-search-box" style={{ marginTop: 14 }}>
+                    <div className="field-inline-head">
+                      <div>
+                        <span className="kicker">УЗЛЫ ОПИРАНИЯ, ТЕРМОВКЛАДЫШИ И СПЕЦИФИКАЦИЯ ВОР / ПТО</span>
+                        <h4 style={{ margin: '2px 0 0' }}>Учёт теплопроводных включений (Прил. Е СП 50.13330.2024) и ведомость материалов</h4>
+                      </div>
+                      <button type="button" className="text-button" onClick={() => setShowBridgesVor(v => !v)}>
+                        {showBridgesVor ? 'Свернуть' : 'Развернуть'}
+                      </button>
+                    </div>
+                    {showBridgesVor && (
+                      <>
+                        <div className="form-grid" style={{ marginTop: 10 }}>
+                          <label>Площадь ограждения A, м²<input inputMode="decimal" value={vorAreaM2} onChange={e => setVorAreaM2(e.target.value)} /></label>
+                          <label>Протяжённость торцов плит L_пл, м<input inputMode="decimal" value={slabJointM} onChange={e => setSlabJointM(e.target.value)} /></label>
+                          <label>Конструкция узла опирания плиты
+                            <select value={slabJointOpt} onChange={e => setSlabJointOpt(e.target.value as SlabJointThermoOption)}>
+                              <option value="perforated-thermo">С термовкладышами (ЭППС + ж/б шпонки)</option>
+                              <option value="facade-slab-cover">Сплошное наружное утепление торца плиты</option>
+                              <option value="none-solid">Сквозная ж/б плита без утепления (мостик)</option>
+                              <option value="custom">Задать ψ плиты вручную</option>
+                            </select>
+                          </label>
+                          {slabJointOpt === 'perforated-thermo' && (
+                            <>
+                              <label>Доля ж/б перемычек, %<input inputMode="decimal" value={concBridgePct} onChange={e => setConcBridgePct(e.target.value)} /></label>
+                              <label>Ширина (глубина) термовкладыша, мм<input inputMode="numeric" value={tbDepthMm} onChange={e => setTbDepthMm(e.target.value)} /></label>
+                              <label>Толщина ж/б плиты, мм<input inputMode="numeric" value={slabThkMm} onChange={e => setSlabThkMm(e.target.value)} /></label>
+                            </>
+                          )}
+                          {slabJointOpt === 'custom' && (
+                            <label>Линейная ψ_пл, Вт/(м·°C)<input inputMode="decimal" value={customPsi} onChange={e => setCustomPsi(e.target.value)} /></label>
+                          )}
+                          <label>Оконные откосы / перемычки, м<input inputMode="decimal" value={winRevealM} onChange={e => setWinRevealM(e.target.value)} /></label>
+                        </div>
+
+                        {bridgeErr ? (
+                          <div className="project-form-errors" style={{ marginTop: 10 }}><p>{bridgeErr}</p></div>
+                        ) : bridgeRes && (
+                          <>
+                            <div className="metric-grid" style={{ marginTop: 10 }}>
+                              <div className="metric-card">
+                                <span>Приведённое R0^пр (с узлами)</span>
+                                <b>{fmt(bridgeRes.rReducedM2KW, 2)}</b>
+                                <small>{bridgeRes.passesReducedR ? `Проходит ≥ ${fmt(effectiveRReq, 2)}` : `НИЖЕ НОРМЫ (${fmt(effectiveRReq, 2)})!`}</small>
+                              </div>
+                              <div className="metric-card">
+                                <span>Однородность r_факт</span>
+                                <b>{fmt(bridgeRes.homogeneityFactorR, 3)}</b>
+                                <small>Потери в узлах: {fmt(bridgeRes.heatLossSharePct, 1)}% (ψ={fmt(bridgeRes.slabPsiWPerMK, 2)})</small>
+                              </div>
+                              <div className="metric-card">
+                                <span>Темп. в узле τ_узел</span>
+                                <b>{fmt(bridgeRes.estimatedNodeTempC, 1)} °C</b>
+                                <small>{bridgeRes.nodeAboveDewPoint ? `Выше точки росы (${fmt(computed.res.dewPointC, 1)}°C)` : `РИСК КОНДЕНСАТА ≤ ${fmt(computed.res.dewPointC, 1)}°C`}</small>
+                              </div>
+                              <div className="metric-card">
+                                <span>Термовкладыши ЭППС</span>
+                                <b>{fmt(bridgeRes.thermoBreakLengthM, 1)} м</b>
+                                <small>{bridgeRes.thermoBreakLengthM > 0 ? `Объём ${fmt(bridgeRes.thermoBreakVolumeM3, 3)} м³` : 'Не требуются / не заданы'}</small>
+                              </div>
+                            </div>
+
+                            {bridgeRes.warnings.map((w, i) => (
+                              <div key={i} className="thermal-zone-note" style={{ marginTop: 8 }}>{w}</div>
+                            ))}
+
+                            <div className="table-wrap" style={{ marginTop: 10 }}>
+                              <table className="data-table">
+                                <thead><tr><th>Код</th><th>Спецификация для ВОР / ПТО</th><th>Ед.</th><th>План (с запасом)</th><th>Примечание</th></tr></thead>
+                                <tbody>
+                                  {bridgeRes.vorItems.map(item => (
+                                    <tr key={item.code}>
+                                      <td><code>{item.code}</code></td>
+                                      <td>{item.name}</td>
+                                      <td>{item.unitLabel}</td>
+                                      <td><b>{fmt(item.plannedQuantity, 3)}</b></td>
+                                      <td>{item.note}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            <div className="section-actions" style={{ marginTop: 10 }}>
+                              <button className="primary-button" disabled={sendingVor || !projectId} onClick={() => void pushThermalToVor()}>
+                                <Save size={15} /> {sendingVor ? 'Передача в ВОР…' : 'Передать спецификацию в ВОР / ПТО проекта'}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
+          )}
+
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>Показатель / шаг</th><th>Формула</th><th>Итог</th></tr></thead>
+              <tbody>
+                {computed.res.steps.map((s, idx) => (
+                  <tr key={idx}><td>{s.stepTitle}</td><td><code>{s.formula}</code></td><td><b>{s.result}</b></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-actions" style={{ marginTop: 12 }}>
+            {computed.kind === 'thermal-sp50' && (
+              <button className="secondary-button" onClick={printThermalPdf}><Printer size={15} /> Печать / PDF (А4)</button>
+            )}
+            <button className="secondary-button" onClick={() => void exportCalc('docx', false)}><FileText size={15} /> Word (.docx с чертежом)</button>
+            <button className="secondary-button" onClick={() => void exportCalc('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+            <button className="secondary-button" onClick={() => void exportCalc('docx', true)}><Send size={15} /> На ноутбук</button>
+            <button className="primary-button" disabled={saving || !projectId} onClick={() => void saveCalc()}>
+              <Save size={15} /> {saving ? 'Сохранение…' : 'Сохранить в «Расчёты»'}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
