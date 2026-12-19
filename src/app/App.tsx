@@ -626,6 +626,7 @@ export function App() {
                page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} /> :
                <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} />}
             </Suspense>
+            </ErrorBoundary>
           )}
           <footer className="app-footer"><span>Инженерный офис PRO · {PLATFORM_VERSION}</span><span><ShieldCheck size={13} /> Площадка · ПТО · 2D МКЭ и конструктивные проверки</span></footer>
         </main>

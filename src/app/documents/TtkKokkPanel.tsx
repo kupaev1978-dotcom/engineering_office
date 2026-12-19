@@ -163,7 +163,7 @@ function TtkSchematicSvg({ kind }: { kind: TtkSchematicKind }) {
           <polyline points="60,96 180,48 300,96" fill="none" stroke="#38bdf8" strokeWidth={2} />
           <rect x="90" y="70" width="180" height="10" fill="#fde68a" stroke="#94a3b8" />
           <text x="180" y="24" textAnchor="middle" fill="#facc15" fontSize="10.5">Вентзазор ≥ 40 мм · перекрытие швов утеплителя</text>
-          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Снегозадержание по РД · страховка при уклоне > 20%</text>
+          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Снегозадержание по РД · страховка при уклоне &gt; 20%</text>
         </>
       )}
     </svg>
