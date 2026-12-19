@@ -35,6 +35,9 @@ export default defineConfig({
       workbox: {
         // Шрифты в public/fonts кэшируются отдельно, чтобы интерфейс работал офлайн (в т.ч. в самолёте)
         globPatterns: ['**/*.{js,css,html,webmanifest,png,svg,woff2}', 'fonts/*.ttf'],
+        // Новый service worker сразу берёт управление — обновления не «застревают» в старом кэше
+        skipWaiting: true,
+        clientsClaim: true,
         navigateFallback: BASE + 'index.html',
       },
     }),
