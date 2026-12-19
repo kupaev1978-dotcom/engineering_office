@@ -33,7 +33,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,webmanifest,png,svg,woff2}'],
+        // Шрифты в public/fonts кэшируются отдельно, чтобы интерфейс работал офлайн (в т.ч. в самолёте)
+        globPatterns: ['**/*.{js,css,html,webmanifest,png,svg,woff2}', 'fonts/*.ttf'],
         navigateFallback: BASE + 'index.html',
       },
     }),
