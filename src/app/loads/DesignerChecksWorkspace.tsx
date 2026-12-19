@@ -534,6 +534,38 @@ export function DesignerChecksWorkspace({
         { key: 'Nmax', label: 'Макс. нагрузка на сваю', value: computed.res.maxPileLoadKN, unitId: 'kN', precision: 1 },
         { key: 'passes', label: 'Несущая способность обеспечена', value: computed.res.passes },
       ];
+    } else if (computed.kind === 'footing-bearing') {
+      title = `СП 22 Подошва фундамента ${nfbB}×${nfbL} м (N=${nfbN} кН)`;
+      results = [
+        { key: 'pAvg', label: 'Среднее давление p', value: computed.res.pAvgKPa, unitId: 'kPa', precision: 1 },
+        { key: 'pMax', label: 'Краевое давление p_max', value: computed.res.pMaxKPa, unitId: 'kPa', precision: 1 },
+        { key: 'pMin', label: 'Мин. давление p_min', value: computed.res.pMinKPa, unitId: 'kPa', precision: 1 },
+        { key: 'passes', label: 'Основание проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'rc-shear-crack') {
+      title = `СП 63 Срез и трещины ${nscB}×${nscH} мм (Q=${nscQ} кН)`;
+      results = [
+        { key: 'qUlt', label: 'Поперечная способность Q_ult', value: computed.res.totalShearCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'qsw', label: 'Интенсивность хомутов q_sw', value: computed.res.qswFactKNPerM, precision: 1 },
+        { key: 'acrc', label: 'Ширина раскрытия трещин a_crc', value: computed.res.crackWidthMm, unitId: 'mm', precision: 3 },
+        { key: 'passes', label: 'Срез и трещины проходят', value: computed.res.shearPasses && computed.res.crackPasses },
+      ];
+    } else if (computed.kind === 'punching-shear') {
+      title = `СП 63 Продавливание плиты h=${npsH} мм (F=${npsF} кН)`;
+      results = [
+        { key: 'u', label: 'Критический контур u', value: computed.res.perimeterMm, unitId: 'mm', precision: 0 },
+        { key: 'Fb', label: 'Несущая способность F_b,ult', value: computed.res.concreteCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'util', label: 'Использование с моментами', value: computed.res.totalUtilization, precision: 3 },
+        { key: 'passes', label: 'Продавливание проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'steel-buckling') {
+      title = `СП 16 Устойчивость стойки (N=${nsbN} кН, l_ef=${nsbLef} м)`;
+      results = [
+        { key: 'lambda', label: 'Гибкость λ', value: computed.res.slenderness, precision: 1 },
+        { key: 'phi', label: 'Коэффициент устойчивости φ', value: computed.res.phi, precision: 3 },
+        { key: 'sigma', label: 'Напряжение σ', value: computed.res.actualStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
+      ];
     } else {
       title = `СП 22 Подпорная стена H=${rwH} м`;
       results = [
@@ -1136,6 +1168,59 @@ export function DesignerChecksWorkspace({
             </div>
           )}
         </>
+      )}
+
+      {mod === 'rc-shear-crack' && (
+        <div className="form-grid">
+          <label>Поперечная сила Q, кН<input inputMode="decimal" value={nscQ} onChange={e => setNscQ(e.target.value)} /></label>
+          <label>Нормативный момент M_ser, кН·м<input inputMode="decimal" value={nscM} onChange={e => setNscM(e.target.value)} /></label>
+          <label>Ширина сечения b, мм<input inputMode="decimal" value={nscB} onChange={e => setNscB(e.target.value)} /></label>
+          <label>Высота сечения h, мм<input inputMode="decimal" value={nscH} onChange={e => setNscH(e.target.value)} /></label>
+          <label>Привязка арматуры a, мм<input inputMode="decimal" value={nscCov} onChange={e => setNscCov(e.target.value)} /></label>
+          <label>Класс бетона<select value={nscClass} onChange={e => setNscClass(e.target.value as ConcreteClassId)}><option value="B15">B15</option><option value="B20">B20</option><option value="B25">B25</option><option value="B30">B30</option><option value="B35">B35</option><option value="B40">B40</option></select></label>
+          <label>Диаметр хомутов d_sw, мм<input inputMode="decimal" value={nscStirDia} onChange={e => setNscStirDia(e.target.value)} /></label>
+          <label>Число ветвей хомутов n<input inputMode="decimal" value={nscStirLegs} onChange={e => setNscStirLegs(e.target.value)} /></label>
+          <label>Шаг хомутов s, мм<input inputMode="decimal" value={nscStirStep} onChange={e => setNscStirStep(e.target.value)} /></label>
+          <label>Площадь растянутой арматуры As, мм²<input inputMode="decimal" value={nscMainAs} onChange={e => setNscMainAs(e.target.value)} /></label>
+          <label>Диаметр продольной арматуры, мм<input inputMode="decimal" value={nscMainDia} onChange={e => setNscMainDia(e.target.value)} /></label>
+          <label>Предел раскрытия трещин a_crc,ult, мм<input inputMode="decimal" value={nscCrackLim} onChange={e => setNscCrackLim(e.target.value)} /></label>
+        </div>
+      )}
+
+      {mod === 'punching-shear' && (
+        <div className="form-grid">
+          <label>Усилие продавливания F, кН<input inputMode="decimal" value={npsF} onChange={e => setNpsF(e.target.value)} /></label>
+          <label>Момент Mx, кН·м<input inputMode="decimal" value={npsMx} onChange={e => setNpsMx(e.target.value)} /></label>
+          <label>Момент My, кН·м<input inputMode="decimal" value={npsMy} onChange={e => setNpsMy(e.target.value)} /></label>
+          <label>Размер колонны a, мм<input inputMode="decimal" value={npsA} onChange={e => setNpsA(e.target.value)} /></label>
+          <label>Размер колонны b, мм<input inputMode="decimal" value={npsB} onChange={e => setNpsB(e.target.value)} /></label>
+          <label>Толщина плиты h, мм<input inputMode="decimal" value={npsH} onChange={e => setNpsH(e.target.value)} /></label>
+          <label>Привязка арматуры a0, мм<input inputMode="decimal" value={npsCov} onChange={e => setNpsCov(e.target.value)} /></label>
+          <label>Класс бетона<select value={npsClass} onChange={e => setNpsClass(e.target.value as ConcreteClassId)}><option value="B15">B15</option><option value="B20">B20</option><option value="B25">B25</option><option value="B30">B30</option><option value="B35">B35</option><option value="B40">B40</option></select></label>
+        </div>
+      )}
+
+      {mod === 'steel-buckling' && (
+        <div className="form-grid">
+          <label>Продольная сила N, кН<input inputMode="decimal" value={nsbN} onChange={e => setNsbN(e.target.value)} /></label>
+          <label>Расчётная длина l_ef, м<input inputMode="decimal" value={nsbLef} onChange={e => setNsbLef(e.target.value)} /></label>
+          <label>Площадь сечения A, см²<input inputMode="decimal" value={nsbA} onChange={e => setNsbA(e.target.value)} /></label>
+          <label>Мин. момент инерции I_min, см⁴<input inputMode="decimal" value={nsbImin} onChange={e => setNsbImin(e.target.value)} /></label>
+          <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={nsbRy} onChange={e => setNsbRy(e.target.value)} /></label>
+          <label>Кривая устойчивости<select value={nsbCurve} onChange={e => setNsbCurve(e.target.value as SteelBucklingCurve)}><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></label>
+        </div>
+      )}
+
+      {mod === 'footing-bearing' && (
+        <div className="form-grid">
+          <label>Вертикальная нагрузка N, кН<input inputMode="decimal" value={nfbN} onChange={e => setNfbN(e.target.value)} /></label>
+          <label>Момент Mx, кН·м<input inputMode="decimal" value={nfbMx} onChange={e => setNfbMx(e.target.value)} /></label>
+          <label>Момент My, кН·м<input inputMode="decimal" value={nfbMy} onChange={e => setNfbMy(e.target.value)} /></label>
+          <label>Ширина подошвы B, м<input inputMode="decimal" value={nfbB} onChange={e => setNfbB(e.target.value)} /></label>
+          <label>Длина подошвы L, м<input inputMode="decimal" value={nfbL} onChange={e => setNfbL(e.target.value)} /></label>
+          <label>Глубина заложения d, м<input inputMode="decimal" value={nfbD} onChange={e => setNfbD(e.target.value)} /></label>
+          <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={nfbR} onChange={e => setNfbR(e.target.value)} /></label>
+        </div>
       )}
 
       {!computed.ok ? (

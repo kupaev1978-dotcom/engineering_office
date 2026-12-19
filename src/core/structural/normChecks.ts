@@ -1,3 +1,4 @@
+import type { CalculationStep } from '../calculations/model';
 import type { ConcreteClassId } from '../field/rebar';
 import { CONCRETE_RBT_MPA } from '../field/rebar';
 import { CONCRETE_RB_MPA } from './beamBending';
@@ -19,6 +20,7 @@ export interface RcShearCrackResult {
   crackLimitMm: number;
   crackPasses: boolean;
   warnings: string[];
+  steps: CalculationStep[];
 }
 
 export interface PunchingShearResult {
@@ -30,6 +32,7 @@ export interface PunchingShearResult {
   totalUtilization: number;
   passes: boolean;
   warnings: string[];
+  steps: CalculationStep[];
 }
 
 export interface SteelColumnBucklingResult {
@@ -41,6 +44,7 @@ export interface SteelColumnBucklingResult {
   utilization: number;
   passes: boolean;
   warnings: string[];
+  steps: CalculationStep[];
 }
 
 export interface FootingBearingResult {
@@ -53,6 +57,7 @@ export interface FootingBearingResult {
   upliftDetected: boolean;
   passes: boolean;
   warnings: string[];
+  steps: CalculationStep[];
 }
 
 const CONCRETE_EB_MPA: Record<ConcreteClassId, number> = {
@@ -181,6 +186,57 @@ export function checkRcShearAndCracking(args: {
     warnings.push(`Расчётная ширина трещин (${crackWidthMm.toFixed(3)} мм) превышает предел ${crackLimitMm} мм.`);
   }
 
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Рабочая высота сечения h₀',
+      formula: 'h₀ = h − a',
+      substitution: `h₀ = ${args.heightMm} − ${args.coverMm} = ${h0.toFixed(1)} мм`,
+      result: `${h0.toFixed(1)} мм`,
+    },
+    {
+      stepTitle: 'Предельная поперечная сила по бетонной полосе',
+      formula: 'Q_max = 0,3·Rb·b·h₀',
+      substitution: `Q_max = 0,3·${rb}·${args.widthMm}·${h0.toFixed(1)} / 1000 = ${maxConcreteStrutKN.toFixed(1)} кН`,
+      result: `${maxConcreteStrutKN.toFixed(1)} кН`,
+      clauseRef: 'СП 63.13330 п. 8.1.35',
+    },
+    {
+      stepTitle: 'Хомуты: площадь и интенсивность поперечного армирования',
+      formula: 'A_sw = n·π·d_sw²/4;  q_sw = R_sw·A_sw/s',
+      substitution: `A_sw = ${args.stirrupLegs}·π·${args.stirrupDiaMm}²/4 = ${stirrupAreaMm2.toFixed(1)} мм²; q_sw = 280·${stirrupAreaMm2.toFixed(1)}/${args.stirrupSpacingMm} = ${qswFactKNPerM.toFixed(1)} кН/м (минимум ${qswMinKNPerM.toFixed(1)})`,
+      result: `${qswFactKNPerM.toFixed(1)} кН/м`,
+      clauseRef: 'СП 63.13330 п. 8.1.32—8.1.35',
+    },
+    {
+      stepTitle: 'Поперечная сила, воспринимаемая бетоном и хомутами',
+      formula: 'Q_b = 1,5·Rbt·b·h₀²/c;  Q_sw = 0,75·q_sw·c;  Q_ult = min(Q_max; Q_b + Q_sw)',
+      substitution: `Q_b = ${concreteCapacityKN.toFixed(1)} кН; Q_sw = ${stirrupCapacityKN.toFixed(1)} кН; Q_ult = ${totalShearCapacityKN.toFixed(1)} кН`,
+      result: `${totalShearCapacityKN.toFixed(1)} кН`,
+      clauseRef: 'СП 63.13330 п. 8.1.32—8.1.35',
+    },
+    {
+      stepTitle: 'Проверка прочности по поперечной силе',
+      formula: 'Q ≤ Q_ult',
+      substitution: `${args.shearForceKN} ≤ ${totalShearCapacityKN.toFixed(1)} кН`,
+      result: shearPasses ? 'выполняется' : 'не выполняется',
+      clauseRef: 'СП 63.13330 п. 8.1.32',
+    },
+    {
+      stepTitle: 'Момент образования трещин',
+      formula: 'M_crc = Rbt,ser·W_pl;  W_pl = 1,3·b·h²/6',
+      substitution: `W_pl = 1,3·${args.widthMm}·${args.heightMm}²/6 = ${wPlMm3.toFixed(0)} мм³; M_crc = ${rbtSer}·${wPlMm3.toFixed(0)} / 10⁶ = ${crackingMomentKNM.toFixed(2)} кН·м`,
+      result: `${crackingMomentKNM.toFixed(2)} кН·м`,
+      clauseRef: 'СП 63.13330 п. 8.2.8',
+    },
+    {
+      stepTitle: 'Ширина раскрытия трещин',
+      formula: 'a_crc = φ₁·φ₂·φ₃·ψ_s·(σ_s/E_s)·l_s',
+      substitution: `a_crc = ${crackWidthMm.toFixed(3)} мм при M_ser = ${args.serviceMomentKNM} кН·м`,
+      result: `${crackWidthMm.toFixed(3)} мм ≤ ${crackLimitMm} мм`,
+      clauseRef: 'СП 63.13330 п. 8.2.15—8.2.17',
+    },
+  ];
+
   return {
     effectiveDepthMm: h0,
     maxConcreteStrutKN,
@@ -196,6 +252,7 @@ export function checkRcShearAndCracking(args: {
     crackLimitMm,
     crackPasses,
     warnings,
+    steps,
   };
 }
 
@@ -245,6 +302,43 @@ export function checkSlabPunchingShear(args: {
     warnings.push('Условие продавливания без поперечной арматуры не выполняется: требуется установка каркасов/шпилек продавливания или увеличение толщины плиты/капители.');
   }
 
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Рабочая высота плиты h₀',
+      formula: 'h₀ = h − a',
+      substitution: `h₀ = ${args.slabThicknessMm} − ${args.coverMm} = ${h0.toFixed(1)} мм`,
+      result: `${h0.toFixed(1)} мм`,
+    },
+    {
+      stepTitle: 'Критический контур продавливания',
+      formula: 'a₁ = a + h₀;  b₁ = b + h₀;  u = 2·(a₁ + b₁)',
+      substitution: `a₁ = ${a1.toFixed(1)} мм; b₁ = ${b1.toFixed(1)} мм; u = 2·(${a1.toFixed(1)} + ${b1.toFixed(1)}) = ${perimeterMm.toFixed(0)} мм`,
+      result: `${perimeterMm.toFixed(0)} мм`,
+      clauseRef: 'СП 63.13330 п. 8.1.46',
+    },
+    {
+      stepTitle: 'Несущая способность бетона на продавливание',
+      formula: 'F_b,ult = Rbt·u·h₀',
+      substitution: `F_b,ult = ${rbt}·${perimeterMm.toFixed(0)}·${h0.toFixed(1)} / 1000 = ${concreteCapacityKN.toFixed(1)} кН`,
+      result: `${concreteCapacityKN.toFixed(1)} кН`,
+      clauseRef: 'СП 63.13330 п. 8.1.46',
+    },
+    {
+      stepTitle: 'Моменты сопротивления контура продавливания',
+      formula: 'W_bx = a₁²/3 + a₁·b₁;  W_by = b₁²/3 + a₁·b₁',
+      substitution: `W_bx = ${wbxMm2.toExponential(2)} мм²; W_by = ${wbyMm2.toExponential(2)} мм²`,
+      result: `F_b,ult,x = ${fbUltX.toFixed(1)} кН·м; F_b,ult,y = ${fbUltY.toFixed(1)} кН·м`,
+      clauseRef: 'СП 63.13330 п. 8.1.48',
+    },
+    {
+      stepTitle: 'Проверка условия продавливания с моментами',
+      formula: 'F/F_b,ult + M_x/M_bx + M_y/M_by ≤ 1,0',
+      substitution: `${loadRatio.toFixed(2)} + ${momentAmplificationRatio.toFixed(2)} = ${totalUtilization.toFixed(2)}`,
+      result: passes ? 'выполняется' : 'не выполняется',
+      clauseRef: 'СП 63.13330 п. 8.1.46',
+    },
+  ];
+
   return {
     effectiveDepthMm: h0,
     perimeterMm,
@@ -254,6 +348,7 @@ export function checkSlabPunchingShear(args: {
     totalUtilization,
     passes,
     warnings,
+    steps,
   };
 }
 
@@ -312,6 +407,43 @@ export function checkSteelColumnBuckling(args: {
     warnings.push('Устойчивость сжатой стойки не обеспечена: уменьшите расчётную длину или выберите профиль с большим радиусом инерции.');
   }
 
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Радиус инерции сечения',
+      formula: 'i_min = √(I_min / A)',
+      substitution: `i_min = √(${args.inertiaMinCm4} / ${args.areaCm2}) = ${iMinCm.toFixed(2)} см`,
+      result: `${iMinCm.toFixed(2)} см`,
+    },
+    {
+      stepTitle: 'Гибкость стойки',
+      formula: 'λ = l_ef / i_min',
+      substitution: `λ = ${(args.effectiveLengthM * 100).toFixed(0)} / ${iMinCm.toFixed(2)} = ${slenderness.toFixed(1)}`,
+      result: `${slenderness.toFixed(1)}`,
+      clauseRef: 'СП 16.13330 п. 7.1.3',
+    },
+    {
+      stepTitle: 'Приведённая гибкость',
+      formula: 'λ̄ = λ·√(Ry / E)',
+      substitution: `λ̄ = ${slenderness.toFixed(1)}·√(${args.ryMPa} / ${E}) = ${reducedSlenderness.toFixed(3)}`,
+      result: `${reducedSlenderness.toFixed(3)}`,
+      clauseRef: 'СП 16.13330 п. 7.1.3',
+    },
+    {
+      stepTitle: 'Коэффициент устойчивости φ по кривой',
+      formula: `φ — по кривой устойчивости «${curve}» (табл. 7 СП 16.13330), α = ${alpha}, β = ${beta}`,
+      substitution: `λ̄ = ${reducedSlenderness.toFixed(3)} → φ = ${phi.toFixed(3)}`,
+      result: `φ = ${phi.toFixed(3)}`,
+      clauseRef: 'СП 16.13330 п. 7.1.3',
+    },
+    {
+      stepTitle: 'Проверка устойчивости сжатой стойки',
+      formula: 'σ = N/A ≤ φ·Ry·γc',
+      substitution: `σ = ${actualStressMPa.toFixed(1)} МПа ≤ ${criticalStressMPa.toFixed(1)} МПа (использование ${(utilization * 100).toFixed(0)}%)`,
+      result: passes ? 'выполняется' : 'не выполняется',
+      clauseRef: 'СП 16.13330 п. 7.1.3',
+    },
+  ];
+
   return {
     slenderness,
     reducedSlenderness,
@@ -321,6 +453,7 @@ export function checkSteelColumnBuckling(args: {
     utilization,
     passes,
     warnings,
+    steps,
   };
 }
 
@@ -366,6 +499,41 @@ export function checkFootingBearing(args: {
     warnings.push('Давление под подошвой превышает R или 1.2R: увеличьте размеры подошвы B × L.');
   }
 
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Площадь подошвы фундамента',
+      formula: 'A = B·L',
+      substitution: `A = ${args.widthBM}·${args.lengthLM} = ${areaM2.toFixed(2)} м²`,
+      result: `${areaM2.toFixed(2)} м²`,
+    },
+    {
+      stepTitle: 'Полная нагрузка с учётом веса фундамента и грунта',
+      formula: 'N_tot = N + γ·A·d',
+      substitution: `N_tot = ${args.verticalLoadKN} + ${gammaMean}·${areaM2.toFixed(2)}·${args.depthM} = ${totalLoadWithBackfillKN.toFixed(1)} кН`,
+      result: `${totalLoadWithBackfillKN.toFixed(1)} кН`,
+    },
+    {
+      stepTitle: 'Моменты сопротивления подошвы',
+      formula: 'W_x = L·B²/6;  W_y = B·L²/6',
+      substitution: `W_x = ${wx.toFixed(3)} м³; W_y = ${wy.toFixed(3)} м³`,
+      result: `W_x = ${wx.toFixed(3)} м³; W_y = ${wy.toFixed(3)} м³`,
+    },
+    {
+      stepTitle: 'Среднее и краевое давление под подошвой',
+      formula: 'p = N_tot / A;  p_max,min = p ± (M_x/W_x + M_y/W_y)',
+      substitution: `p = ${totalLoadWithBackfillKN.toFixed(1)} / ${areaM2.toFixed(2)} = ${pAvgKPa.toFixed(1)} кПа; Δp = ${deltaP.toFixed(1)} кПа`,
+      result: `p_max = ${pMaxKPa.toFixed(1)} кПа; p_min = ${pMinKPa.toFixed(1)} кПа`,
+      clauseRef: 'СП 22.13330 п. 5.6.26',
+    },
+    {
+      stepTitle: 'Проверка давления под подошвой',
+      formula: 'p ≤ R;  p_max ≤ 1,2·R;  p_min ≥ 0',
+      substitution: `${pAvgKPa.toFixed(1)} ≤ ${args.soilResistanceKPa} кПа; ${pMaxKPa.toFixed(1)} ≤ ${edgeLimitKPa.toFixed(1)} кПа; ${pMinKPa.toFixed(1)} ≥ 0`,
+      result: passes ? 'выполняется' : 'не выполняется',
+      clauseRef: 'СП 22.13330 п. 5.6.26',
+    },
+  ];
+
   return {
     areaM2,
     totalLoadWithBackfillKN,
@@ -376,5 +544,6 @@ export function checkFootingBearing(args: {
     upliftDetected,
     passes,
     warnings,
+    steps,
   };
 }
