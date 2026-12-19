@@ -9,6 +9,7 @@ import { PlanPdfOverlayViewer } from './PlanPdfOverlayViewer';
 import { SectionWorkspace } from './SectionWorkspace';
 import { SolidWorkspace } from './SolidWorkspace';
 import { GeometryElementSchedule } from './GeometryElementSchedule';
+import { TypicalNodesWorkspace } from './TypicalNodesWorkspace';
 
 const kinds = [
   { id: 'rectangle', label: 'Прямоугольник' },
@@ -108,6 +109,7 @@ export function GeometryWorkspace({ projects, elements, activeProjectId, onNotif
     <PlanPdfOverlayViewer projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
     <SectionWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
     <SolidWorkspace projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
+    <TypicalNodesWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
     <GeometryElementSchedule projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
     <div className="geometry-layout"><section className="surface-card geometry-form"><div className="card-title"><div><span className="kicker">ГЕОМЕТРИЧЕСКАЯ МОДЕЛЬ</span><h3>{editing ? 'Новая ревизия' : 'Создать модель'}</h3></div><Ruler size={19} /></div>
       <label className="field-label">Проект<select value={projectId} onChange={e => { setProjectId(e.target.value); setElementId(''); }}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
