@@ -2,26 +2,49 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// ВАЖНО: имя папки, в которой сайт лежит на GitHub Pages.
+// Со слэшем в начале и в конце — иначе пути снова сломаются.
+const BASE = '/engineering_office/';
+
 export default defineConfig({
-  plugins: [react(), VitePWA({
-    registerType: 'autoUpdate',
-    includeAssets: ['icons/*.svg', 'fonts/*'],
-    manifest: {
-      id: '/', name: 'Инженерный офис PRO', short_name: 'Инженер PRO',
-      description: 'Офлайн-платформа инженера-конструктора и инженера ПТО',
-      lang: 'ru', start_url: '/', scope: '/', display: 'standalone',
-      background_color: '#101b2b', theme_color: '#101b2b',
-      icons: [{ src: '/icons/app.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }]
-    },
-    workbox: { navigateFallback: '/index.html', globPatterns: ['**/*.{js,css,html,svg,ttf,txt,webmanifest}'] }
-  })],
+  // Эта строка говорит сборке: "все файлы ищи внутри /engineering_office/"
+  base: BASE,
+
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: 'script',
+      includeAssets: ['icons/icon-192.png', 'icons/icon-512.png'],
+      manifest: {
+        name: 'Инженерный офис PRO',
+        short_name: 'ИнжОфис PRO',
+        description: 'Инженерные расчёты и документы',
+        lang: 'ru',
+        start_url: BASE,   // ярлык на iPhone откроет именно эту папку
+        scope: BASE,
+        display: 'standalone',
+        orientation: 'portrait',
+        background_color: '#f6f7f9',
+        theme_color: '#f6f7f9',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,webmanifest,png,svg,woff2}'],
+        navigateFallback: BASE + 'index.html',
+      },
+    }),
+  ],
+
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'dexie', 'dexie-react-hooks', 'lucide-react', 'zod']
-        }
-      }
-    }
-  }
+        manualChunks: { vendor: ['react', 'react-dom'] },
+      },
+    },
+  },
 });
