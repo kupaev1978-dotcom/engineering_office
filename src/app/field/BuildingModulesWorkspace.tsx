@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare, FileSpreadsheet, FileText, Flame, Home, PaintBucket, Printer, Save, Search, Send, Thermometer, Wind, Zap,
 } from 'lucide-react';
@@ -120,6 +120,42 @@ async function renderSvgToPngBytes(svgEl: SVGSVGElement | null): Promise<Uint8Ar
   } catch {
     return null;
   }
+}
+
+/**
+ * Числовое поле для таблицы слоёв: хранит черновик строки, чтобы можно было
+ * стереть значение и набрать новое. Применяется по Enter или при уходе с поля;
+ * некорректный/пустой ввод возвращает предыдущее значение.
+ */
+function LayerNumberField({
+  value, label, width, step, onCommit,
+}: {
+  value: number;
+  label: string;
+  width: number;
+  step?: number;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => { setDraft(String(value)); }, [value]);
+  const commit = () => {
+    const parsed = Number(draft.replace(',', '.').trim());
+    if (Number.isFinite(parsed) && parsed > 0) onCommit(parsed);
+    else setDraft(String(value));
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      title={step ? `Шаг: ${step}` : undefined}
+      style={{ width }}
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+    />
+  );
 }
 
 export function BuildingModulesWorkspace({
@@ -309,7 +345,7 @@ export function BuildingModulesWorkspace({
       deltaWMaxPct: mat.deltaWMaxPct,
       vaporResistanceRvp: mat.vaporResistanceRvp,
       hatch: mat.hatch,
-      thicknessMm: l.materialId !== mat.id && mat.defaultThicknessMm < 25 ? mat.defaultThicknessMm : (l.thicknessMm > 0 ? l.thicknessMm : mat.defaultThicknessMm),
+      thicknessMm: mat.defaultThicknessMm,
     } : l)));
   };
 
@@ -356,6 +392,23 @@ export function BuildingModulesWorkspace({
       hatch: mat.hatch,
     }]);
   };
+
+  // Автосинхронизация λ/μ каталожных слоёв при смене условий эксплуатации (А/Б)
+  useEffect(() => {
+    setLayers(old => old.map(l => {
+      if (!l.materialId) return l;
+      const mat = SP50_THERMAL_MATERIALS.find(m => m.id === l.materialId);
+      if (!mat) return l;
+      // Обновляем только если λ ещё совпадает с каталожным значением (не тронуто вручную)
+      const matchesCatalog = Math.abs(l.lambdaWMK - mat.lambdaA) < 1e-4 || Math.abs(l.lambdaWMK - mat.lambdaB) < 1e-4;
+      if (!matchesCatalog) return l;
+      return {
+        ...l,
+        lambdaWMK: opMode.effectiveCondition === 'A' ? mat.lambdaA : mat.lambdaB,
+        muMgMhPa: mat.muMgMhPa,
+      };
+    }));
+  }, [opMode.effectiveCondition]);
 
   const printThermalPdf = () => {
     if (!computed.ok || computed.kind !== 'thermal-sp50') return;
@@ -1068,7 +1121,7 @@ export function BuildingModulesWorkspace({
                   </button>
                 ))}
                 {filteredCities.length === 0 && (
-                  <span style={{ fontSize: 12, color: '#94a3b8' }}>Совпадений нет — используйте «Ручной ввод» в списке ниже.</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary, #94a3b8)' }}>Совпадений нет — используйте «Ручной ввод» в списке ниже.</span>
                 )}
               </div>
             )}
@@ -1261,7 +1314,7 @@ export function BuildingModulesWorkspace({
                   <div key={m.id} className="thermal-mat-row">
                     <div style={{ flex: '1 1 280px' }}>
                       <b>{m.name}</b>
-                      <div style={{ fontSize: 11, opacity: 0.8 }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-secondary, #94a3b8)' }}>
                         ρ={m.densityKgM3} кг/м³ · λБ={m.lambdaB} / λА={m.lambdaA} · μ={m.muMgMhPa} · Δw={m.deltaWMaxPct}%
                         {m.vaporResistanceRvp ? ` · Rп=${m.vaporResistanceRvp}` : ''}
                       </div>
@@ -1285,7 +1338,7 @@ export function BuildingModulesWorkspace({
                   </div>
                 ))}
                 {filteredMaterials.length === 0 && (
-                  <div style={{ fontSize: 12, padding: 6, color: '#94a3b8' }}>Материалы не найдены — проверьте запрос или сбросьте фильтр.</div>
+                  <div style={{ fontSize: 12, padding: 6, color: 'var(--text-secondary, #94a3b8)' }}>Материалы не найдены — проверьте запрос или сбросьте фильтр.</div>
                 )}
               </div>
             </div>
@@ -1316,10 +1369,10 @@ export function BuildingModulesWorkspace({
                         ))}
                       </select>
                     </td>
-                    <td><input value={l.name} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} /></td>
-                    <td><input type="number" step="0.5" style={{ width: 78 }} value={l.thicknessMm} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, thicknessMm: Number(e.target.value) || 0.1 } : x))} /></td>
-                    <td><input type="number" step="0.005" style={{ width: 82 }} value={l.lambdaWMK} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, lambdaWMK: Number(e.target.value) || 0.01 } : x))} /></td>
-                    <td><input type="number" step="0.005" style={{ width: 82 }} value={l.muMgMhPa ?? 0.12} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, muMgMhPa: Number(e.target.value) || 0.00001 } : x))} /></td>
+                    <td><input style={{ minWidth: 230 }} value={l.name} aria-label={`Название слоя ${idx + 1}`} onChange={e => setLayers(old => old.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} /></td>
+                    <td><LayerNumberField value={l.thicknessMm} label={`Толщина слоя ${idx + 1}, мм`} width={86} step={0.5} onCommit={next => setLayers(old => old.map((x, i) => i === idx ? { ...x, thicknessMm: next } : x))} /></td>
+                    <td><LayerNumberField value={l.lambdaWMK} label={`Коэффициент теплопроводности слоя ${idx + 1}`} width={86} step={0.005} onCommit={next => setLayers(old => old.map((x, i) => i === idx ? { ...x, lambdaWMK: next } : x))} /></td>
+                    <td><LayerNumberField value={l.muMgMhPa ?? 0.12} label={`Коэффициент паропроницаемости слоя ${idx + 1}`} width={86} step={0.005} onCommit={next => setLayers(old => old.map((x, i) => i === idx ? { ...x, muMgMhPa: next } : x))} /></td>
                     <td>{layers.length > 1 && <button className="text-button" onClick={() => setLayers(old => old.filter((_, i) => i !== idx))}>Удалить</button>}</td>
                   </tr>
                 ))}

@@ -43,6 +43,13 @@ import {
   TIMBER_GRADE_PARAMS,
   type TimberGradeId,
 } from '../../core/structural/loadsAndElements';
+import {
+  checkFootingBearing,
+  checkRcShearAndCracking,
+  checkSlabPunchingShear,
+  checkSteelColumnBuckling,
+  type SteelBucklingCurve,
+} from '../../core/structural/normChecks';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
@@ -60,7 +67,11 @@ type DesignerModule =
   | 'geotech'
   | 'retaining-dxf'
   | 'timber-sp64'
-  | 'advanced-mech';
+  | 'advanced-mech'
+  | 'rc-shear-crack'
+  | 'punching-shear'
+  | 'steel-buckling'
+  | 'footing-bearing';
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 
@@ -168,6 +179,23 @@ export function DesignerChecksWorkspace({
   const [e1, setE1] = useState('14'), [h1, setH1] = useState('3.5'), [e2, setE2] = useState('24'), [h2, setH2] = useState('6.0');
   const [pileSide, setPileSide] = useState('300'), [pileLen, setPileLen] = useState('9'), [pileR, setPileR] = useState('3200'), [pileF, setPileF] = useState('38'), [pileCnt, setPileCnt] = useState('4'), [pileN, setPileN] = useState('1600'), [pileM, setPileM] = useState('120'), [pileX, setPileX] = useState('0.5'), [pileSumX2, setPileSumX2] = useState('1.0');
   const [rwH, setRwH] = useState('3.2'), [rwB, setRwB] = useState('2.2'), [rwG, setRwG] = useState('135'), [rwPhi, setRwPhi] = useState('28'), [rwGamma, setRwGamma] = useState('18.5'), [rwQ, setRwQ] = useState('10'), [rwMu, setRwMu] = useState('0.45');
+
+  // 8. Norm checks: RC shear & cracks, punching shear, steel buckling, footing bearing
+  const [nscQ, setNscQ] = useState('120'), [nscM, setNscM] = useState('85');
+  const [nscB, setNscB] = useState('250'), [nscH, setNscH] = useState('500'), [nscCov, setNscCov] = useState('40');
+  const [nscClass, setNscClass] = useState<ConcreteClassId>('B25');
+  const [nscStirDia, setNscStirDia] = useState('8'), [nscStirLegs, setNscStirLegs] = useState('2'), [nscStirStep, setNscStirStep] = useState('150');
+  const [nscMainAs, setNscMainAs] = useState('1256'), [nscMainDia, setNscMainDia] = useState('20'), [nscCrackLim, setNscCrackLim] = useState('0.3');
+
+  const [npsF, setNpsF] = useState('340'), [npsMx, setNpsMx] = useState('25'), [npsMy, setNpsMy] = useState('10');
+  const [npsA, setNpsA] = useState('400'), [npsB, setNpsB] = useState('400'), [npsH, setNpsH] = useState('220');
+  const [npsCov, setNpsCov] = useState('35'), [npsClass, setNpsClass] = useState<ConcreteClassId>('B25');
+
+  const [nsbN, setNsbN] = useState('850'), [nsbLef, setNsbLef] = useState('4.2'), [nsbA, setNsbA] = useState('79.6');
+  const [nsbImin, setNsbImin] = useState('2920'), [nsbRy, setNsbRy] = useState('240'), [nsbCurve, setNsbCurve] = useState<SteelBucklingCurve>('b');
+
+  const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
+  const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
 
   const activeTransfer = transfers.find(t => t.id === selectedTransferId) ?? transfers[0] ?? null;
 
@@ -357,6 +385,18 @@ export function DesignerChecksWorkspace({
       if (geoKind === 'pile') {
         return { ok: true as const, kind: 'pile' as const, res: checkPileFoundation({ pileSideMm: parseNum(pileSide), pileLengthM: parseNum(pileLen), tipResistanceR_KPa: parseNum(pileR), avgShaftFrictionF_KPa: parseNum(pileF), pileCount: parseNum(pileCnt), verticalLoadKN: parseNum(pileN), momentXKNM: parseNum(pileM), maxRowOffsetM: parseNum(pileX), sumX2M2: parseNum(pileSumX2) }) };
       }
+      if (mod === 'footing-bearing') {
+        return { ok: true as const, kind: 'footing-bearing' as const, res: checkFootingBearing({ verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy), widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD), soilResistanceKPa: parseNum(nfbR) }) };
+      }
+      if (mod === 'rc-shear-crack') {
+        return { ok: true as const, kind: 'rc-shear-crack' as const, res: checkRcShearAndCracking({ shearForceKN: parseNum(nscQ), serviceMomentKNM: parseNum(nscM), widthMm: parseNum(nscB), heightMm: parseNum(nscH), coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia), stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep), mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim) }) };
+      }
+      if (mod === 'punching-shear') {
+        return { ok: true as const, kind: 'punching-shear' as const, res: checkSlabPunchingShear({ forceKN: parseNum(npsF), momentXKNM: parseNum(npsMx), momentYKNM: parseNum(npsMy), columnAMm: parseNum(npsA), columnBMm: parseNum(npsB), slabThicknessMm: parseNum(npsH), coverMm: parseNum(npsCov), concreteClass: npsClass }) };
+      }
+      if (mod === 'steel-buckling') {
+        return { ok: true as const, kind: 'steel-buckling' as const, res: checkSteelColumnBuckling({ axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA), inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve }) };
+      }
       return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте числовые параметры.' };
@@ -375,6 +415,10 @@ export function DesignerChecksWorkspace({
     nmB, nmH, nmCov, nmConc, nmGrade, nmAs, nmAsc, nmL0, nmN, nmM,
     cfMode, cfB, cfH, cfConc, cfAs, cfDemand, cfThick, cfWidth, cfEf, cfLen,
     rwdH, rwdB, rwdToe, rwdStemT, rwdFootT, rwdPhi, rwdGamma, rwdRgr, rwdMu, rwdQ,
+    nscQ, nscM, nscB, nscH, nscCov, nscClass, nscStirDia, nscStirLegs, nscStirStep, nscMainAs, nscMainDia, nscCrackLim,
+    npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
+    nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
+    nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
   ]);
 
   const buildSnapshot = async (projId: string) => {
@@ -560,6 +604,10 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'retaining-dxf' ? 'active' : ''}`} onClick={() => setMod('retaining-dxf')}>Подпорная L/T-стена + DXF</button>
         <button className={`field-tab-btn ${mod === 'timber-sp64' ? 'active' : ''}`} onClick={() => setMod('timber-sp64')}>СП 64 · Дерево</button>
         <button className={`field-tab-btn ${mod === 'advanced-mech' ? 'active' : ''}`} onClick={() => setMod('advanced-mech')}>Нелинейность / Динамика</button>
+        <button className={`field-tab-btn ${mod === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => setMod('rc-shear-crack')}>СП 63 · Срез и трещины</button>
+        <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
+        <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
+        <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
       </div>
 
       {supportsLoadLinking && (

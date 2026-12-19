@@ -45,7 +45,7 @@ export function publishLoadTransfer(entry: Omit<LoadTransferEntry, 'id' | 'creat
     window.localStorage.setItem(LOAD_TRANSFER_STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(LOAD_TRANSFER_EVENT, { detail: created }));
   } catch {
-    // ignore storage failures in sandboxed tests
+    // Игнорируем ошибки записи (приватный режим, переполнение, отключённые cookies)
   }
   return created;
 }
@@ -56,7 +56,7 @@ export function removeLoadTransfer(id: string): void {
     window.localStorage.setItem(LOAD_TRANSFER_STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(LOAD_TRANSFER_EVENT, { detail: null }));
   } catch {
-    // ignore
+    // Игнорируем ошибки записи
   }
 }
 

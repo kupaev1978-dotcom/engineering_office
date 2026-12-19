@@ -87,16 +87,20 @@ export function DocumentsWorkspace({
   activeProjectId?: string;
   onNotify: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<DocTab>(() => {
+  const [tab, setTab] = useState<DocTab>('acts');
+
+  // Читаем целевую вкладку из localStorage при монтировании и при изменении
+  useEffect(() => {
     try {
       const target = window.localStorage.getItem('eo-doc-target-tab');
       if (target) {
         window.localStorage.removeItem('eo-doc-target-tab');
-        if (target === 'ttk-kokk') return 'ttk-kokk';
+        if (target === 'ttk-kokk') {
+          setTab('ttk-kokk');
+        }
       }
     } catch { /* ignore */ }
-    return 'acts';
-  });
+  }, []);
   const [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || '');
   const [passportElementId, setPassportElementId] = useState('');
   const [workItems, setWorkItems] = useState<WorkVolumeItem[]>([]);

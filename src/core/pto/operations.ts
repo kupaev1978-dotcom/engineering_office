@@ -1,7 +1,7 @@
 import type { SolidModel } from '../geometry/solids/model';
 import type { GeometryModel } from '../geometry/model';
 import type { CalculationTask } from '../calculations/model';
-import type { FieldInspectionRecord, WorkVolumeItem } from './model';
+import type { FieldInspectionRecord, DrawingOverlayMarkup, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from './model';
 
 export interface PtoValidationResult {
   valid: boolean;
@@ -228,5 +228,43 @@ export function findStaleCalculationTasks(
     }
   }
   return reports;
+}
+
+export function validateWorkScheduleTask(task: WorkScheduleTask): PtoValidationResult {
+  const errors: string[] = [];
+  if (!hasText(task.id) || !hasText(task.projectId)) errors.push('Укажите проект и идентификатор задачи графика.');
+  if (!hasText(task.title)) errors.push('Укажите наименование задачи графика.');
+  if (!hasText(task.startDate) || !hasText(task.endDate)) errors.push('Укажите плановые даты начала и окончания.');
+  if (hasText(task.startDate) && hasText(task.endDate) && task.startDate > task.endDate) errors.push('Дата начала не может быть позже даты окончания.');
+  if (!nonNeg(task.progressPercent) || task.progressPercent > 100) errors.push('Процент выполнения должен быть в диапазоне 0…100.');
+  if (!nonNeg(task.laborManHours) || !nonNeg(task.machineHours)) errors.push('Трудозатраты и машиночасы не могут быть отрицательными.');
+  if (!Number.isInteger(task.revision) || task.revision < 1) errors.push('Некорректный номер ревизии.');
+  return { valid: errors.length === 0, errors };
+}
+
+export function validateWeldingLogEntry(entry: WeldingLogEntry): PtoValidationResult {
+  const errors: string[] = [];
+  if (!hasText(entry.id) || !hasText(entry.projectId)) errors.push('Укажите проект и идентификатор записи журнала сварки.');
+  if (!hasText(entry.weldDate)) errors.push('Укажите дату сварки.');
+  if (!hasText(entry.jointLocation)) errors.push('Укажите номер/расположение стыка.');
+  if (!hasText(entry.steelGrade)) errors.push('Укажите марку стали.');
+  if (!hasText(entry.electrodeOrWire)) errors.push('Укажите электрод или сварочную проволоку.');
+  if (!hasText(entry.welderStamp)) errors.push('Укажите клеймо сварщика.');
+  if (!['ВИК', 'УЗК', 'РК', 'ВИК + УЗК'].includes(entry.inspectionMethod)) errors.push('Неизвестный метод контроля сварного шва.');
+  if (!['accepted', 'rework'].includes(entry.result)) errors.push('Неизвестный результат контроля сварного шва.');
+  if (!Number.isInteger(entry.revision) || entry.revision < 1) errors.push('Некорректный номер ревизии.');
+  return { valid: errors.length === 0, errors };
+}
+
+export function validateDrawingOverlayMarkup(markup: DrawingOverlayMarkup): PtoValidationResult {
+  const errors: string[] = [];
+  if (!hasText(markup.id) || !hasText(markup.projectId)) errors.push('Укажите проект и идентификатор разметки чертежа.');
+  if (!hasText(markup.attachmentId)) errors.push('Не указан файл подложки чертежа.');
+  if (!hasText(markup.title)) errors.push('Укажите заголовок разметки.');
+  if (markup.pixelsPerMeter !== null && (!Number.isFinite(markup.pixelsPerMeter) || markup.pixelsPerMeter <= 0)) {
+    errors.push('Масштаб пикселей на метр должен быть положительным числом.');
+  }
+  if (!Number.isInteger(markup.revision) || markup.revision < 1) errors.push('Некорректный номер ревизии.');
+  return { valid: errors.length === 0, errors };
 }
 

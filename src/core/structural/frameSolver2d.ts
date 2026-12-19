@@ -569,6 +569,7 @@ function solve2DFrameWeighted(
       springDiag[idx * 3 + 2] += sup.springRzKNMPerRad;
       hasElasticSprings = true;
     }
+    if (sup.rigidRz) constrained.add(idx * 3 + 2);
   }
   for (let i = 0; i < nNodes; i += 1) {
     if (!nodeHasRigidBeamConnection[i] && !constrained.has(i * 3 + 2) && springDiag[i * 3 + 2] <= 0) {
@@ -616,7 +617,7 @@ function solve2DFrameWeighted(
       nodeId: sup.nodeId,
       rxKN: sup.ux || springDiag[idx * 3] > 0 ? residualForces[idx * 3] : 0,
       ryKN: sup.uy || springDiag[idx * 3 + 1] > 0 ? residualForces[idx * 3 + 1] : 0,
-      mzKNM: sup.rz || springDiag[idx * 3 + 2] > 0 ? residualForces[idx * 3 + 2] : 0,
+      mzKNM: sup.rz || sup.rigidRz || springDiag[idx * 3 + 2] > 0 ? residualForces[idx * 3 + 2] : 0,
     };
   });
 

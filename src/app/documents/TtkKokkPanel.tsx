@@ -106,6 +106,66 @@ function TtkSchematicSvg({ kind }: { kind: TtkSchematicKind }) {
           <text x="180" y="118" textAnchor="middle" fill="#38bdf8" fontSize="10.5">Просвет ≤ 2–4 мм · Шов 2–3 мм / 10–12 мм · Уклон</text>
         </>
       )}
+      {kind === 'landscaping' && (
+        <>
+          <rect x="20" y="86" width="320" height="26" fill="#334155" stroke="#94a3b8" />
+          <rect x="20" y="70" width="320" height="16" fill="#64748b" stroke="#94a3b8" />
+          <rect x="20" y="58" width="320" height="12" fill="#3a4a5e" stroke="#94a3b8" />
+          <text x="180" y="46" textAnchor="middle" fill="#facc15" fontSize="11">Просвет под 3-м правилом ≤ 5 мм · K_упл ≥ 0.98</text>
+          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Щебень 2 слоя · t смеси ≥ 130 °C · уклон к дождеприёмнику</text>
+        </>
+      )}
+      {kind === 'tower-crane' && (
+        <>
+          <rect x="150" y="12" width="34" height="90" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
+          <line x1="167" y1="12" x2="167" y2="104" stroke="#facc15" strokeDasharray="4 4" />
+          <line x1="167" y1="22" x2="310" y2="22" stroke="#f97316" strokeWidth={3} />
+          <line x1="184" y1="60" x2="290" y2="60" stroke="#94a3b8" strokeDasharray="3 3" />
+          <circle cx="310" cy="22" r="5" fill="#f97316" />
+          <text x="240" y="52" textAnchor="middle" fill="#facc15" fontSize="10.5">R зоны + 5 м + ½ L груза</text>
+          <text x="167" y="120" textAnchor="middle" fill="#38bdf8" fontSize="10.5">Вертикаль α ≤ h/1000 · ОГП 110% / 125% · ветер ≤ 10 м/с</text>
+        </>
+      )}
+      {kind === 'ground-heat' && (
+        <>
+          <rect x="30" y="74" width="300" height="14" fill="#64748b" stroke="#94a3b8" />
+          <rect x="30" y="88" width="300" height="18" fill="#334155" stroke="#94a3b8" />
+          <polyline points="40,64 70,64 70,56 100,56 100,64 130,64 130,56 160,56 160,64 190,64 190,56 220,56 220,64 250,64 250,56 280,56 280,64 320,64" fill="none" stroke="#f97316" strokeWidth={2.4} />
+          <circle cx="180" cy="106" r="4" fill="#facc15" />
+          <text x="180" y="42" textAnchor="middle" fill="#facc15" fontSize="10.5">Шаг трубы 150–200 мм · опрессовка 6 бар до стяжки</text>
+          <text x="180" y="124" textAnchor="middle" fill="#38bdf8" fontSize="10">Датчик в гофре · защитный слой 30–50 мм над трубой</text>
+        </>
+      )}
+      {kind === 'exterior-networks' && (
+        <>
+          <rect x="30" y="50" width="300" height="14" fill="#64748b" stroke="#94a3b8" />
+          <polyline points="60,50 90,104 270,104 300,50" fill="#3a4a5e" stroke="#94a3b8" />
+          <line x1="80" y1="94" x2="280" y2="94" stroke="#38bdf8" strokeWidth={4} />
+          <rect x="160" y="58" width="40" height="44" fill="#1e3a5f" stroke="#facc15" />
+          <text x="180" y="38" textAnchor="middle" fill="#facc15" fontSize="10.5">Уклон по РД · подушка и обсыпка</text>
+          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Испытание 1.5·P · K_упл ≥ 0.95 · шурфы сетей</text>
+        </>
+      )}
+      {kind === 'bored-piles' && (
+        <>
+          <rect x="20" y="26" width="320" height="18" fill="#64748b" stroke="#94a3b8" />
+          <rect x="150" y="44" width="60" height="70" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
+          <rect x="162" y="50" width="36" height="58" fill="#334155" stroke="#facc15" strokeDasharray="4 3" />
+          <rect x="20" y="108" width="320" height="14" fill="#334155" stroke="#94a3b8" />
+          <line x1="180" y1="20" x2="180" y2="108" stroke="#f97316" strokeDasharray="3 3" />
+          <text x="180" y="18" textAnchor="middle" fill="#facc15" fontSize="10.5">Вертикаль ≤ 1/100 · забой не менее проекта</text>
+          <text x="180" y="126" textAnchor="middle" fill="#38bdf8" fontSize="10">ВПТ заглубление ≥ 1 м · кубы каждую сваю/смену</text>
+        </>
+      )}
+      {kind === 'pitched-roof' && (
+        <>
+          <polyline points="30,96 180,34 330,96" fill="none" stroke="#f97316" strokeWidth={3} />
+          <polyline points="60,96 180,48 300,96" fill="none" stroke="#38bdf8" strokeWidth={2} />
+          <rect x="90" y="70" width="180" height="10" fill="#fde68a" stroke="#94a3b8" />
+          <text x="180" y="24" textAnchor="middle" fill="#facc15" fontSize="10.5">Вентзазор ≥ 40 мм · перекрытие швов утеплителя</text>
+          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Снегозадержание по РД · страховка при уклоне > 20%</text>
+        </>
+      )}
     </svg>
   );
 }
@@ -280,6 +340,7 @@ export function TtkKokkPanel({
       checks: tpl.checks.map(c => ({ ...c })),
       operations: [...tpl.operations],
       safetyRules: [...tpl.safetyRules],
+      risksAndViolations: [...(tpl.risksAndViolations ?? [])],
     });
   };
 
@@ -402,6 +463,14 @@ export function TtkKokkPanel({
                   {selectedTemplate.safetyRules.map((s, i) => <li key={i}>{s}</li>)}
                 </ul>
               </div>
+              {(selectedTemplate.risksAndViolations?.length ?? 0) > 0 && (
+                <div className="info-banner" style={{ marginTop: 10 }}>
+                  <b>Риски и типичные нарушения:</b>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 16 }}>
+                    {selectedTemplate.risksAndViolations!.map((r, i) => <li key={i}>{r}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
             <div className="structural-diagram-card" style={{ marginTop: 0 }}>
               <div className="structural-diagram-bar"><span>Схема контроля качества ({selectedTemplate.checks.length} контрольных точек)</span></div>

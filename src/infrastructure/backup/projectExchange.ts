@@ -224,10 +224,12 @@ export async function mergeProjectPackage(file: Blob): Promise<ProjectMergeRepor
   let updated = 0;
   let skippedOlder = 0;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mergeTable = async (table: { get: (id: string) => Promise<any>; put: (row: any) => Promise<any> }, rows: VersionedEntity[]) => {
+  const mergeTable = async <T extends VersionedEntity>(
+    table: { get: (id: string) => Promise<T | undefined>; put: (row: T) => Promise<unknown> },
+    rows: T[],
+  ) => {
     for (const row of rows) {
-      const existing = await table.get(row.id) as VersionedEntity | undefined;
+      const existing = await table.get(row.id);
       const decision = shouldReplace(existing, row);
       if (decision === 'add') {
         await table.put(row);

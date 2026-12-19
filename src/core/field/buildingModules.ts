@@ -927,6 +927,11 @@ export const SP50_THERMAL_MATERIALS: readonly ThermalMaterialPreset[] = [
   { id: 'aerated-d500', category: 'concrete', name: 'Газобетон автоклавный D500 (Прил. М.1, поз. 192)', densityKgM3: 500, lambdaA: 0.152, lambdaB: 0.162, muMgMhPa: 0.11, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 300 },
   { id: 'aerated-d600', category: 'concrete', name: 'Газобетон автоклавный D600 (Прил. М.1, поз. 191)', densityKgM3: 600, lambdaA: 0.176, lambdaB: 0.188, muMgMhPa: 0.10, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 250 },
   { id: 'foam-concrete-600', category: 'concrete', name: 'Пено-/газобетон неавтоклавный D600 (Прил. М.1, поз. 180)', densityKgM3: 600, lambdaA: 0.22, lambdaB: 0.26, muMgMhPa: 0.17, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 250 },
+  { id: 'keramzit-800', category: 'concrete', name: 'Керамзитобетон ρ=800 (справочно, Прил. М.1)', densityKgM3: 800, lambdaA: 0.24, lambdaB: 0.31, muMgMhPa: 0.19, deltaWMaxPct: 5.0, hatch: 'concrete', defaultThicknessMm: 250 },
+  { id: 'aerated-d200', category: 'concrete', name: 'Газобетон автоклавный D200 (справочно, Прил. М.1)', densityKgM3: 200, lambdaA: 0.080, lambdaB: 0.087, muMgMhPa: 0.14, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 300 },
+  { id: 'polystyrene-concrete-300', category: 'concrete', name: 'Полистиролбетон ρ=300 (справочно, Прил. М.1)', densityKgM3: 300, lambdaA: 0.10, lambdaB: 0.115, muMgMhPa: 0.09, deltaWMaxPct: 5.0, hatch: 'aerated', defaultThicknessMm: 300 },
+  { id: 'foam-concrete-400', category: 'concrete', name: 'Пено-/газобетон неавтоклавный D400 (справочно, Прил. М.1)', densityKgM3: 400, lambdaA: 0.15, lambdaB: 0.18, muMgMhPa: 0.17, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 250 },
+  { id: 'foam-concrete-800', category: 'concrete', name: 'Пено-/газобетон неавтоклавный D800 (справочно, Прил. М.1)', densityKgM3: 800, lambdaA: 0.29, lambdaB: 0.33, muMgMhPa: 0.17, deltaWMaxPct: 6.0, hatch: 'aerated', defaultThicknessMm: 200 },
 
   // Кирпич, кладка и облицовка
   { id: 'brick-ceramic', category: 'masonry', name: 'Кирпич глиняный обыкн. на ЦПР (Прил. М.1, поз. 197)', densityKgM3: 1800, lambdaA: 0.70, lambdaB: 0.81, muMgMhPa: 0.11, deltaWMaxPct: 1.5, hatch: 'brick', defaultThicknessMm: 250 },
@@ -935,6 +940,10 @@ export const SP50_THERMAL_MATERIALS: readonly ThermalMaterialPreset[] = [
   { id: 'brick-silicate', category: 'masonry', name: 'Кирпич силикатный на ЦПР (Прил. М.1, поз. 200)', densityKgM3: 1800, lambdaA: 0.76, lambdaB: 0.87, muMgMhPa: 0.11, deltaWMaxPct: 2.0, hatch: 'brick', defaultThicknessMm: 250 },
   { id: 'brick-silicate-hollow', category: 'masonry', name: 'Кирпич силикатный 14-пустотный на ЦПР (Прил. М.1, поз. 208)', densityKgM3: 1400, lambdaA: 0.64, lambdaB: 0.76, muMgMhPa: 0.14, deltaWMaxPct: 2.0, hatch: 'brick', defaultThicknessMm: 250 },
   { id: 'granite-cladding', category: 'masonry', name: 'Облицовка природным камнем: гранит/базальт (Прил. М.1, поз. 221)', densityKgM3: 2800, lambdaA: 3.49, lambdaB: 3.49, muMgMhPa: 0.008, deltaWMaxPct: 1.5, hatch: 'concrete', defaultThicknessMm: 30 },
+  { id: 'brick-ceramic-800', category: 'masonry', name: 'Кирпич керамич. пустотный ρ=800 на ЦПР (справочно, Прил. М.1)', densityKgM3: 1000, lambdaA: 0.38, lambdaB: 0.42, muMgMhPa: 0.19, deltaWMaxPct: 1.5, hatch: 'brick', defaultThicknessMm: 380 },
+  { id: 'limestone-1800', category: 'masonry', name: 'Кладка из известняка/ракушечника ρ=1800 (справочно, Прил. М.1)', densityKgM3: 1800, lambdaA: 0.82, lambdaB: 0.93, muMgMhPa: 0.11, deltaWMaxPct: 2.0, hatch: 'concrete', defaultThicknessMm: 300 },
+  { id: 'porcelain-tile', category: 'masonry', name: 'Керамогранит / керамическая плитка облицовочная (справочно)', densityKgM3: 2400, lambdaA: 2.10, lambdaB: 2.10, muMgMhPa: 0.01, deltaWMaxPct: 1.5, hatch: 'concrete', defaultThicknessMm: 12 },
+  { id: 'basalt-cladding', category: 'masonry', name: 'Облицовка базальтом / диабазом (справочно, Прил. М.1)', densityKgM3: 2900, lambdaA: 3.49, lambdaB: 3.49, muMgMhPa: 0.008, deltaWMaxPct: 1.5, hatch: 'concrete', defaultThicknessMm: 25 },
 
   // Утеплители и засыпки
   { id: 'mineral-wool-facade', category: 'insulation', name: 'Минвата каменная фасадная ρ=80–125 (Прил. М.1, поз. 25)', densityKgM3: 100, lambdaA: 0.040, lambdaB: 0.044, muMgMhPa: 0.32, deltaWMaxPct: 3.0, hatch: 'insulation', defaultThicknessMm: 100 },
@@ -951,12 +960,19 @@ export const SP50_THERMAL_MATERIALS: readonly ThermalMaterialPreset[] = [
   { id: 'foam-glass-120', category: 'insulation', name: 'Пеностекло плиты ρ=121–140 (Прил. М.1, поз. 252)', densityKgM3: 130, lambdaA: 0.051, lambdaB: 0.051, muMgMhPa: 0.005, deltaWMaxPct: 1.5, hatch: 'insulation', defaultThicknessMm: 100 },
   { id: 'keramzit-gravel-400', category: 'insulation', name: 'Гравий керамзитовый засыпка ρ=400 (Прил. М.1, поз. 67)', densityKgM3: 400, lambdaA: 0.13, lambdaB: 0.145, muMgMhPa: 0.24, deltaWMaxPct: 3.0, hatch: 'insulation', defaultThicknessMm: 150 },
   { id: 'arbolit-500', category: 'insulation', name: 'Фибролит / арболит цементный ρ=500 (Прил. М.1, поз. 43)', densityKgM3: 500, lambdaA: 0.15, lambdaB: 0.19, muMgMhPa: 0.11, deltaWMaxPct: 7.5, hatch: 'wood', defaultThicknessMm: 200 },
+  { id: 'eps-graphite', category: 'insulation', name: 'Пенополистирол графитизированный (Neopor) ρ=20 (справочно)', densityKgM3: 20, lambdaA: 0.032, lambdaB: 0.039, muMgMhPa: 0.05, deltaWMaxPct: 25.0, hatch: 'insulation', defaultThicknessMm: 100 },
+  { id: 'pur-spray-35', category: 'insulation', name: 'Пенополиуретан напыляемый ППУ ρ=35 (справочно)', densityKgM3: 35, lambdaA: 0.028, lambdaB: 0.030, muMgMhPa: 0.05, deltaWMaxPct: 25.0, hatch: 'insulation', defaultThicknessMm: 80 },
+  { id: 'foam-glass-gravel-200', category: 'insulation', name: 'Гравий пеностекольный засыпка ρ=200 (справочно, Прил. М.1)', densityKgM3: 200, lambdaA: 0.070, lambdaB: 0.080, muMgMhPa: 0.005, deltaWMaxPct: 1.5, hatch: 'insulation', defaultThicknessMm: 150 },
+  { id: 'hemp-insulation', category: 'insulation', name: 'Утеплитель из конопли / льна ρ=40 (справочно)', densityKgM3: 40, lambdaA: 0.038, lambdaB: 0.040, muMgMhPa: 0.33, deltaWMaxPct: 3.0, hatch: 'insulation', defaultThicknessMm: 100 },
 
   // Древесина и листовые плиты
   { id: 'wood-pine', category: 'wood', name: 'Древесина сосна/ель поперёк волокон (Прил. М.1, поз. 209)', densityKgM3: 500, lambdaA: 0.14, lambdaB: 0.18, muMgMhPa: 0.06, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 150 },
   { id: 'wood-oak', category: 'wood', name: 'Древесина дуб поперёк волокон (Прил. М.1, поз. 211)', densityKgM3: 700, lambdaA: 0.18, lambdaB: 0.23, muMgMhPa: 0.05, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 150 },
   { id: 'plywood-600', category: 'wood', name: 'Фанера клееная ρ=600 (Прил. М.1, поз. 213)', densityKgM3: 600, lambdaA: 0.15, lambdaB: 0.18, muMgMhPa: 0.02, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 18 },
   { id: 'osb-dsp-600', category: 'wood', name: 'Плиты ДВП / ДСП / деревоплиты ρ=600 (Прил. М.1, поз. 40)', densityKgM3: 600, lambdaA: 0.13, lambdaB: 0.16, muMgMhPa: 0.13, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 16 },
+  { id: 'cork-board-150', category: 'wood', name: 'Пробковая плита ρ=150 (справочно)', densityKgM3: 150, lambdaA: 0.043, lambdaB: 0.046, muMgMhPa: 0.06, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 50 },
+  { id: 'wood-fiber-soft', category: 'wood', name: 'Мягкая ДВП / изоплат ρ=270 (справочно)', densityKgM3: 270, lambdaA: 0.070, lambdaB: 0.080, muMgMhPa: 0.12, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 25 },
+  { id: 'osb-dsp-500', category: 'wood', name: 'OSB-3 / ДСП ρ=500 (справочно)', densityKgM3: 500, lambdaA: 0.110, lambdaB: 0.130, muMgMhPa: 0.13, deltaWMaxPct: 5.0, hatch: 'wood', defaultThicknessMm: 18 },
   { id: 'asbestos-cement', category: 'plaster', name: 'Листы хризотилцементные (ЦСП/плоск. шифер) (Прил. М.1, поз. 233)', densityKgM3: 1800, lambdaA: 0.47, lambdaB: 0.52, muMgMhPa: 0.03, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 10 },
 
   // Штукатурки, стяжки и гипсовые плиты
@@ -965,6 +981,9 @@ export const SP50_THERMAL_MATERIALS: readonly ThermalMaterialPreset[] = [
   { id: 'screed-cement', category: 'plaster', name: 'Цементно-песчаный раствор / стяжка (Прил. М.1, поз. 218)', densityKgM3: 1800, lambdaA: 0.76, lambdaB: 0.93, muMgMhPa: 0.09, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 50 },
   { id: 'gypsum-board', category: 'plaster', name: 'Гипсокартон / гипсовые плиты ρ=800 (Прил. М.1, поз. 54)', densityKgM3: 800, lambdaA: 0.19, lambdaB: 0.21, muMgMhPa: 0.075, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 12.5 },
   { id: 'gypsum-block-1100', category: 'plaster', name: 'Плиты гипсовые пазогребневые ПГП ρ=1100 (Прил. М.1, поз. 52)', densityKgM3: 1100, lambdaA: 0.35, lambdaB: 0.41, muMgMhPa: 0.11, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 80 },
+  { id: 'plaster-gypsum', category: 'plaster', name: 'Штукатурка гипсовая ρ=1000 (справочно)', densityKgM3: 1000, lambdaA: 0.23, lambdaB: 0.25, muMgMhPa: 0.11, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 15 },
+  { id: 'screed-anhydrite', category: 'plaster', name: 'Стяжка ангидритная / наливной пол ρ=2100 (справочно)', densityKgM3: 2100, lambdaA: 0.60, lambdaB: 0.70, muMgMhPa: 0.09, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 40 },
+  { id: 'gypsum-fiber-board', category: 'plaster', name: 'Гипсоволокнистые плиты ГВЛ ρ=1150 (справочно)', densityKgM3: 1150, lambdaA: 0.30, lambdaB: 0.33, muMgMhPa: 0.11, deltaWMaxPct: 2.0, hatch: 'plaster', defaultThicknessMm: 12.5 },
 
   // Паро-, гидроизоляция и воздушная прослойка
   { id: 'vapor-barrier', category: 'membrane', name: 'Пароизоляция плёнка ПЭ 0,16 мм (Прил. Ж, Rп=7,3)', densityKgM3: 900, lambdaA: 0.17, lambdaB: 0.17, muMgMhPa: 0.000022, deltaWMaxPct: 1.5, vaporResistanceRvp: 7.3, hatch: 'membrane', defaultThicknessMm: 0.16 },
@@ -972,6 +991,9 @@ export const SP50_THERMAL_MATERIALS: readonly ThermalMaterialPreset[] = [
   { id: 'pergamin-04', category: 'membrane', name: 'Пергамин кровельный 0,4 мм (Прил. Ж, Rп=0,33)', densityKgM3: 600, lambdaA: 0.17, lambdaB: 0.17, muMgMhPa: 0.00121, deltaWMaxPct: 1.5, vaporResistanceRvp: 0.33, hatch: 'membrane', defaultThicknessMm: 0.4 },
   { id: 'bitumen-mastic', category: 'membrane', name: 'Покрытие битумно-мастичное 2 мм (Прил. Ж, Rп=1,1)', densityKgM3: 1200, lambdaA: 0.22, lambdaB: 0.22, muMgMhPa: 0.0018, deltaWMaxPct: 1.5, vaporResistanceRvp: 1.1, hatch: 'membrane', defaultThicknessMm: 2 },
   { id: 'air-gap', category: 'membrane', name: 'Замкнутая воздушная прослойка 20 мм (табл. Г.1; Rп=0)', densityKgM3: 1.2, lambdaA: 0.143, lambdaB: 0.133, muMgMhPa: 1.0, deltaWMaxPct: 0.0, hatch: 'air', defaultThicknessMm: 20 },
+  { id: 'diffusion-membrane', category: 'membrane', name: 'Диффузионная ветрозащитная мембрана (Rп=0,05)', densityKgM3: 400, lambdaA: 0.17, lambdaB: 0.17, muMgMhPa: 0.0000001, deltaWMaxPct: 1.5, vaporResistanceRvp: 0.05, hatch: 'membrane', defaultThicknessMm: 0.5 },
+  { id: 'bitumen-roll-4', category: 'membrane', name: 'Наплавляемая битумная гидроизоляция 4 мм (Rп=2,2)', densityKgM3: 1100, lambdaA: 0.22, lambdaB: 0.22, muMgMhPa: 0.00024, deltaWMaxPct: 1.5, vaporResistanceRvp: 2.2, hatch: 'membrane', defaultThicknessMm: 4 },
+  { id: 'air-gap-vent-40', category: 'membrane', name: 'Вентилируемая воздушная прослойка 40 мм (Rп=0)', densityKgM3: 1.2, lambdaA: 0.20, lambdaB: 0.19, muMgMhPa: 1.0, deltaWMaxPct: 0.0, hatch: 'air', defaultThicknessMm: 40 },
 ];
 
 export function determineThermalOperatingMode(

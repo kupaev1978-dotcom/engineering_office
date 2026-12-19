@@ -8,6 +8,39 @@ import type { LoadCombination } from '../src/core/loads/combinationModel';
 const ts = '2026-12-10T00:00:00.000Z';
 
 describe('2D frame FEA solver', () => {
+  it('correctly handles beam with end hinge + elastic spring support', () => {
+    const model: StructuralModel = {
+      id: 'm-spring', projectId: 'p1', name: 'Балка с пружиной', description: '', revision: 1, createdAt: ts, updatedAt: ts,
+      nodes: [
+        { id: 'A', modelId: 'm-spring', name: 'A', x: 0, y: 0, z: 0, createdAt: ts, updatedAt: ts },
+        { id: 'B', modelId: 'm-spring', name: 'B', x: 6, y: 0, z: 0, createdAt: ts, updatedAt: ts },
+      ],
+      members: [{
+        id: 'AB', modelId: 'm-spring', name: 'AB', startNodeId: 'A', endNodeId: 'B', kind: 'beam',
+        materialName: 'Сталь', elasticModulusMPa: 200000, areaMm2: 5000, inertiaMm4: 8e7,
+        startHinge: false, endHinge: true, createdAt: ts, updatedAt: ts,
+      }],
+      supports: [
+        { id: 'sA', modelId: 'm-spring', nodeId: 'A', kind: 'pinned', ux: true, uy: true, uz: false, rx: false, ry: false, rz: false, createdAt: ts, updatedAt: ts },
+        { id: 'sB', modelId: 'm-spring', nodeId: 'B', kind: 'custom', ux: false, uy: false, uz: false, rx: false, ry: false, rz: false, springKyKNPerM: 20000, createdAt: ts, updatedAt: ts },
+      ],
+    };
+
+    const lc: LoadCase = { id: 'lc1', projectId: 'p1', name: 'q', kind: 'variable', description: '', normDocumentId: null, normReference: '', createdAt: ts, updatedAt: ts, revision: 1 };
+    const act: LoadAction = { id: 'a1', loadCaseId: 'lc1', projectId: 'p1', elementId: null, name: 'q', distribution: 'line', value: 10, unit: 'kN/m', axis: 'y', sign: -1, sourceReference: '', note: '', createdAt: ts, updatedAt: ts, revision: 1 };
+    const asg: StructuralLoadAssignment = { id: 'as1', projectId: 'p1', structuralModelId: 'm-spring', loadCaseId: 'lc1', loadActionId: 'a1', targetKind: 'member', targetId: 'AB', assignmentKind: 'member-line-load', sourceValue: 10, sourceUnit: 'kN/m', value: 10, unit: 'kN/m', axis: 'y', sign: -1, sourceName: 'q', sourceRevision: 1, note: '', createdAt: ts, updatedAt: ts, revision: 1 };
+
+    const out = analyzeFrame2DCase(model, lc, [act], [asg]);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    // Момент на шарнирном конце B должен быть ~0
+    expect(out.result.memberDiagrams[0].momentEndKNM).toBeCloseTo(0, 5);
+    // Реакция на пружине
+    expect(out.result.reactions[1].ryKN).toBeGreaterThan(20);
+    expect(out.result.equilibrium.imbalanceNorm).toBeCloseTo(0, 6);
+  });
+
   it('solves a two-span continuous beam under uniform distributed load accurately', () => {
     // Nodes: A(0,0), B(4,0), C(8,0), uniform downward q = 12 kN/m on both spans
     // Textbook exact: R_A = R_C = 3/8 * qL = 18 kN, R_B = 10/8 * qL = 60 kN, M_B = -qL^2/8 = -24 kN*m

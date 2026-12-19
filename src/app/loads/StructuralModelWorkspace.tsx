@@ -160,6 +160,7 @@ export function StructuralModelWorkspace({
       uy: supportKind === 'fixed' || supportKind === 'pinned' || supportKind === 'roller-x',
       uz: supportKind === 'fixed' || supportKind === 'pinned' || supportKind === 'roller-x' || supportKind === 'roller-y',
       rx: supportKind === 'fixed', ry: supportKind === 'fixed', rz: supportKind === 'fixed',
+      rigidRz: supportKind === 'fixed',
       ...(supportKind === 'custom' ? {
         springKxKNPerM: parseSpring(springKx),
         springKyKNPerM: parseSpring(springKy),

@@ -37,6 +37,12 @@ export function buildKokkReportDocx(args: {
       ...template.operations.map((op, i) => ({ kind: 'paragraph' as const, text: `${i + 1}. ${op}` })),
       { kind: 'heading', text: '2. Ключевые требования охраны труда и техники безопасности' },
       ...template.safetyRules.map(rule => ({ kind: 'paragraph' as const, text: `• ${rule}` })),
+      ...((template.risksAndViolations?.length ?? 0) > 0
+        ? [
+            { kind: 'heading' as const, text: '2.1. Риски и типичные нарушения' },
+            ...template.risksAndViolations!.map(r => ({ kind: 'paragraph' as const, text: `! ${r}` })),
+          ]
+        : []),
     );
   }
 
@@ -83,7 +89,7 @@ export function buildKokkPrintHtml(args: {
   </head><body>
   <h1>КАРТА ОПЕРАЦИОННОГО КОНТРОЛЯ КАЧЕСТВА (${escHtml(kokk.ttkCode)})</h1>
   <div class="meta"><b>${escHtml(kokk.ttkTitle)}</b><br>Объект: ${escHtml(projectName)} · Участок/оси: ${escHtml(kokk.locationAxis)} · Дата: ${escHtml(kokk.inspectionDate)}<br>Нормативы: ${escHtml(kokk.normRef)} · Выполнено: ${stats.passed + stats.fixed}/${stats.total} (${stats.completionPct}%), замечаний: ${stats.defects}</div>
-  ${template ? `<h2>Краткая технология и ТБ</h2><p><b>Применение:</b> ${escHtml(template.scopeConditions)}<br><b>Инструмент/приборы:</b> ${escHtml(template.crewAndTools)}</p><ul>${template.safetyRules.map(s => `<li>${escHtml(s)}</li>`).join('')}</ul>` : ''}
+  ${template ? `<h2>Краткая технология и ТБ</h2><p><b>Применение:</b> ${escHtml(template.scopeConditions)}<br><b>Инструмент/приборы:</b> ${escHtml(template.crewAndTools)}</p><ul>${template.safetyRules.map(s => `<li>${escHtml(s)}</li>`).join('')}</ul>${(template.risksAndViolations?.length ?? 0) > 0 ? `<h2>Риски и типичные нарушения</h2><ul>${template.risksAndViolations!.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>` : ''}` : ''}
   <h2>Контрольные точки (входной / операционный / приёмочный)</h2>
   <table><thead><tr><th>Стадия</th><th>Параметр</th><th>Допуск</th><th>Метод и объём</th><th>Факт</th><th>Статус</th><th>Ответств.</th></tr></thead>
   <tbody>${kokk.entries.map(e => `<tr><td>${escHtml(KOKK_STAGE_LABELS[e.stage])}</td><td>${escHtml(e.parameter)}</td><td>${escHtml(e.tolerance)}</td><td>${escHtml(e.methodAndTool)} (${escHtml(e.frequency)})</td><td><b>${escHtml(e.actualValue || '—')}</b> ${escHtml(e.unitHint)}</td><td>${escHtml(STATUS_RU[e.status])}</td><td>${escHtml(e.responsibleRole)}</td></tr>`).join('')}</tbody></table>

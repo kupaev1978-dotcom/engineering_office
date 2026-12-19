@@ -37,7 +37,7 @@ export function validateStructuralModel(model: StructuralModel): StructuralValid
     errors.push('Жёсткость упругой опоры должна быть конечным неотрицательным числом.');
   }
   const hasSpring = springs.some(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
-  if (![s.ux, s.uy, s.uz, s.rx, s.ry, s.rz].some(Boolean) && !hasSpring) {
+  if (![s.ux, s.uy, s.uz, s.rx, s.ry, s.rz].some(Boolean) && !hasSpring && !s.rigidRz) {
     errors.push('Опора должна запрещать хотя бы одну степень свободы или задавать упругую жёсткость.');
   }
  }

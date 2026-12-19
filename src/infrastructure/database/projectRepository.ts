@@ -47,6 +47,8 @@ export const projectRepository = {
       database.ptoWorkItems, database.fieldInspections, database.fieldAttachments, database.concretePourLogs,
       database.workAcceptances, database.materialBatches, database.geodeticMeasurements,
       database.executiveActs, database.projectParticipants,
+      database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups,
+      database.ttkTemplates, database.kokkInspections,
     ], async () => {
       const [calcs, geoms, draws, secs, solids, cases, actions, combs, structs, assigns] = await Promise.all([
         database.calculations.where('projectId').equals(projectId).primaryKeys(),
@@ -90,6 +92,11 @@ export const projectRepository = {
         database.geodeticMeasurements.where('projectId').equals(projectId).delete(),
         database.executiveActs.where('projectId').equals(projectId).delete(),
         database.projectParticipants.where('projectId').equals(projectId).delete(),
+        database.ptoScheduleItems.where('projectId').equals(projectId).delete(),
+        database.weldingLogs.where('projectId').equals(projectId).delete(),
+        database.drawingMarkups.where('projectId').equals(projectId).delete(),
+        database.ttkTemplates.where('projectId').equals(projectId).delete(),
+        database.kokkInspections.where('projectId').equals(projectId).delete(),
       ]);
     });
   },
@@ -108,8 +115,10 @@ export const projectRepository = {
       database.structuralLoadAssignments, database.structuralLoadAssignmentRevisions,
       database.ptoWorkItems, database.fieldInspections, database.concretePourLogs,
       database.materialBatches, database.geodeticMeasurements, database.executiveActs,
+      database.weldingLogs, database.kokkInspections, database.drawingMarkups,
+      database.ptoScheduleItems,
     ], async () => {
-      const [geoms, solids, draws, secs, calcs, actions, assigns, ptos, insps, pours, batches, geos, acts] = await Promise.all([
+      const [geoms, solids, draws, secs, calcs, actions, assigns, ptos, insps, pours, batches, geos, acts, welds, kokks, scheduleTasks] = await Promise.all([
         database.geometryModels.filter(m => m.elementId !== null && removed.has(m.elementId)).toArray(),
         database.solidModels.filter(m => m.elementId !== null && removed.has(m.elementId)).toArray(),
         database.drawings2D.filter(d => d.elementId != null && removed.has(d.elementId)).toArray(),
@@ -123,7 +132,19 @@ export const projectRepository = {
         database.materialBatches.filter(b => b.elementId !== null && removed.has(b.elementId)).toArray(),
         database.geodeticMeasurements.filter(g => g.elementId !== null && removed.has(g.elementId)).toArray(),
         database.executiveActs.filter(a => a.elementId !== null && removed.has(a.elementId)).toArray(),
+        database.weldingLogs.filter(w => w.elementId !== null && removed.has(w.elementId)).toArray(),
+        database.kokkInspections.filter(k => k.elementId !== null && removed.has(k.elementId)).toArray(),
+        database.ptoScheduleItems.filter(t => t.elementId !== null && removed.has(t.elementId)).toArray(),
       ]);
+      for (const w of welds) {
+        await database.weldingLogs.put({ ...w, elementId: null, updatedAt: timestamp });
+      }
+      for (const k of kokks) {
+        await database.kokkInspections.put({ ...k, elementId: null, updatedAt: timestamp });
+      }
+      for (const t of scheduleTasks) {
+        await database.ptoScheduleItems.put({ ...t, elementId: null, updatedAt: timestamp });
+      }
       for (const a of acts) {
         await database.executiveActs.put({ ...a, elementId: null, updatedAt: timestamp });
       }

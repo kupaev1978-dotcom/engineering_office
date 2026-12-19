@@ -57,6 +57,7 @@ export function FieldCalculatorsWorkspace({
   onCalculationSaved?: () => void;
 }) {
   const [tab, setTab] = useState<FieldTab>('rebar-sub');
+  const [siteEngInitialSub, setSiteEngInitialSub] = useState<'sheet-pile' | 'metal-mass'>('sheet-pile');
   const [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || '');
   const [elementId, setElementId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -466,6 +467,75 @@ export function FieldCalculatorsWorkspace({
         </section>
       )}
 
+      <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
+        <div className="card-title">
+          <div>
+            <span className="kicker">БЫСТРЫЙ ДОСТУП НА ПЛОЩАДКЕ</span>
+            <h3>Быстрые расчёты</h3>
+            <p className="muted-copy">Один тап — и нужный калькулятор открыт. Без прокрутки по всем вкладкам.</p>
+          </div>
+        </div>
+        <div className="quick-grid">
+          {([
+            { id: 'rebar-sub', title: 'Замена арматуры', detail: 'Равнопрочная замена Ø и шага/числа', Icon: Layers },
+            { id: 'rebar-lap', title: 'Анкеровка и нахлёст', detail: 'СП 63 · длина анкеровки и перепуска', Icon: Anchor },
+            { id: 'concrete', title: 'Бетон и миксеры', detail: 'Объём, потери, рейсы миксера', Icon: Boxes },
+            { id: 'formwork', title: 'Давление опалубки', detail: 'Скорость заливки и стяжные винты', Icon: HardHat },
+            { id: 'earth', title: 'Котлован и грунт', detail: 'Объём выемки, вывоз, засыпка', Icon: Shovel },
+            { id: 'rigging', title: 'Строповка и кран', detail: 'Усилия в ветвях и аутригер', Icon: Weight },
+            { id: 'survey', title: 'Уклоны и допуски', detail: 'Пересчёт уклонов и проверка допуска', Icon: Compass },
+            { id: 'sheet-nesting', title: '2D-раскрой листов', detail: 'Фанера, профлист, ГКЛ — КИМ и карта', Icon: Grid },
+            { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, термовкладыши', Icon: Boxes },
+            { id: 'site-eng-pro', title: 'Металлокалькулятор PRO', detail: 'Массы проката/арматуры, раскрой, цены → ВОР', Icon: Weight, sub: 'metal-mass' },
+          ] as const).map(({ id, title, detail, Icon, ...rest }) => (
+            <button
+              key={id}
+              type="button"
+              className="quick-action"
+              onClick={() => {
+                if ('sub' in rest && rest.sub === 'metal-mass') setSiteEngInitialSub('metal-mass');
+                setTab(id as FieldTab);
+              }}
+            >
+              <span className="quick-icon"><Icon size={19} /></span>
+              <span>
+                <b>{title}</b>
+                <small>{detail}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
+        <div className="card-title">
+          <div>
+            <span className="kicker">КОНСТРУКТОР PRO · СП 20 / 63 / 16 / 22 / 24</span>
+            <h3>Проверки конструктора</h3>
+            <p className="muted-copy">Поэлементные проверки с Load Linking и SVG-схемами открываются в разделе «Нагрузки и МКЭ».</p>
+          </div>
+        </div>
+        <div className="quick-grid">
+          {([
+            { page: 'loads', title: 'Нагрузки и МКЭ', detail: 'Снег/ветер, плита, колонна, N–M диаграмма', Icon: Layers },
+            { page: 'calculations', title: 'Журнал расчётов', detail: 'Снимки с SHA-256, ревизии, экспорт Word/Excel', Icon: Save },
+          ] as const).map(({ page, title, detail, Icon }) => (
+            <button
+              key={page}
+              type="button"
+              className="quick-action"
+              onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: page }))}
+            >
+              <span className="quick-icon"><Icon size={19} /></span>
+              <span>
+                <b>{title}</b>
+                <small>{detail}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
       <div className="field-tab-bar" role="tablist">
         {tabButton('rebar-sub', 'Замена арматуры', Layers)}
         {tabButton('rebar-lap', 'Анкеровка / нахлёст', Anchor)}
@@ -519,8 +589,10 @@ export function FieldCalculatorsWorkspace({
         />
       ) : tab === 'site-eng-pro' ? (
         <SiteEngineeringProWorkspace
+          key={siteEngInitialSub}
           projectId={effectiveProjectId}
           elementId={elementId}
+          initialSub={siteEngInitialSub}
           onNotify={onNotify}
           onCalculationSaved={onCalculationSaved}
         />

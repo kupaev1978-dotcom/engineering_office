@@ -13,6 +13,7 @@ import { database, DATABASE_SCHEMA_VERSION } from '../infrastructure/database/da
 import { createBackup, readBackup } from '../infrastructure/backup/backupService';
 import { exportProjectPackage, mergeProjectPackage } from '../infrastructure/backup/projectExchange';
 import { P2pSyncPanel } from './P2pSyncPanel';
+import { ErrorBoundary } from './ErrorBoundary';
 import { SiteTodayHub } from './field/SiteTodayHub';
 import { HelpGuideModal } from './HelpGuideModal';
 import {
@@ -354,7 +355,8 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try { window.localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'site-light' ? '#eef2f6' : '#0a111c');
+    try { window.localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore storage errors */ }
   }, [theme]);
 
   const refreshCounts = async (projId = activeProjectId) => {
@@ -405,7 +407,7 @@ export function App() {
   }, [projectRegistry.projects, activeProjectId]);
 
   useEffect(() => {
-    try { window.localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId); } catch { /* ignore */ }
+    try { window.localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId); } catch { /* ignore storage errors */ }
     if (storageReady) void refreshCounts(activeProjectId).catch(() => undefined);
   }, [activeProjectId, page, storageReady]);
 
@@ -610,6 +612,7 @@ export function App() {
           ) : storageError ? (
             <div className="surface-card storage-error"><b>Проблема с локальным хранилищем</b><p>{storageError}</p><button className="secondary-button" onClick={() => window.location.reload()}>Повторить подключение</button></div>
           ) : (
+            <ErrorBoundary resetKey={page}>
             <Suspense fallback={<div className="surface-card storage-loading">Загрузка инженерного модуля…</div>}>
               {page === 'projects' ? <ProjectsWorkspace registry={projectRegistry} onChange={handleRegistryChange} /> :
                page === 'units' ? <UnitsWorkspace /> :

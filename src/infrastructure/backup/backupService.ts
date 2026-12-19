@@ -22,12 +22,13 @@ import { validateStructuralModel } from '../../core/structural/operations';
 import type { StructuralLoadAssignment, StructuralLoadAssignmentRevision } from '../../core/structural/loadAssignments';
 import { validateStructuralLoadAssignment } from '../../core/structural/loadAssignments';
 import type { DrawingOverlayMarkup, FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
-import { validateFieldInspection, validateWorkVolumeItem } from '../../core/pto/operations';
+import { validateFieldInspection, validateWorkVolumeItem, validateWorkScheduleTask, validateWeldingLogEntry, validateDrawingOverlayMarkup } from '../../core/pto/operations';
 import { validateConcretePourLog, type ConcretePourLog } from '../../core/pto/concreteMaturity';
 import { validateGeodeticMeasurement, type GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
 import { validateMaterialBatch, validateWorkAcceptance, type MaterialBatchRecord, type WorkAcceptanceEntry } from '../../core/pto/workLogs';
 import { validateExecutiveAct, type ExecutiveActRecord, type ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
+import { validateKokkInspection } from '../../core/pto/ttkKokk';
 import { base64ToBytes, bytesToBase64 } from '../media/imageCompression';
 
 const BACKUP_FORMAT = 'engineering-office-pro-backup';
@@ -345,6 +346,31 @@ export async function readBackup(file: Blob): Promise<{ registry: ProjectRegistr
   for (const tpl of projectParticipants) {
     if (!tpl.projectId || !projectIds.has(tpl.projectId)) {
       throw new Error('В резервной копии обнаружены некорректные реквизиты участников проекта.');
+    }
+  }
+  for (const task of ptoScheduleItems) {
+    if (!projectIds.has(task.projectId) || !validateWorkScheduleTask(task).valid) {
+      throw new Error('В резервной копии обнаружена некорректная задача календарного графика.');
+    }
+  }
+  for (const log of weldingLogs) {
+    if (!projectIds.has(log.projectId) || (log.elementId !== null && elementProjectById.get(log.elementId) !== log.projectId) || !validateWeldingLogEntry(log).valid) {
+      throw new Error('В резервной копии обнаружена некорректная запись журнала сварки.');
+    }
+  }
+  for (const markup of drawingMarkups) {
+    if (!projectIds.has(markup.projectId) || !validateDrawingOverlayMarkup(markup).valid) {
+      throw new Error('В резервной копии обнаружена некорректная разметка чертежа.');
+    }
+  }
+  for (const tpl of ttkTemplates) {
+    if (!projectIds.has(tpl.projectId) || !tpl.title?.trim() || !tpl.code?.trim() || !tpl.id) {
+      throw new Error('В резервной копии обнаружен некорректный пользовательский ТТК.');
+    }
+  }
+  for (const kokk of kokkInspections) {
+    if (!projectIds.has(kokk.projectId) || (kokk.elementId !== null && elementProjectById.get(kokk.elementId) !== kokk.projectId) || !validateKokkInspection(kokk).valid) {
+      throw new Error('В резервной копии обнаружена некорректная карта операционного контроля качества (КОКК).');
     }
   }
   return { registry: validatedRegistry, calculations, calculationRevisions, normDocuments, normProfiles, geometryModels, geometryRevisions, drawings2D, drawingRevisions, sectionModels, sectionRevisions, materials, solidModels, solidRevisions, loadCases, loadActions, loadCaseRevisions, loadActionRevisions, loadCombinations, loadCombinationRevisions, structuralModels, structuralModelRevisions, structuralLoadAssignments, structuralLoadAssignmentRevisions, ptoWorkItems, fieldInspections, fieldAttachments, concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements, executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, createdAt: manifest.createdAt };

@@ -28,6 +28,7 @@ function readAllContexts(): Record<string, SiteWalkContext> {
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, SiteWalkContext>) : {};
   } catch {
+    // В приватном режиме / при переполнении localStorage возвращаем пустой объект
     return {};
   }
 }
@@ -50,7 +51,7 @@ export function saveSiteWalkContext(ctx: SiteWalkContext): SiteWalkContext {
     window.localStorage.setItem(SITE_CONTEXT_STORAGE_KEY, JSON.stringify(map));
     window.dispatchEvent(new CustomEvent(SITE_CONTEXT_EVENT, { detail: next }));
   } catch {
-    // ignore storage errors in restricted contexts / tests
+    // Игнорируем ошибки записи (приватный режим, переполнение, отключённые cookies)
   }
   return next;
 }

@@ -33,15 +33,17 @@ const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU'
 export function SiteEngineeringProWorkspace({
   projectId,
   elementId,
+  initialSub = 'sheet-pile',
   onNotify,
   onCalculationSaved,
 }: {
   projectId: string;
   elementId?: string;
+  initialSub?: SubTool;
   onNotify: (msg: string) => void;
   onCalculationSaved?: () => void;
 }) {
-  const [sub, setSub] = useState<SubTool>('sheet-pile');
+  const [sub, setSub] = useState<SubTool>(initialSub);
   const [saving, setSaving] = useState(false);
   const [sendingVor, setSendingVor] = useState(false);
 

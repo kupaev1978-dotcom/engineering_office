@@ -11,4 +11,5 @@ describe('structural model foundation',()=>{
  it('rejects zero length and non-positive section area',()=>{const broken={...model,nodes:model.nodes.map(n=>({...n,x:0,y:0})),members:[{...model.members[0],areaMm2:0}]};expect(validateStructuralModel(broken).valid).toBe(false);});
  it('requires inertia for beam elements',()=>{const broken={...model,members:[{...model.members[0],kind:'beam' as const,inertiaMm4:null}]};expect(validateStructuralModel(broken).errors.some(e=>e.includes('момент инерции'))).toBe(true);});
  it('requires at least one constrained degree of freedom per support',()=>{const broken={...model,supports:[{...model.supports[0],ux:false,uy:false,uz:false,rx:false,ry:false,rz:false}]};expect(validateStructuralModel(broken).valid).toBe(false);});
+ it('accepts a support constrained only by rigid rotational restraint rigidRz',()=>{const withRigid={...model,supports:[{...model.supports[0],ux:false,uy:false,uz:false,rx:false,ry:false,rz:false,rigidRz:true}]};expect(validateStructuralModel(withRigid).valid).toBe(true);});
 });

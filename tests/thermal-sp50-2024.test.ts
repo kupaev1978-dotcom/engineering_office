@@ -10,12 +10,27 @@ import {
 } from '../src/core/field/buildingModules';
 
 describe('Thermal calculation upgrade (SP 50.13330.2024 & SP 131.13330.2025)', () => {
-  it('provides expanded SP 131.13330.2025 catalog (97 cities, 12-month temp & vapor) and 47 materials', () => {
+  it('provides expanded SP 131.13330.2025 catalog (97 cities, 12-month temp & vapor) and 69 materials', () => {
     expect(SP131_2025_CITIES.length).toBeGreaterThanOrEqual(95);
-    expect(SP50_THERMAL_MATERIALS.length).toBeGreaterThanOrEqual(45);
+    expect(SP50_THERMAL_MATERIALS.length).toBeGreaterThanOrEqual(65);
 
     const uniqueIds = new Set(SP131_2025_CITIES.map(c => c.id));
     expect(uniqueIds.size).toBe(SP131_2025_CITIES.length);
+
+    const uniqueMaterialIds = new Set(SP50_THERMAL_MATERIALS.map(m => m.id));
+    expect(uniqueMaterialIds.size).toBe(SP50_THERMAL_MATERIALS.length);
+    for (const m of SP50_THERMAL_MATERIALS) {
+      expect(m.densityKgM3).toBeGreaterThan(0);
+      expect(m.lambdaA).toBeGreaterThan(0);
+      expect(m.lambdaB).toBeGreaterThan(0);
+      expect(m.muMgMhPa).toBeGreaterThan(0);
+      expect(m.defaultThicknessMm).toBeGreaterThan(0);
+    }
+    // Проверка новых материалов каталога (графитизированный ППС, пробка, гипсовая штукатурка, диффузионная мембрана)
+    expect(SP50_THERMAL_MATERIALS.find(m => m.id === 'eps-graphite')?.lambdaA).toBe(0.032);
+    expect(SP50_THERMAL_MATERIALS.find(m => m.id === 'cork-board-150')?.lambdaB).toBe(0.046);
+    expect(SP50_THERMAL_MATERIALS.find(m => m.id === 'plaster-gypsum')?.lambdaB).toBe(0.25);
+    expect(SP50_THERMAL_MATERIALS.find(m => m.id === 'diffusion-membrane')?.vaporResistanceRvp).toBe(0.05);
 
     for (const c of SP131_2025_CITIES) {
       expect(c.monthlyTempC.length).toBe(12);

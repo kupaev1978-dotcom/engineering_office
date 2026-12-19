@@ -18,6 +18,8 @@ export interface StructuralSupport {
   springKyKNPerM?: number | null;
   /** Упругая вращательная жёсткость опоры по Rz, кН·м/рад (при rz=false). */
   springRzKNMPerRad?: number | null;
+  /** Признак бесконечно жёсткой заделки узла по повороту Rz (связь с жёстким элементом, не входящим в модель). */
+  rigidRz?: boolean;
   createdAt: string;
   updatedAt: string;
 }

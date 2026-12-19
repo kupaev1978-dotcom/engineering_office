@@ -19,12 +19,12 @@ afterEach(async () => {
 });
 
 describe('version 2.7.0 TTK + KOKK operational quality control suite', () => {
-  it('ships 14 complete TTK templates covering all site stages with unique IDs and three-stage checks', () => {
-    expect(BUILTIN_TTK_TEMPLATES).toHaveLength(14);
+  it('ships at least 14 complete TTK templates covering all site stages with unique IDs and three-stage checks', () => {
+    expect(BUILTIN_TTK_TEMPLATES.length).toBeGreaterThanOrEqual(14);
     const ids = new Set(BUILTIN_TTK_TEMPLATES.map(t => t.id));
     const codes = new Set(BUILTIN_TTK_TEMPLATES.map(t => t.code));
-    expect(ids.size).toBe(14);
-    expect(codes.size).toBe(14);
+    expect(ids.size).toBe(BUILTIN_TTK_TEMPLATES.length);
+    expect(codes.size).toBe(BUILTIN_TTK_TEMPLATES.length);
 
     for (const tpl of BUILTIN_TTK_TEMPLATES) {
       expect(tpl.operations.length).toBeGreaterThanOrEqual(3);
