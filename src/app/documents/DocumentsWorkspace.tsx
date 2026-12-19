@@ -87,19 +87,27 @@ export function DocumentsWorkspace({
   activeProjectId?: string;
   onNotify: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<DocTab>('acts');
-
-  // Читаем целевую вкладку из localStorage при монтировании и при изменении
-  useEffect(() => {
+  const [tab, setTab] = useState<DocTab>(() => {
     try {
-      const target = window.localStorage.getItem('eo-doc-target-tab');
-      if (target) {
+      return window.localStorage.getItem('eo-doc-target-tab') === 'ttk-kokk' ? 'ttk-kokk' : 'acts';
+    } catch { return 'acts'; }
+  });
+
+  // Читаем целевую вкладку при монтировании и слушаем событие перехода (если экран уже был открыт)
+  useEffect(() => {
+    const apply = (target: string | null | undefined) => {
+      if (target === 'ttk-kokk') setTab('ttk-kokk');
+    };
+    try {
+      const stored = window.localStorage.getItem('eo-doc-target-tab');
+      if (stored) {
         window.localStorage.removeItem('eo-doc-target-tab');
-        if (target === 'ttk-kokk') {
-          setTab('ttk-kokk');
-        }
+        apply(stored);
       }
     } catch { /* ignore */ }
+    const handler = (event: Event) => apply((event as CustomEvent<string>).detail);
+    window.addEventListener('eo-doc-tab', handler);
+    return () => window.removeEventListener('eo-doc-tab', handler);
   }, []);
   const [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || '');
   const [passportElementId, setPassportElementId] = useState('');

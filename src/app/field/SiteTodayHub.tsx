@@ -383,6 +383,7 @@ export function SiteTodayHub({
       try { window.localStorage.setItem('eo-doc-target-tab', 'ttk-kokk'); } catch { /* ignore */ }
       onNotify(`Создана карта ${tpl.code} для участка «${loc}».`);
       onNavigate('documents');
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('eo-doc-tab', { detail: 'ttk-kokk' })), 60);
     } finally {
       setBusy(false);
     }
@@ -585,6 +586,7 @@ export function SiteTodayHub({
               onClick={() => {
                 try { window.localStorage.setItem('eo-doc-target-tab', 'ttk-kokk'); } catch { /* ignore */ }
                 onNavigate('documents');
+                window.setTimeout(() => window.dispatchEvent(new CustomEvent('eo-doc-tab', { detail: 'ttk-kokk' })), 60);
               }}
             >
               Открыть все карты ТТК и КОКК
