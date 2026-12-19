@@ -4,6 +4,7 @@ import type { Project } from '../../core/projects/model';
 import type { Coordinate2D, Drawing2D, DrawingEntity, DrawingLayer } from '../../core/geometry/editor/model';
 import { createDrawing, distance, drawingToSvg, reviseDrawing, snapAdvanced } from '../../core/geometry/editor/operations';
 import { drawingToDxf, parseDxfToEntities } from '../../core/geometry/editor/dxf';
+import { buildGostSheetSvg, type GostSheetFormat, type GostTitleBlockForm } from '../../core/geometry/gostSheet';
 import { drawingRepository } from '../../infrastructure/database/drawingRepository';
 
 type Tool = 'select' | 'pan' | 'point' | 'segment' | 'polyline' | 'rect' | 'dimension';
@@ -38,6 +39,20 @@ export function DrawingEditor({ projects, activeProjectId, onNotify }: { project
   const [activeLayer, setActiveLayer] = useState('layer-main');
   const [history, setHistory] = useState<DrawingEntity[][]>([[]]);
   const [historyIndex, setHistoryIndex] = useState(0);
+
+  // Оформление листа по ГОСТ 2.104
+  const [gostFormat, setGostFormat] = useState<GostSheetFormat>('A4');
+  const [gostBlock, setGostBlock] = useState<GostTitleBlockForm>('form1');
+  const [gostScale, setGostScale] = useState('auto');
+  const [gostDesignation, setGostDesignation] = useState('');
+  const [gostOrganization, setGostOrganization] = useState('');
+  const [gostStage, setGostStage] = useState('Р');
+  const [gostSheet, setGostSheet] = useState('1');
+  const [gostSheets, setGostSheets] = useState('1');
+  const [gostDeveloper, setGostDeveloper] = useState('');
+  const [gostChecker, setGostChecker] = useState('');
+  const [gostDate, setGostDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [gostLayerColors, setGostLayerColors] = useState(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const dxfRef = useRef<HTMLInputElement>(null);
@@ -340,6 +355,54 @@ export function DrawingEditor({ projects, activeProjectId, onNotify }: { project
     w.document.close();
   };
 
+  const gostProject = projects.find(p => p.id === projectId);
+
+  const buildGostSheet = () => buildGostSheetSvg(buildSnapshot(), {
+    format: gostFormat,
+    titleBlock: gostBlock,
+    scale: gostScale === 'auto' ? 'auto' : Number(gostScale),
+    useLayerColors: gostLayerColors,
+    titleBlockData: {
+      designation: gostDesignation.trim() || gostProject?.code || '—',
+      name: name.trim() || 'Чертёж',
+      organization: gostOrganization.trim(),
+      stage: gostStage.trim(),
+      sheet: Math.max(1, Math.round(Number(gostSheet) || 1)),
+      sheetCount: Math.max(1, Math.round(Number(gostSheets) || 1)),
+      developer: gostDeveloper.trim(),
+      checker: gostChecker.trim(),
+      date: gostDate.trim(),
+    },
+  });
+
+  const exportGostSvg = () => {
+    const result = buildGostSheet();
+    const blob = new Blob([result.svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url;
+    a.download = `${name.replace(/[^\p{L}\p{N}-]+/gu, '_') || 'drawing'}_ГОСТ_${gostFormat}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`Лист по ГОСТ ${gostFormat} · масштаб 1:${result.scaleDenominator} — SVG сохранён.`);
+    if (!result.fits) onNotify('Масштаб не помещается в поле листа — изображение обрезано рамкой поля.');
+  };
+
+  const printGostPdf = () => {
+    const esc = (v: string) => v.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const result = buildGostSheet();
+    const w = window.open('', '_blank');
+    if (!w) { onNotify('Разрешите всплывающие окна для печати в PDF.'); return; }
+    const legend = result.positions.length
+      ? `<h3>Экспликация позиций</h3><table>${result.positions.map(p => `<tr><td>${p.number}</td><td>${esc(p.name)}</td></tr>`).join('')}</table>`
+      : '';
+    const page = gostFormat === 'A4' ? 'A4 landscape' : 'A3 landscape';
+    w.document.write(
+      `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(name)} — ГОСТ</title><style>@page{size:${page};margin:0}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif}svg{display:block;width:100%;height:auto}h3{font-size:12pt;margin:12mm 20mm 4mm}table{border-collapse:collapse;margin:0 20mm;font-size:10pt}td,th{border:1px solid #000;padding:4px 8px}td:first-child{text-align:center;width:12mm}</style></head><body>${result.svg}${legend}<script>window.onload=()=>window.print()<\/script></body></html>`,
+    );
+    w.document.close();
+    if (!result.fits) onNotify('Масштаб не помещается в поле листа — изображение обрезано рамкой поля. Выберите «Авто» или меньший масштаб.');
+  };
+
   const updateLayer = (id: string, patch: Partial<DrawingLayer>) => setLayers(old => old.map(l => l.id === id ? { ...l, ...patch } : l));
 
   return (
@@ -501,6 +564,79 @@ export function DrawingEditor({ projects, activeProjectId, onNotify }: { project
           <button className="primary-button" onClick={() => void save()} disabled={busy || !projects.length}><Save size={15} />{busy ? 'Сохранение…' : active ? `Сохранить р${active.revision + 1}` : 'Сохранить чертёж'}</button>
         </div>
       </div>
+      <div className="surface-card settings-section" style={{ marginTop: 12 }}>
+        <div className="card-title">
+          <div>
+            <span className="kicker">ОФОРМЛЕНИЕ ЧЕРТЕЖА · ГОСТ 2.104 / 2.301</span>
+            <h3>Лист с рамкой, основной надписью и выносками</h3>
+            <p className="muted-copy">Рамка с полями 20/5 мм, штамп по форме 1 (185×55) или 2а (185×15), выноски с номерами позиций для точечных объектов. Штамп заполняется данными проекта и чертежа.</p>
+          </div>
+          <FileText size={19} />
+        </div>
+        <div className="form-grid">
+          <label>Формат листа
+            <select value={gostFormat} onChange={e => setGostFormat(e.target.value as GostSheetFormat)}>
+              <option value="A4">A4 (297×210) — альбомный</option>
+              <option value="A3">A3 (420×297) — альбомный</option>
+            </select>
+          </label>
+          <label>Основная надпись
+            <select value={gostBlock} onChange={e => setGostBlock(e.target.value as GostTitleBlockForm)}>
+              <option value="form1">Форма 1 — 185×55 мм</option>
+              <option value="form2a">Форма 2а — 185×15 мм</option>
+            </select>
+          </label>
+          <label>Масштаб
+            <select value={gostScale} onChange={e => setGostScale(e.target.value)}>
+              <option value="auto">Авто (по габаритам чертежа)</option>
+              <option value="20">1:20</option>
+              <option value="25">1:25</option>
+              <option value="50">1:50</option>
+              <option value="100">1:100</option>
+              <option value="200">1:200</option>
+              <option value="500">1:500</option>
+              <option value="1000">1:1000</option>
+            </select>
+          </label>
+          <label>Обозначение документа
+            <input value={gostDesignation} onChange={e => setGostDesignation(e.target.value)} placeholder={gostProject?.code || 'ЭО-01-КЖ'} />
+          </label>
+          <label>Организация
+            <input value={gostOrganization} onChange={e => setGostOrganization(e.target.value)} placeholder="ООО «Проект»" />
+          </label>
+          <label>Стадия
+            <select value={gostStage} onChange={e => setGostStage(e.target.value)}>
+              <option value="">—</option>
+              <option value="П">П</option>
+              <option value="Р">Р</option>
+              <option value="И">И</option>
+            </select>
+          </label>
+          <label>Лист
+            <input inputMode="numeric" value={gostSheet} onChange={e => setGostSheet(e.target.value)} />
+          </label>
+          <label>Листов
+            <input inputMode="numeric" value={gostSheets} onChange={e => setGostSheets(e.target.value)} />
+          </label>
+          <label>Разработал
+            <input value={gostDeveloper} onChange={e => setGostDeveloper(e.target.value)} placeholder="Фамилия" />
+          </label>
+          <label>Проверил
+            <input value={gostChecker} onChange={e => setGostChecker(e.target.value)} placeholder="Фамилия" />
+          </label>
+          <label>Дата
+            <input value={gostDate} onChange={e => setGostDate(e.target.value)} placeholder="дд.мм.гггг" />
+          </label>
+          <label className="snap-toggle" style={{ alignSelf: 'end' }}>
+            <input type="checkbox" checked={gostLayerColors} onChange={e => setGostLayerColors(e.target.checked)} /> Цвета слоёв (по умолчанию монохром)
+          </label>
+        </div>
+        <div className="section-actions" style={{ marginTop: 10 }}>
+          <button className="secondary-button" onClick={printGostPdf}><FileText size={14} /> Печать / PDF по ГОСТ</button>
+          <button className="secondary-button" onClick={exportGostSvg}><Download size={14} /> Скачать SVG (ГОСТ)</button>
+        </div>
+      </div>
+
       <p className="geometry-hint">Инструмент «Рука» или Shift + перетаскивание перемещают холст (удобно на телефоне). Поддерживается импорт и экспорт ASCII DXF (POINT, LINE, LWPOLYLINE). Координаты в метрах.</p>
     </section>
   );
