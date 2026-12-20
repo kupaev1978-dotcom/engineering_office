@@ -130,6 +130,20 @@ export function FieldCalculatorsWorkspace({
   const [fwTieSx, setFwTieSx] = useState('0.9');
   const [fwTieSy, setFwTieSy] = useState('1.1');
   const [fwTieCap, setFwTieCap] = useState('90');
+  const [fwSlabT, setFwSlabT] = useState('0.25');
+  const [fwDeckLive, setFwDeckLive] = useState('2.5');
+  const [fwShoreSx, setFwShoreSx] = useState('1.2');
+  const [fwShoreSy, setFwShoreSy] = useState('1.2');
+  const [fwShoreCap, setFwShoreCap] = useState('25');
+  const [fwShoreH, setFwShoreH] = useState('3.0');
+  const [fwShoreDia, setFwShoreDia] = useState('60');
+  const [fwShoreWall, setFwShoreWall] = useState('3.0');
+  const [fwLedgerW, setFwLedgerW] = useState('100');
+  const [fwLedgerH, setFwLedgerH] = useState('150');
+  const [fwLedgerR, setFwLedgerR] = useState('13');
+  const [fwLedgerE, setFwLedgerE] = useState('10000');
+  const [fwPourDays, setFwPourDays] = useState('30');
+  const [fwCycleDays, setFwCycleDays] = useState('7');
 
   // 5. Excavation
   const [excL, setExcL] = useState('18');
@@ -203,6 +217,20 @@ export function FieldCalculatorsWorkspace({
           tieSpacingHorizontalM: parseNum(fwTieSx),
           tieSpacingVerticalM: parseNum(fwTieSy),
           tieCapacityKN: parseNum(fwTieCap),
+          slabThicknessM: parseNum(fwSlabT),
+          deckLiveLoadKPa: parseNum(fwDeckLive),
+          shoreSpacingXM: parseNum(fwShoreSx),
+          shoreSpacingYM: parseNum(fwShoreSy),
+          shoreCapacityKN: parseNum(fwShoreCap),
+          shoreHeightM: parseNum(fwShoreH),
+          shoreOuterDiaMm: parseNum(fwShoreDia),
+          shoreWallMm: parseNum(fwShoreWall),
+          ledgerWidthMm: parseNum(fwLedgerW),
+          ledgerHeightMm: parseNum(fwLedgerH),
+          ledgerStrengthMPa: parseNum(fwLedgerR),
+          ledgerEMPa: parseNum(fwLedgerE),
+          pouringDurationDays: parseNum(fwPourDays),
+          turnoverCycleDays: parseNum(fwCycleDays),
         });
         return { ok: true as const, kind: 'formwork' as const, res };
       }
@@ -242,6 +270,8 @@ export function FieldCalculatorsWorkspace({
     fwHeight, fwRate, fwTemp, fwSelfCompact,
     excL, excW, excH, excSlope, excLoosen, excTruck, excSub, excComp,
     fwShieldMax, fwTieSx, fwTieSy, fwTieCap,
+    fwSlabT, fwDeckLive, fwShoreSx, fwShoreSy, fwShoreCap, fwShoreH, fwShoreDia, fwShoreWall,
+    fwLedgerW, fwLedgerH, fwLedgerR, fwLedgerE, fwPourDays, fwCycleDays,
     slopeMode, slopeVal, slopeRun, tolMeasured, tolAllowed,
   ]);
 
@@ -308,15 +338,44 @@ export function FieldCalculatorsWorkspace({
       ];
       warnings = computed.res.warnings;
     } else if (computed.kind === 'formwork') {
-      title = `Давление бетона на опалубку (H=${fwHeight} м)`;
+      title = `Давление бетона на опалубку (H=${fwHeight} м) · стойки ${fmt(parseNum(fwShoreSx), 2)}×${fmt(parseNum(fwShoreSy), 2)} м`;
       inputs = [
         { key: 'h', label: 'Высота заливки', value: parseNum(fwHeight), unitId: 'm' },
         { key: 'rate', label: 'Скорость подъёма', value: parseNum(fwRate) },
         { key: 'temp', label: 'Температура смеси °C', value: parseNum(fwTemp) },
+        { key: 'slabThickness', label: 'Толщина перекрытия', value: parseNum(fwSlabT), unitId: 'm' },
+        { key: 'deckLive', label: 'Нагрузка на настил (рабочие, оборудование)', value: parseNum(fwDeckLive), unitId: 'kPa' },
+        { key: 'shoreSpacingX', label: 'Шаг стоек вдоль прогона', value: parseNum(fwShoreSx), unitId: 'm' },
+        { key: 'shoreSpacingY', label: 'Шаг рядов стоек', value: parseNum(fwShoreSy), unitId: 'm' },
+        { key: 'shoreCapacity', label: 'Несущая способность стойки', value: parseNum(fwShoreCap), unitId: 'kN' },
+        { key: 'shoreHeight', label: 'Высота стойки', value: parseNum(fwShoreH), unitId: 'm' },
+        { key: 'shoreDia', label: 'Наружный диаметр стойки', value: parseNum(fwShoreDia), unitId: 'mm' },
+        { key: 'shoreWall', label: 'Толщина стенки стойки', value: parseNum(fwShoreWall), unitId: 'mm' },
+        { key: 'ledger', label: 'Сечение прогона b×h', value: `${fwLedgerW}×${fwLedgerH}`, unitId: 'mm' },
+        { key: 'pourDays', label: 'Продолжительность бетонирования по графику', value: parseNum(fwPourDays), unitId: 'day' },
+        { key: 'cycleDays', label: 'Цикл оборота комплекта опалубки', value: parseNum(fwCycleDays), unitId: 'day' },
       ];
       results = [
         { key: 'tech', label: 'Оценочное макс. давление', value: computed.res.estimatedMaxKPa, unitId: 'kPa', precision: 1 },
         { key: 'hydro', label: 'Полное гидростатическое', value: computed.res.hydrostaticKPa, unitId: 'kPa', precision: 1 },
+        { key: 'deck', label: 'Нагрузка на стойку (настил)', value: computed.res.deckLoadKPa, unitId: 'kPa', precision: 2 },
+        { key: 'shoreN', label: 'Нагрузка на стойку', value: computed.res.shoreLoadKN, unitId: 'kN', precision: 2 },
+        { key: 'shoreUtil', label: 'Использование стойки по несущей способности', value: computed.res.shoreUtilizationPct, precision: 0 },
+        { key: 'shoreCapPass', label: 'Стойка по несущей способности', value: computed.res.passesShoreCapacity ? 'ПРОХОДИТ' : 'ПЕРЕГРУЗ' },
+        { key: 'shoreMaxStep', label: 'Макс. шаг стоек', value: computed.res.maxShoreSpacingM, unitId: 'm', precision: 2 },
+        { key: 'shoreLambda', label: 'Гибкость стойки λ', value: computed.res.shoreSlenderness, precision: 0 },
+        { key: 'shoreNcr', label: 'Критическая нагрузка стойки N_кр', value: computed.res.shoreCriticalLoadKN, unitId: 'kN', precision: 1 },
+        { key: 'shoreSafety', label: 'Запас устойчивости стойки', value: computed.res.shoreStabilitySafety, precision: 2 },
+        { key: 'shoreStabPass', label: 'Устойчивость стойки', value: computed.res.passesShoreStability ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ' },
+        { key: 'ledgerQ', label: 'Погонная нагрузка на прогон', value: computed.res.ledgerLineLoadKNPerM, unitId: 'kN/m', precision: 2 },
+        { key: 'ledgerM', label: 'Момент в прогоне', value: computed.res.ledgerMomentKNM, unitId: 'kN*m', precision: 2 },
+        { key: 'ledgerSigma', label: 'Напряжение в прогоне σ', value: computed.res.ledgerBendingStressMPa, unitId: 'MPa', precision: 2 },
+        { key: 'ledgerF', label: 'Прогиб прогона f', value: computed.res.ledgerDeflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'ledgerFlim', label: 'Предельный прогиб L/400', value: computed.res.ledgerDeflectionLimitMm, unitId: 'mm', precision: 1 },
+        { key: 'ledgerSpan', label: 'Макс. пролёт прогона', value: computed.res.maxLedgerSpanM, unitId: 'm', precision: 2 },
+        { key: 'ledgerPass', label: 'Прогон', value: computed.res.ledgerPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ' },
+        { key: 'turnover', label: 'Оборачиваемость комплекта', value: computed.res.formworkTurnover, precision: 2 },
+        { key: 'sets', label: 'Комплектов опалубки', value: computed.res.formworkSetsNeeded, precision: 0 },
       ];
       warnings = computed.res.warnings;
     } else if (computed.kind === 'earth') {
@@ -356,6 +415,7 @@ export function FieldCalculatorsWorkspace({
       title,
       inputs,
       results,
+      steps: computed.kind === 'formwork' ? computed.res.steps : undefined,
       warnings,
     });
   };
@@ -414,6 +474,24 @@ export function FieldCalculatorsWorkspace({
       onNotify,
     });
   };
+
+  const stepsBlock = (steps: Array<{ stepTitle: string; formula: string; substitution?: string; result: string; clauseRef?: string }>) => (
+    <div className="table-wrap" style={{ marginTop: 12 }}>
+      <table className="data-table">
+        <thead><tr><th>Шаг расчёта</th><th>Формула</th><th>Результат</th><th>Норма</th></tr></thead>
+        <tbody>
+          {steps.map((s, idx) => (
+            <tr key={idx}>
+              <td>{s.stepTitle}</td>
+              <td><code>{s.formula}</code>{s.substitution && <small className="muted-copy" style={{ display: 'block' }}>{s.substitution}</small>}</td>
+              <td><b>{s.result}</b></td>
+              <td>{s.clauseRef ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 
   const exportActionBar = (
     <div className="section-actions">
@@ -676,6 +754,23 @@ export function FieldCalculatorsWorkspace({
               <label>Несущая спос. стяжного винта, кН<input inputMode="decimal" value={fwTieCap} onChange={e => setFwTieCap(e.target.value)} /></label>
               <label className="snap-toggle" style={{ minHeight: 42 }}><input type="checkbox" checked={fwSelfCompact} onChange={e => setFwSelfCompact(e.target.checked)} /> Самоуплотняющийся бетон (СУБ — полное гидростат. давление)</label>
             </div>
+            <div className="card-title" style={{ marginTop: 14 }}><div><span className="kicker">СТОЙКИ И ПРОГОНЫ ПЕРЕКРЫТИЯ · СП 20 / СП 16 / ГОСТ Р 52085</span><h3>Нагрузка на стойку, устойчивость, прогон и оборачиваемость комплектов</h3></div></div>
+            <div className="form-grid">
+              <label>Толщина перекрытия h_пл, м<input inputMode="decimal" value={fwSlabT} onChange={e => setFwSlabT(e.target.value)} /></label>
+              <label>Нагрузка на настил q_раб, кПа<input inputMode="decimal" value={fwDeckLive} onChange={e => setFwDeckLive(e.target.value)} /></label>
+              <label>Шаг стоек вдоль прогона, м<input inputMode="decimal" value={fwShoreSx} onChange={e => setFwShoreSx(e.target.value)} /></label>
+              <label>Шаг рядов стоек, м<input inputMode="decimal" value={fwShoreSy} onChange={e => setFwShoreSy(e.target.value)} /></label>
+              <label>Несущая способность стойки, кН<input inputMode="decimal" value={fwShoreCap} onChange={e => setFwShoreCap(e.target.value)} /></label>
+              <label>Высота стойки, м<input inputMode="decimal" value={fwShoreH} onChange={e => setFwShoreH(e.target.value)} /></label>
+              <label>Наружный диаметр стойки, мм<input inputMode="decimal" value={fwShoreDia} onChange={e => setFwShoreDia(e.target.value)} /></label>
+              <label>Толщина стенки стойки, мм<input inputMode="decimal" value={fwShoreWall} onChange={e => setFwShoreWall(e.target.value)} /></label>
+              <label>Прогон: ширина b, мм<input inputMode="decimal" value={fwLedgerW} onChange={e => setFwLedgerW(e.target.value)} /></label>
+              <label>Прогон: высота h, мм<input inputMode="decimal" value={fwLedgerH} onChange={e => setFwLedgerH(e.target.value)} /></label>
+              <label>R_и древесины, МПа<input inputMode="decimal" value={fwLedgerR} onChange={e => setFwLedgerR(e.target.value)} /></label>
+              <label>E древесины, МПа<input inputMode="decimal" value={fwLedgerE} onChange={e => setFwLedgerE(e.target.value)} /></label>
+              <label>Продолжительность бетонирования, сут<input inputMode="decimal" value={fwPourDays} onChange={e => setFwPourDays(e.target.value)} /></label>
+              <label>Цикл оборота комплекта, сут<input inputMode="decimal" value={fwCycleDays} onChange={e => setFwCycleDays(e.target.value)} /></label>
+            </div>
           </>
         )}
 
@@ -768,7 +863,12 @@ export function FieldCalculatorsWorkspace({
                     <div className="metric-card"><span>Допустимая скорость v_max</span><b>{fmt(computed.res.maxAllowedPourRateMPerHour, 2)} м/ч</b><small>При T={fwTemp} °C (гидростат. {fmt(computed.res.hydrostaticKPa, 1)} кПа)</small></div>
                     <div className="metric-card"><span>Усилие на стяжной винт</span><b>{fmt(computed.res.tieLoadKN, 1)} кН</b><small>Загрузка {fmt(computed.res.tieUtilizationPct, 0)}% от {fwTieCap} кН</small></div>
                     <div className="metric-card"><span>Активный слой смеси</span><b>{fmt(computed.res.effectiveHeadM, 2)} м</b><small>Приведённая высота</small></div>
+                    <div className="metric-card"><span>Нагрузка на стойку</span><b>{fmt(computed.res.shoreLoadKN, 2)} кН</b><small>Настил q = {fmt(computed.res.deckLoadKPa, 2)} кПа · шаг {fmt(parseNum(fwShoreSx), 2)}×{fmt(parseNum(fwShoreSy), 2)} м · {computed.res.passesShoreCapacity ? 'ПРОХОДИТ' : 'ПЕРЕГРУЗ'} ({fmt(computed.res.shoreUtilizationPct, 0)}% от {fwShoreCap} кН)</small></div>
+                    <div className="metric-card"><span>Устойчивость стойки</span><b>{computed.res.passesShoreStability ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b><small>λ = {fmt(computed.res.shoreSlenderness, 0)} · N_кр = {fmt(computed.res.shoreCriticalLoadKN, 1)} кН · запас n = {fmt(computed.res.shoreStabilitySafety, 2)}</small></div>
+                    <div className="metric-card"><span>Прогон {fwLedgerW}×{fwLedgerH} мм</span><b>{computed.res.ledgerPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b><small>σ = {fmt(computed.res.ledgerBendingStressMPa, 2)} ≤ {fwLedgerR} МПа · f = {fmt(computed.res.ledgerDeflectionMm, 2)} ≤ {fmt(computed.res.ledgerDeflectionLimitMm, 1)} мм · макс. пролёт {fmt(computed.res.maxLedgerSpanM, 2)} м</small></div>
+                    <div className="metric-card"><span>Комплекты опалубки</span><b>{computed.res.formworkSetsNeeded} шт.</b><small>Оборачиваемость {fmt(computed.res.formworkTurnover, 2)} раз · цикл {fwCycleDays} сут при сроке {fwPourDays} сут</small></div>
                   </div>
+                  {stepsBlock(computed.res.steps)}
                   <div className="info-banner">{computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}</div>
                 </>
               )}

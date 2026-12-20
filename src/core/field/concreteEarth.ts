@@ -1,3 +1,5 @@
+import type { CalculationStep } from '../calculations/model';
+
 export type ConcreteElementShape = 'slab' | 'beam-column' | 'cylinder-pile' | 'custom-volume';
 
 export interface ConcreteOrderResult {
@@ -218,15 +220,48 @@ export function calculateExcavationVolume(args: {
   };
 }
 
+const FORMWORK_SELF_WEIGHT_KPA = 0.5;
+const FORMWORK_SHORE_E_MPA = 205000;
+const FORMWORK_SHORE_MAX_SLENDERNESS = 180;
+const FORMWORK_SHORE_STABILITY_SAFETY = 1.5;
+const FORMWORK_DEFLECTION_LIMIT_RATIO = 400;
+
 export interface FormworkSpeedAndTiesResult extends FormworkPressureResult {
   maxAllowedPourRateMPerHour: number;
   tieLoadKN: number;
   tieUtilizationPct: number;
   passesShield: boolean;
   passesTies: boolean;
+  deckLoadKPa: number;
+  shoreLoadKN: number;
+  shoreCapacityKN: number;
+  shoreUtilizationPct: number;
+  passesShoreCapacity: boolean;
+  maxShoreSpacingM: number;
+  shoreSpacingPasses: boolean;
+  shoreAreaMm2: number;
+  shoreInertiaMm4: number;
+  shoreSlenderness: number;
+  shoreCriticalLoadKN: number;
+  shoreStabilitySafety: number;
+  passesShoreStability: boolean;
+  ledgerLineLoadKNPerM: number;
+  ledgerSectionModulusCm3: number;
+  ledgerMomentKNM: number;
+  ledgerBendingStressMPa: number;
+  ledgerDeflectionMm: number;
+  ledgerDeflectionLimitMm: number;
+  maxLedgerSpanM: number;
+  ledgerPasses: boolean;
+  formworkTurnover: number;
+  formworkSetsNeeded: number;
+  steps: CalculationStep[];
 }
 
-/** Расчёт макс. допустимой скорости бетонирования под щит опалубки и усилия на стяжной винт. */
+/**
+ * Расчёт макс. допустимой скорости бетонирования под щит, стяжных винтов, стоек и прогонов опалубки,
+ * а также числа комплектов и оборачиваемости по графику бетонирования (СП 20 / СП 16 / ГОСТ Р 52085).
+ */
 export function evaluateFormworkPourSpeedAndTies(args: {
   pourHeightM: number;
   pourRateMPerHour: number;
@@ -237,6 +272,34 @@ export function evaluateFormworkPourSpeedAndTies(args: {
   tieSpacingHorizontalM: number;
   tieSpacingVerticalM: number;
   tieCapacityKN?: number;
+  /** Толщина бетонируемого перекрытия (плиты) h_пл, м (по умолчанию 0,25 м). */
+  slabThicknessM?: number;
+  /** Нагрузка на настил от рабочих, оборудования и транспорта q_раб, кПа (по умолчанию 2,5 кПа). */
+  deckLiveLoadKPa?: number;
+  /** Шаг стоек вдоль прогона, м (по умолчанию 1,2 м). */
+  shoreSpacingXM?: number;
+  /** Шаг рядов стоек, м (по умолчанию 1,2 м). */
+  shoreSpacingYM?: number;
+  /** Несущая способность стойки по паспорту, кН (по умолчанию 25 кН). */
+  shoreCapacityKN?: number;
+  /** Высота стойки, м (по умолчанию 3,0 м). */
+  shoreHeightM?: number;
+  /** Наружный диаметр трубы стойки, мм (по умолчанию 60 мм). */
+  shoreOuterDiaMm?: number;
+  /** Толщина стенки трубы стойки, мм (по умолчанию 3,0 мм). */
+  shoreWallMm?: number;
+  /** Ширина прогона (брус), мм (по умолчанию 100 мм). */
+  ledgerWidthMm?: number;
+  /** Высота прогона (брус), мм (по умолчанию 150 мм). */
+  ledgerHeightMm?: number;
+  /** Расчётное сопротивление древесины изгибу R_и, МПа (по умолчанию 13 МПа — 2 сорт). */
+  ledgerStrengthMPa?: number;
+  /** Модуль упругости древесины прогона E, МПа (по умолчанию 10 000 МПа). */
+  ledgerEMPa?: number;
+  /** Продолжительность бетонирования по графику, сут (по умолчанию 30 сут). */
+  pouringDurationDays?: number;
+  /** Цикл оборота комплекта опалубки (монтаж + бетонирование + выдержка + демонтаж), сут (по умолчанию 7 сут). */
+  turnoverCycleDays?: number;
 }): FormworkSpeedAndTiesResult {
   positive(args.shieldMaxPressureKPa, 'Допустимое давление на щит опалубки, кПа');
   positive(args.tieSpacingHorizontalM, 'Шаг стяжных винтов по горизонтали, м');
@@ -258,6 +321,78 @@ export function evaluateFormworkPourSpeedAndTies(args: {
   const passesShield = base.estimatedMaxKPa <= args.shieldMaxPressureKPa;
   const passesTies = tieUtilizationPct <= 100;
 
+  // Стойки и прогоны опалубки перекрытия, оборачиваемость комплектов
+  const slabThicknessM = args.slabThicknessM ?? 0.25;
+  positive(slabThicknessM, 'Толщина перекрытия h_пл, м');
+  const deckLiveLoadKPa = args.deckLiveLoadKPa ?? 2.5;
+  nonNegative(deckLiveLoadKPa, 'Нагрузка на настил от рабочих и оборудования, кПа');
+  const shoreSpacingXM = args.shoreSpacingXM ?? 1.2;
+  positive(shoreSpacingXM, 'Шаг стоек вдоль прогона, м');
+  const shoreSpacingYM = args.shoreSpacingYM ?? 1.2;
+  positive(shoreSpacingYM, 'Шаг рядов стоек, м');
+  const shoreCapacityKN = args.shoreCapacityKN ?? 25;
+  positive(shoreCapacityKN, 'Несущая способность стойки, кН');
+  const shoreHeightM = args.shoreHeightM ?? 3.0;
+  positive(shoreHeightM, 'Высота стойки, м');
+  const shoreOuterDiaMm = args.shoreOuterDiaMm ?? 60;
+  positive(shoreOuterDiaMm, 'Наружный диаметр стойки, мм');
+  const shoreWallMm = args.shoreWallMm ?? 3.0;
+  positive(shoreWallMm, 'Толщина стенки стойки, мм');
+  if (shoreWallMm * 2 >= shoreOuterDiaMm) {
+    throw new RangeError('Толщина стенки стойки должна быть меньше половины наружного диаметра.');
+  }
+  const ledgerWidthMm = args.ledgerWidthMm ?? 100;
+  positive(ledgerWidthMm, 'Ширина прогона b, мм');
+  const ledgerHeightMm = args.ledgerHeightMm ?? 150;
+  positive(ledgerHeightMm, 'Высота прогона h, мм');
+  const ledgerStrengthMPa = args.ledgerStrengthMPa ?? 13;
+  positive(ledgerStrengthMPa, 'Расчётное сопротивление изгибу R_и, МПа');
+  const ledgerEMPa = args.ledgerEMPa ?? 10000;
+  positive(ledgerEMPa, 'Модуль упругости прогона E, МПа');
+  const pouringDurationDays = args.pouringDurationDays ?? 30;
+  positive(pouringDurationDays, 'Продолжительность бетонирования по графику, сут');
+  const turnoverCycleDays = args.turnoverCycleDays ?? 7;
+  positive(turnoverCycleDays, 'Цикл оборота комплекта опалубки, сут');
+
+  const deckLoadKPa = slabThicknessM * gamma + deckLiveLoadKPa + FORMWORK_SELF_WEIGHT_KPA;
+  const shoreLoadKN = deckLoadKPa * shoreSpacingXM * shoreSpacingYM;
+  const shoreUtilizationPct = (shoreLoadKN / shoreCapacityKN) * 100;
+  const passesShoreCapacity = shoreUtilizationPct <= 100 + 1e-9;
+  const maxShoreSpacingM = Math.sqrt(shoreCapacityKN / deckLoadKPa);
+  const shoreSpacingPasses = shoreSpacingXM * shoreSpacingYM <= shoreCapacityKN / deckLoadKPa + 1e-9;
+
+  const shoreInnerDiaMm = shoreOuterDiaMm - 2 * shoreWallMm;
+  const shoreAreaMm2 = (Math.PI / 4) * (shoreOuterDiaMm ** 2 - shoreInnerDiaMm ** 2);
+  const shoreInertiaMm4 = (Math.PI / 64) * (shoreOuterDiaMm ** 4 - shoreInnerDiaMm ** 4);
+  const shoreRadiusGyrationMm = Math.sqrt(shoreInertiaMm4 / shoreAreaMm2);
+  const shoreSlenderness = (shoreHeightM * 1000) / shoreRadiusGyrationMm;
+  const shoreCriticalLoadKN = (Math.PI * Math.PI * FORMWORK_SHORE_E_MPA * shoreInertiaMm4)
+    / Math.pow(shoreHeightM * 1000, 2) / 1000;
+  const shoreStabilitySafety = shoreCriticalLoadKN / Math.max(shoreLoadKN, 1e-9);
+  const passesShoreStability = shoreStabilitySafety >= FORMWORK_SHORE_STABILITY_SAFETY - 1e-9
+    && shoreSlenderness <= FORMWORK_SHORE_MAX_SLENDERNESS + 1e-9;
+
+  const ledgerLineLoadKNPerM = deckLoadKPa * shoreSpacingYM;
+  const ledgerMomentKNM = (ledgerLineLoadKNPerM * shoreSpacingXM * shoreSpacingXM) / 8;
+  const ledgerSectionModulusCm3 = (ledgerWidthMm * ledgerHeightMm * ledgerHeightMm) / 6000;
+  const ledgerBendingStressMPa = (ledgerMomentKNM * 1e6) / (ledgerSectionModulusCm3 * 1000);
+  const ledgerInertiaMm4 = (ledgerWidthMm * Math.pow(ledgerHeightMm, 3)) / 12;
+  const ledgerSpanMm = shoreSpacingXM * 1000;
+  const ledgerDeflectionMm = (5 * ledgerLineLoadKNPerM * Math.pow(ledgerSpanMm, 4))
+    / (384 * ledgerEMPa * ledgerInertiaMm4);
+  const ledgerDeflectionLimitMm = ledgerSpanMm / FORMWORK_DEFLECTION_LIMIT_RATIO;
+  const ledgerMomentAllowedKNM = (ledgerSectionModulusCm3 * 1000 * ledgerStrengthMPa) / 1e6;
+  const maxLedgerSpanStrengthM = Math.sqrt((8 * ledgerMomentAllowedKNM) / ledgerLineLoadKNPerM);
+  const maxLedgerSpanDeflectionM = Math.cbrt(
+    (384 * ledgerEMPa * ledgerInertiaMm4) / (2000 * ledgerLineLoadKNPerM),
+  ) / 1000;
+  const maxLedgerSpanM = Math.min(maxLedgerSpanStrengthM, maxLedgerSpanDeflectionM);
+  const ledgerPasses = ledgerBendingStressMPa <= ledgerStrengthMPa + 1e-9
+    && ledgerDeflectionMm <= ledgerDeflectionLimitMm + 1e-9;
+
+  const formworkTurnover = pouringDurationDays / turnoverCycleDays;
+  const formworkSetsNeeded = Math.max(1, Math.ceil(formworkTurnover - 1e-9));
+
   const warnings = [...base.warnings];
   if (!passesShield) {
     warnings.push(`ОПАСНОСТЬ ДЛЯ ЩИТОВ: давление ${base.estimatedMaxKPa.toFixed(1)} кПа > ${args.shieldMaxPressureKPa} кПа. Снизьте скорость бетонирования до ≤ ${maxAllowedPourRateMPerHour.toFixed(2)} м/ч!`);
@@ -265,6 +400,53 @@ export function evaluateFormworkPourSpeedAndTies(args: {
   if (!passesTies) {
     warnings.push(`ОПАСНОСТЬ РАЗРЫВА СТЯЖНЫХ ВИНТОВ: усилие ${tieLoadKN.toFixed(1)} кН > ${tieCap} кН (${tieUtilizationPct.toFixed(0)}%). Уменьшите шаг винтов.`);
   }
+  warnings.push('Расчёт стоек и прогонов оценочный: нагрузка на настил — вес бетона, рабочих и оборудования; устойчивость стоек — по Эйлеру с запасом 1,5 и гибкостью λ ≤ 180; прогиб прогона — L/400 при E = 10 000 МПа (древесина); число комплектов — по сроку и циклу бетонирования из ППР; уточните по СП 20.13330, ГОСТ Р 52085 и ППР.');
+  if (!passesShoreCapacity) {
+    warnings.push(`ПЕРЕГРУЗ СТОЙКИ: нагрузка ${shoreLoadKN.toFixed(1)} кН > ${shoreCapacityKN} кН (${shoreUtilizationPct.toFixed(0)} %) при шаге стоек ${shoreSpacingXM}×${shoreSpacingYM} м — уменьшите шаг (макс. ${maxShoreSpacingM.toFixed(2)} м) или примените более мощные стойки.`);
+  }
+  if (!passesShoreStability) {
+    warnings.push(`УСТОЙЧИВОСТЬ СТОЕК: запас по Эйлеру n = ${shoreStabilitySafety.toFixed(2)} ${shoreStabilitySafety >= FORMWORK_SHORE_STABILITY_SAFETY ? '(OK)' : `< ${FORMWORK_SHORE_STABILITY_SAFETY}`}; λ = ${shoreSlenderness.toFixed(0)} ${shoreSlenderness <= FORMWORK_SHORE_MAX_SLENDERNESS ? '(OK)' : `> ${FORMWORK_SHORE_MAX_SLENDERNESS}`}; N_кр = ${shoreCriticalLoadKN.toFixed(1)} кН при высоте ${shoreHeightM} м — уменьшите высоту/шаг или увеличьте диаметр стойки.`);
+  }
+  if (!ledgerPasses) {
+    warnings.push(`ПРОГОН НЕ ПРОХОДИТ: σ = ${ledgerBendingStressMPa.toFixed(1)} МПа (R_и = ${ledgerStrengthMPa} МПа), f = ${ledgerDeflectionMm.toFixed(2)} мм (предел L/400 = ${ledgerDeflectionLimitMm.toFixed(1)} мм) при пролёте ${shoreSpacingXM} м — увеличьте сечение прогона (${ledgerWidthMm}×${ledgerHeightMm} мм) или уменьшите шаг стоек (макс. пролёт ${maxLedgerSpanM.toFixed(2)} м).`);
+  }
+  if (formworkTurnover < 1) {
+    warnings.push(`ЦИКЛ ОБОРОТА: цикл ${turnoverCycleDays} сут превышает срок бетонирования ${pouringDurationDays} сут — за период комплект не обернётся ни разу; проверьте график бетонирования.`);
+  }
+  if (formworkTurnover > 30) {
+    warnings.push(`Оборачиваемость ${formworkTurnover.toFixed(1)} раз превышает 30 — учтите износ щитов и нормы амортизации.`);
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Нагрузка на стойку опалубки',
+      formula: 'q = γ·h_пл + q_раб + q_оп;  N_ст = q·a·b',
+      substitution: `q = ${gamma}·${slabThicknessM} + ${deckLiveLoadKPa} + ${FORMWORK_SELF_WEIGHT_KPA} = ${deckLoadKPa.toFixed(2)} кПа; N_ст = ${deckLoadKPa.toFixed(2)}·${shoreSpacingXM}·${shoreSpacingYM} = ${shoreLoadKN.toFixed(2)} кН ≤ ${shoreCapacityKN} кН (${shoreUtilizationPct.toFixed(0)} %) — ${passesShoreCapacity ? 'ПРОХОДИТ' : 'ПЕРЕГРУЗ'}`,
+      result: `${shoreLoadKN.toFixed(2)} кН · ${shoreUtilizationPct.toFixed(0)} % от ${shoreCapacityKN} кН`,
+      clauseRef: 'СП 20.13330 / ГОСТ Р 52085',
+    },
+    {
+      stepTitle: 'Проверка устойчивости стойки',
+      formula: 'A = π/4·(D² − d²);  I = π/64·(D⁴ − d⁴);  λ = H/i;  N_кр = π²·E·I/H²;  n = N_кр/N_ст ≥ 1,5',
+      substitution: `A = ${shoreAreaMm2.toFixed(0)} мм²; I = ${shoreInertiaMm4.toFixed(0)} мм⁴; i = ${shoreRadiusGyrationMm.toFixed(1)} мм; λ = ${shoreSlenderness.toFixed(0)}; N_кр = ${shoreCriticalLoadKN.toFixed(1)} кН; n = ${shoreStabilitySafety.toFixed(2)} — ${passesShoreStability ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+      result: `n = ${shoreStabilitySafety.toFixed(2)} · λ = ${shoreSlenderness.toFixed(0)}`,
+      clauseRef: 'СП 16.13330 / ГОСТ Р 52085',
+    },
+    {
+      stepTitle: 'Шаг и сечение прогона',
+      formula: 'q_пр = q·b;  M = q_пр·L²/8;  σ = M/W ≤ R_и;  f = 5·q_пр·L⁴/(384·E·I) ≤ L/400',
+      substitution: `q_пр = ${deckLoadKPa.toFixed(2)}·${shoreSpacingYM} = ${ledgerLineLoadKNPerM.toFixed(2)} кН/м; M = ${ledgerMomentKNM.toFixed(2)} кН·м; W = ${ledgerSectionModulusCm3.toFixed(1)} см³; σ = ${ledgerBendingStressMPa.toFixed(1)} МПа ≤ ${ledgerStrengthMPa} МПа; f = ${ledgerDeflectionMm.toFixed(2)} ≤ ${ledgerDeflectionLimitMm.toFixed(1)} мм (макс. пролёт ${maxLedgerSpanM.toFixed(2)} м) — ${ledgerPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+      result: `σ = ${ledgerBendingStressMPa.toFixed(1)} МПа · f = ${ledgerDeflectionMm.toFixed(2)} мм — ${ledgerPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+      clauseRef: 'СП 20.13330 / ГОСТ Р 52085',
+    },
+    {
+      stepTitle: 'Комплекты и оборачиваемость опалубки',
+      formula: 'n_об = T_бет / T_цикла;  N_компл = ceil(n_об)',
+      substitution: `n_об = ${pouringDurationDays} / ${turnoverCycleDays} = ${formworkTurnover.toFixed(2)} раз → комплектов опалубки: ${formworkSetsNeeded} шт`,
+      result: `${formworkSetsNeeded} компл. · оборачиваемость ${formworkTurnover.toFixed(1)} раз`,
+      clauseRef: 'СП 70.13330 / ППР',
+    },
+  ];
 
   return {
     ...base,
@@ -273,6 +455,30 @@ export function evaluateFormworkPourSpeedAndTies(args: {
     tieUtilizationPct,
     passesShield,
     passesTies,
+    deckLoadKPa,
+    shoreLoadKN,
+    shoreCapacityKN,
+    shoreUtilizationPct,
+    passesShoreCapacity,
+    maxShoreSpacingM,
+    shoreSpacingPasses,
+    shoreAreaMm2,
+    shoreInertiaMm4,
+    shoreSlenderness,
+    shoreCriticalLoadKN,
+    shoreStabilitySafety,
+    passesShoreStability,
+    ledgerLineLoadKNPerM,
+    ledgerSectionModulusCm3,
+    ledgerMomentKNM,
+    ledgerBendingStressMPa,
+    ledgerDeflectionMm,
+    ledgerDeflectionLimitMm,
+    maxLedgerSpanM,
+    ledgerPasses,
+    formworkTurnover,
+    formworkSetsNeeded,
+    steps,
     warnings,
   };
 }
