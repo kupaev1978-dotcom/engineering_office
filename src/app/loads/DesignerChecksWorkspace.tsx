@@ -70,6 +70,14 @@ import {
   checkFoundationSlabEccentric,
 } from '../../core/structural/elasticFoundation';
 import {
+  SEISMIC_BUILDINGS,
+  SEISMIC_SOILS,
+  calculateSeismicLoadSp14,
+  type SeismicBuildingType,
+  type SeismicSoilCategory,
+  type SeismicityPoints,
+} from '../../core/structural/seismicSp14';
+import {
   BATCH_CHECK_ELEMENT_HINTS,
   BATCH_CHECK_ELEMENT_TYPES,
   BATCH_CHECK_LABELS,
@@ -105,7 +113,8 @@ type DesignerModule =
   | 'footing-bearing'
   | 'masonry'
   | 'fire-resistance'
-  | 'elastic-foundation';
+  | 'elastic-foundation'
+  | 'seismic-sp14';
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (value: number, digits = 2) => (
@@ -266,6 +275,14 @@ export function DesignerChecksWorkspace({
   const [efsMx, setEfsMx] = useState('1200'), [efsMy, setEfsMy] = useState('800');
   const [efsK, setEfsK] = useState('20000'), [efsR, setEfsR] = useState('250');
   const [efsSlim, setEfsSlim] = useState('100'), [efsTilt, setEfsTilt] = useState('0.004');
+
+  // 12. Seismic load SP 14: first-mode equivalent static loads and floor forces
+  const [seisPoints, setSeisPoints] = useState<SeismicityPoints>(7);
+  const [seisSoil, setSeisSoil] = useState<SeismicSoilCategory>('II');
+  const [seisBuilding, setSeisBuilding] = useState<SeismicBuildingType>('frame-rc');
+  const [seisFloors, setSeisFloors] = useState('9');
+  const [seisFloorH, setSeisFloorH] = useState('3.0');
+  const [seisFloorWeight, setSeisFloorWeight] = useState('800');
 
   // Пакетный прогон проверок СП по элементам проекта
   const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
@@ -524,6 +541,19 @@ export function DesignerChecksWorkspace({
           }),
         };
       }
+      if (mod === 'seismic-sp14') {
+        return {
+          ok: true as const, kind: 'seismic-sp14' as const,
+          res: calculateSeismicLoadSp14({
+            seismicityPoints: seisPoints,
+            soilCategory: seisSoil,
+            buildingType: seisBuilding,
+            floorCount: parseNum(seisFloors),
+            floorHeightM: parseNum(seisFloorH),
+            floorWeightKN: parseNum(seisFloorWeight),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте числовые параметры.' };
@@ -550,6 +580,7 @@ export function DesignerChecksWorkspace({
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
     efKind, efL, efB, efH, efE, efK, efQ, efP, efPa, efR, efSlim,
     efsB, efsL, efsN, efsMx, efsMy, efsK, efsR, efsSlim, efsTilt,
+    seisPoints, seisSoil, seisBuilding, seisFloors, seisFloorH, seisFloorWeight,
   ]);
 
   const buildSnapshot = async (projId: string) => {
@@ -765,6 +796,26 @@ export function DesignerChecksWorkspace({
           { key: 'passes', label: 'Плита проходит', value: ef.passes },
         ];
       }
+    } else if (computed.kind === 'seismic-sp14') {
+      const sc = computed.res;
+      title = `СП 14 Сейсмика · ${sc.seismicityPoints} баллов, грунт ${sc.soilCategory}, ${sc.floorCount} эт. (T₁=${sc.periodS.toFixed(2)} с)`;
+      results = [
+        { key: 'T1', label: 'Период основного тона T₁', value: sc.periodS, unitId: 's', precision: 3 },
+        { key: 'K', label: 'Коэффициент сейсмичности K', value: sc.coefficientK, precision: 2 },
+        { key: 'S', label: 'Коэффициент грунтовых условий S', value: sc.coefficientS, precision: 2 },
+        { key: 'beta', label: 'Коэффициент динамичности β', value: sc.beta, precision: 3 },
+        { key: 'kPsi', label: 'Коэффициент типа здания K_ψ', value: sc.kPsi, precision: 2 },
+        { key: 'Veff', label: 'Эффективный вес здания (первый тон)', value: sc.effectiveWeightKN, unitId: 'kN', precision: 1 },
+        { key: 'V0', label: 'Сейсмическая поперечная сила в основании V₀', value: sc.baseShearKN, unitId: 'kN', precision: 1 },
+        { key: 'M0', label: 'Сейсмический момент в основании M₀', value: sc.baseMomentKNM, unitId: 'kN*m', precision: 1 },
+        { key: 'Vvert', label: 'Вертикальная сейсмическая нагрузка 0,5·V₀', value: sc.verticalSeismicBaseKN, unitId: 'kN', precision: 1 },
+        ...sc.floors.slice().reverse().flatMap(f => [
+          { key: `S${f.floor}`, label: `Этаж ${f.floor}: сейсмическая нагрузка S`, value: f.seismicForceKN, unitId: 'kN', precision: 1 },
+          { key: `Q${f.floor}`, label: `Этаж ${f.floor}: поперечная сила V`, value: f.storyShearKN, unitId: 'kN', precision: 1 },
+          { key: `M${f.floor}`, label: `Этаж ${f.floor}: момент M`, value: f.storyMomentKNM, unitId: 'kN*m', precision: 1 },
+          { key: `N${f.floor}`, label: `Этаж ${f.floor}: N_расч max / min`, value: `${f.designAxialMaxKN.toFixed(1)} / ${f.designAxialMinKN.toFixed(1)}`, unitId: 'kN' },
+        ]),
+      ];
     } else {
       title = `СП 22 Подпорная стена H=${rwH} м`;
       results = [
@@ -815,7 +866,16 @@ export function DesignerChecksWorkspace({
               { key: 'tilt', label: 'Предельный крен i_u', value: parseNum(efsTilt) },
               { key: 'slim', label: 'Предельная осадка s_u', value: parseNum(efsSlim), unitId: 'mm' },
             ])
-        : [];
+        : computed.kind === 'seismic-sp14'
+          ? [
+              { key: 'seismicity', label: 'Сейсмичность площадки, баллы', value: computed.res.seismicityPoints },
+              { key: 'soil', label: 'Категория грунта по сейсмическим свойствам', value: SEISMIC_SOILS[computed.res.soilCategory].label },
+              { key: 'building', label: 'Тип здания', value: SEISMIC_BUILDINGS[computed.res.buildingType].label },
+              { key: 'floors', label: 'Число этажей', value: computed.res.floorCount },
+              { key: 'floorHeight', label: 'Высота этажа h, м', value: computed.res.floorHeightM, unitId: 'm' },
+              { key: 'floorWeight', label: 'Вес этажа Q, кН', value: computed.res.floorWeightKN, unitId: 'kN' },
+            ]
+          : [];
     return createFieldCalculationRecord({
       projectId: projId,
       moduleId: `designer-${computed.kind}`,
@@ -1109,11 +1169,115 @@ export function DesignerChecksWorkspace({
     );
   };
 
+  /** Схема здания с сейсмической нагрузкой по этажам и эпюры V, M по высоте. */
+  const renderSeismicDiagrams = () => {
+    if (!computed.ok || computed.kind !== 'seismic-sp14') return null;
+    const res = computed.res;
+    const num = (value: number, digits = 1) => (
+      Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
+    );
+    const floors = res.floors;
+    const totalH = Math.max(res.buildingHeightM, 1e-9);
+    const chartTop = 26;
+    const chartBottom = 236;
+    const heightPx = chartBottom - chartTop;
+    const yOf = (z: number) => chartBottom - (z / totalH) * heightPx;
+    const maxS = Math.max(...floors.map(f => f.seismicForceKN), 1e-9);
+    const maxV = Math.max(res.baseShearKN, ...floors.map(f => f.storyShearKN), 1e-9);
+    const maxM = Math.max(res.baseMomentKNM, ...floors.map(f => f.storyMomentKNM), 1e-9);
+
+    // Схема здания и стрелки S_k
+    const frameLeft = 24;
+    const frameRight = 96;
+    const arrowMax = 58;
+    const arrowTip = (f: typeof floors[number]) => frameRight + (f.seismicForceKN / maxS) * arrowMax;
+    const envelope = floors.map(f => `${arrowTip(f).toFixed(1)},${yOf(f.elevationM).toFixed(1)}`).join(' ');
+    const floorStep = Math.max(1, Math.ceil(res.floorCount / 24));
+    const floorLines = floors.filter(f => f.floor % floorStep === 0 || f.floor === res.floorCount);
+    const minForceKN = Math.min(...floors.map(f => f.seismicForceKN));
+    const maxForceKN = Math.max(...floors.map(f => f.seismicForceKN));
+
+    // Эпюры V (ступенчатая) и M (линейная) по высоте
+    const shearLeft = 26;
+    const shearRight = 160;
+    const momentLeft = 180;
+    const momentRight = 332;
+    const xShear = (v: number) => shearLeft + (v / maxV) * (shearRight - shearLeft);
+    const xMoment = (m: number) => momentLeft + (m / maxM) * (momentRight - momentLeft);
+    const shearPoints: string[] = [`${xShear(floors[0].storyShearKN).toFixed(1)},${chartBottom}`];
+    floors.forEach((f, idx) => {
+      const y = yOf(f.elevationM).toFixed(1);
+      shearPoints.push(`${xShear(f.storyShearKN).toFixed(1)},${y}`);
+      const nextShear = idx + 1 < floors.length ? floors[idx + 1].storyShearKN : 0;
+      shearPoints.push(`${xShear(nextShear).toFixed(1)},${y}`);
+    });
+    const momentPoints: string[] = [`${xMoment(res.baseMomentKNM).toFixed(1)},${chartBottom}`];
+    floors.forEach(f => {
+      momentPoints.push(`${xMoment(f.storyMomentKNM).toFixed(1)},${yOf(f.elevationM).toFixed(1)}`);
+    });
+
+    return (
+      <>
+        <div className="structural-diagram-card" style={{ marginTop: 10 }}>
+          <div className="structural-diagram-bar">
+            <span>Схема здания {res.floorCount} эт. · H = {num(res.buildingHeightM, 1)} м · нагрузка по этажам S_k, кН</span>
+            <span className="status-pill">{res.seismicityPoints} баллов · грунт {res.soilCategory}</span>
+          </div>
+          <svg viewBox="0 0 340 300" className="structural-svg" style={{ maxHeight: 300 }} role="img" aria-label="Схема здания и распределение сейсмической нагрузки по высоте">
+            <text x={2} y={14} fontSize="9.5" fontWeight={600} fill="#f97316">Сейсмическая нагрузка S_k, кН · max {num(maxS)} кН (этаж {res.floorCount})</text>
+            <rect x={frameLeft} y={chartTop} width={frameRight - frameLeft} height={heightPx} fill="rgba(56,189,248,0.08)" stroke="#38bdf8" strokeWidth={1.4} rx={2} />
+            {floorLines.map(f => (
+              <line key={f.floor} x1={frameLeft} y1={yOf(f.elevationM)} x2={frameRight} y2={yOf(f.elevationM)} stroke="#475569" strokeWidth={0.8} />
+            ))}
+            {floors.map(f => {
+              const y = yOf(f.elevationM);
+              const tip = arrowTip(f);
+              return (
+                <g key={f.floor}>
+                  <line x1={frameRight} y1={y} x2={tip} y2={y} stroke="#f97316" strokeWidth={1.4} />
+                  <polygon points={`${tip.toFixed(1)},${y.toFixed(1)} ${(tip - 4).toFixed(1)},${(y - 2.4).toFixed(1)} ${(tip - 4).toFixed(1)},${(y + 2.4).toFixed(1)}`} fill="#f97316" />
+                </g>
+              );
+            })}
+            <polyline points={envelope} fill="none" stroke="#f97316" strokeDasharray="3 3" strokeWidth={0.9} />
+            <text x={frameLeft} y={chartTop - 6} fontSize="8" fill="#94a3b8">H = {num(res.buildingHeightM, 1)} м</text>
+            <text x={frameLeft} y={chartBottom + 12} fontSize="8" fill="#94a3b8">0</text>
+            <text x={frameRight + arrowMax} y={chartBottom + 12} fontSize="8" textAnchor="end" fill="#94a3b8">S₁ = {num(minForceKN)} кН · S{res.floorCount} = {num(maxForceKN)} кН</text>
+            <text x={2} y={270} fontSize="8.5" fill="#94a3b8">φ_k = k/n; η_k = 3k/(2n+1); S_k = K·S·β·K_ψ·η_k·Q · первый тон</text>
+            <text x={2} y={284} fontSize="8.5" fill="#94a3b8">Q = {num(res.floorWeightKN, 0)} кН/эт · ΣS_k = V₀ = {num(res.baseShearKN, 1)} кН</text>
+          </svg>
+        </div>
+        <div className="structural-diagram-card" style={{ marginTop: 10 }}>
+          <div className="structural-diagram-bar">
+            <span>Эпюры V(y) и M(y) по высоте · V₀ = {num(res.baseShearKN, 1)} кН · M₀ = {num(res.baseMomentKNM, 0)} кН·м</span>
+          </div>
+          <svg viewBox="0 0 340 300" className="structural-svg" style={{ maxHeight: 300 }} role="img" aria-label="Эпюры поперечной силы и момента по высоте здания">
+            <text x={2} y={14} fontSize="9.5" fontWeight={600} fill="#38bdf8">Поперечная сила V, кН · max {num(maxV, 1)}</text>
+            <text x={momentLeft - 6} y={14} fontSize="9.5" fontWeight={600} fill="#f97316">Момент M, кН·м · max {num(maxM, 0)}</text>
+            <line x1={shearLeft} y1={chartTop} x2={shearLeft} y2={chartBottom} stroke="#475569" strokeWidth={0.9} />
+            <line x1={momentLeft} y1={chartTop} x2={momentLeft} y2={chartBottom} stroke="#475569" strokeWidth={0.9} />
+            {floorLines.map(f => (
+              <line key={`grid-${f.floor}`} x1={shearLeft} y1={yOf(f.elevationM)} x2={momentRight} y2={yOf(f.elevationM)} stroke="#1e293b" strokeWidth={0.6} />
+            ))}
+            <polyline points={shearPoints.join(' ')} fill="none" stroke="#38bdf8" strokeWidth={1.8} />
+            <polyline points={momentPoints.join(' ')} fill="none" stroke="#f97316" strokeWidth={1.8} />
+            <text x={shearLeft} y={chartBottom + 12} fontSize="8" fill="#94a3b8">0</text>
+            <text x={shearLeft} y={chartTop - 6} fontSize="8" fill="#94a3b8">H = {num(res.buildingHeightM, 1)} м</text>
+            <text x={momentLeft} y={chartBottom + 12} fontSize="8" fill="#94a3b8">0</text>
+            <text x={momentRight} y={chartBottom + 12} fontSize="8" textAnchor="end" fill="#94a3b8">N_расч = N_пост ± 0,5·V_k</text>
+            <text x={2} y={270} fontSize="8.5" fill="#94a3b8">V_k = Σ S_j (j ≥ k); M_k = Σ S_j·(z_j − z_k) (j &gt; k); N_пост,k = Q·(n − k + 1)</text>
+            <text x={2} y={284} fontSize="8.5" fill="#94a3b8">Проверка сечений — СП 63 (ЖБ), СП 15 (кладка), СП 16 (сталь) с усилиями из таблицы</text>
+          </svg>
+        </div>
+      </>
+    );
+  };
+
   return (
     <section className="surface-card settings-section" style={{ marginTop: 18 }}>
       <div className="card-title">
         <div>
-          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15 / СП 2.13130</span>
+          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15 / СП 2.13130 / СП 14</span>
           <h3>Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника</h3>
           <p className="muted-copy">Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.</p>
         </div>
@@ -1140,6 +1304,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
         <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
         <button className={`field-tab-btn ${mod === 'elastic-foundation' ? 'active' : ''}`} onClick={() => setMod('elastic-foundation')}>СП 22 · Упругое основание</button>
+        <button className={`field-tab-btn ${mod === 'seismic-sp14' ? 'active' : ''}`} onClick={() => setMod('seismic-sp14')}>СП 14 · Сейсмика</button>
       </div>
 
       {supportsLoadLinking && (
@@ -1887,6 +2052,68 @@ export function DesignerChecksWorkspace({
             </div>
           )}
           {renderElasticFoundationDiagrams()}
+        </>
+      )}
+
+      {mod === 'seismic-sp14' && (
+        <>
+          <div className="form-grid">
+            <label>Сейсмичность площадки, баллы
+              <select value={seisPoints} onChange={e => setSeisPoints(Number(e.target.value) as SeismicityPoints)}>
+                <option value={7}>7 баллов (K = 0,10; a ≈ 1 м/с²)</option>
+                <option value={8}>8 баллов (K = 0,20; a ≈ 2 м/с²)</option>
+                <option value={9}>9 баллов (K = 0,40; a ≈ 4 м/с²)</option>
+              </select>
+            </label>
+            <label>Грунт по сейсмическим свойствам
+              <select value={seisSoil} onChange={e => setSeisSoil(e.target.value as SeismicSoilCategory)}>
+                {(Object.keys(SEISMIC_SOILS) as SeismicSoilCategory[]).map(id => (
+                  <option key={id} value={id}>{SEISMIC_SOILS[id].label} · S = {SEISMIC_SOILS[id].coefficientS.toFixed(1)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Тип здания
+              <select value={seisBuilding} onChange={e => setSeisBuilding(e.target.value as SeismicBuildingType)}>
+                {(Object.keys(SEISMIC_BUILDINGS) as SeismicBuildingType[]).map(id => (
+                  <option key={id} value={id}>{SEISMIC_BUILDINGS[id].label} · K_ψ = {SEISMIC_BUILDINGS[id].kPsi.toFixed(1)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Число этажей n<input inputMode="numeric" value={seisFloors} onChange={e => setSeisFloors(e.target.value)} /></label>
+            <label>Высота этажа h, м<input inputMode="decimal" value={seisFloorH} onChange={e => setSeisFloorH(e.target.value)} /></label>
+            <label>Вес одного этажа Q, кН<input inputMode="decimal" value={seisFloorWeight} onChange={e => setSeisFloorWeight(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'seismic-sp14' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Период основного тона T₁</span><b>{fmt(computed.res.periodS, 2)} с</b><small>{SEISMIC_BUILDINGS[computed.res.buildingType].label} · c_T = {SEISMIC_BUILDINGS[computed.res.buildingType].periodPerFloorS} с/этаж</small></div>
+                <div className="metric-card"><span>Коэффициенты K · S · β · K_ψ</span><b>{fmt(computed.res.coefficientK, 2)} · {fmt(computed.res.coefficientS, 1)} · {fmt(computed.res.beta, 3)} · {fmt(computed.res.kPsi, 1)}</b><small>{computed.res.seismicityPoints} баллов · грунт {computed.res.soilCategory} · β при T₁ = {fmt(computed.res.periodS, 2)} с</small></div>
+                <div className="metric-card"><span>Сейсмическая нагрузка в основании V₀</span><b>{fmt(computed.res.baseShearKN, 1)} кН</b><small>M₀ = {fmt(computed.res.baseMomentKNM, 0)} кН·м · эффект. вес {fmt(computed.res.effectiveWeightKN, 0)} кН ({fmt((computed.res.effectiveWeightKN / computed.res.totalWeightKN) * 100, 0)} % от веса здания)</small></div>
+                <div className="metric-card"><span>Нагрузка верхнего этажа S{computed.res.floorCount}</span><b>{fmt(computed.res.maxFloorForceKN, 1)} кН</b><small>S₁ = {fmt(computed.res.minFloorForceKN, 1)} кН · Σ S_k = {fmt(computed.res.baseShearKN, 1)} кН</small></div>
+                <div className="metric-card"><span>Сочетание с постоянной нагрузкой</span><b>N_пост = {fmt(computed.res.totalWeightKN, 0)} кН</b><small>0,5·V₀ = {fmt(computed.res.verticalSeismicBaseKN, 1)} кН · N_расч в основании = {fmt(computed.res.floors[0].designAxialMaxKN, 1)} / {fmt(computed.res.floors[0].designAxialMinKN, 1)} кН</small></div>
+                <div className="metric-card"><span>Габариты и вес здания</span><b>H = {fmt(computed.res.buildingHeightM, 1)} м · {computed.res.floorCount} эт.</b><small>Q = {fmt(computed.res.floorWeightKN, 0)} кН/этаж · полный вес {fmt(computed.res.totalWeightKN, 0)} кН</small></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th>Этаж</th><th>Отм., м</th><th>S_k, кН</th><th>V_k, кН</th><th>M_k, кН·м</th><th>N_пост, кН</th><th>N_расч max / min, кН</th></tr></thead>
+                  <tbody>
+                    {computed.res.floors.slice().reverse().map(f => (
+                      <tr key={f.floor}>
+                        <td>{f.floor}</td>
+                        <td>{fmt(f.elevationM, 1)}</td>
+                        <td>{fmt(f.seismicForceKN, 1)}</td>
+                        <td>{fmt(f.storyShearKN, 1)}</td>
+                        <td>{fmt(f.storyMomentKNM, 1)}</td>
+                        <td>{fmt(f.permanentAxialKN, 0)}</td>
+                        <td>{fmt(f.designAxialMaxKN, 1)} / {fmt(f.designAxialMinKN, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {renderSeismicDiagrams()}
+            </>
+          )}
         </>
       )}
 
