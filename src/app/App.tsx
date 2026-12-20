@@ -14,6 +14,8 @@ import { createBackup, readBackup } from '../infrastructure/backup/backupService
 import { exportProjectPackage, mergeProjectPackage } from '../infrastructure/backup/projectExchange';
 import { P2pSyncPanel } from './P2pSyncPanel';
 import { ErrorBoundary } from './ErrorBoundary';
+import { useHashRoute } from './navigation/hashRoute';
+import { AppNavProvider } from './navigation/AppNav';
 import { SiteTodayHub } from './field/SiteTodayHub';
 import { HelpGuideModal } from './HelpGuideModal';
 import {
@@ -332,7 +334,8 @@ function SettingToggle({ title, description, value, onChange }: { title: string;
 
 export function App() {
   const [workspace, setWorkspace] = useState<Workspace>('constructor');
-  const [page, setPage] = useState<Page>('overview');
+  const { route, go, back } = useHashRoute('overview');
+  const page: Page = (route.page in pageMeta ? route.page : 'overview') as Page;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -415,11 +418,14 @@ export function App() {
   useEffect(() => {
     const handler = (event: Event) => {
       const target = (event as CustomEvent<Page>).detail;
-      if (target in pageMeta) setPage(target);
+      if (target in pageMeta) go(target);
     };
     window.addEventListener('eo:navigate', handler);
     return () => window.removeEventListener('eo:navigate', handler);
-  }, []);
+  }, [go]);
+  useEffect(() => {
+    if (!(route.page in pageMeta)) go('overview');
+  }, [route.page, go]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -442,8 +448,8 @@ export function App() {
     setToast(message);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   };
-  const navigate = (next: Page) => { setPage(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); setQuery(''); };
-  const demoAction = () => setPage('projects');
+  const navigate = (next: Page) => { go(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); setQuery(''); };
+  const demoAction = () => go('projects');
 
   const saveRegistry = async (restored: Awaited<ReturnType<typeof readBackup>>) => {
     await database.transaction('rw', [database.projects, database.objects, database.buildings, database.levels, database.elements, database.calculations, database.calculationRevisions, database.normDocuments, database.normProfiles, database.geometryModels, database.geometryRevisions, database.drawings2D, database.drawingRevisions, database.sectionModels, database.sectionRevisions, database.materials, database.solidModels, database.solidRevisions, database.loadCases, database.loadActions, database.loadCaseRevisions, database.loadActionRevisions, database.loadCombinations, database.loadCombinationRevisions, database.structuralModels, database.structuralModelRevisions, database.structuralLoadAssignments, database.structuralLoadAssignmentRevisions, database.ptoWorkItems, database.fieldInspections, database.fieldAttachments, database.concretePourLogs, database.workAcceptances, database.materialBatches, database.geodeticMeasurements, database.executiveActs, database.projectParticipants, database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups, database.ttkTemplates, database.kokkInspections], async () => {
@@ -520,6 +526,7 @@ export function App() {
   const storageUsageText = storageEstimate?.usage !== undefined ? formatBytesMb(storageEstimate.usage) : 'Локально';
 
   return (
+    <AppNavProvider value={{ page, screen: route.screen, go, back }}>
     <div className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
@@ -530,11 +537,11 @@ export function App() {
         <div className="workspace-switch">
           <span className="workspace-icon"><WorkspaceIcon size={18} /></span>
           <div><small>РАБОЧЕЕ ПРОСТРАНСТВО</small><b>{workspaceInfo[workspace].label}</b></div>
-          <button className="icon-button" aria-label="Сменить рабочее пространство" onClick={() => { setWorkspace(workspace === 'constructor' ? 'pto' : 'constructor'); setPage('overview'); }}><ChevronDown size={17} /></button>
+          <button className="icon-button" aria-label="Сменить рабочее пространство" onClick={() => { setWorkspace(workspace === 'constructor' ? 'pto' : 'constructor'); go('overview'); }}><ChevronDown size={17} /></button>
         </div>
         <div className="workspace-options">
-          <button className={workspace === 'constructor' ? 'chosen' : ''} onClick={() => { setWorkspace('constructor'); setPage('overview'); }}><DraftingCompass size={16} /> Конструктор {workspace === 'constructor' && <Check size={14} />}</button>
-          <button className={workspace === 'pto' ? 'chosen' : ''} onClick={() => { setWorkspace('pto'); setPage('overview'); }}><ClipboardList size={16} /> ПТО {workspace === 'pto' && <Check size={14} />}</button>
+          <button className={workspace === 'constructor' ? 'chosen' : ''} onClick={() => { setWorkspace('constructor'); go('overview'); }}><DraftingCompass size={16} /> Конструктор {workspace === 'constructor' && <Check size={14} />}</button>
+          <button className={workspace === 'pto' ? 'chosen' : ''} onClick={() => { setWorkspace('pto'); go('overview'); }}><ClipboardList size={16} /> ПТО {workspace === 'pto' && <Check size={14} />}</button>
         </div>
         <div className="nav-tools">
           <button onClick={() => setSearchOpen(v => !v)}><Search size={16} /> Быстрый поиск <kbd>⌘ K</kbd></button>
@@ -675,5 +682,6 @@ export function App() {
 
       {toast && <div className="toast" role="status"><span><Check size={16} /></span>{toast}<button aria-label="Закрыть" onClick={() => setToast('')}><X size={15} /></button></div>}
     </div>
+    </AppNavProvider>
   );
 }

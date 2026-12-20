@@ -36,8 +36,27 @@ import { createFieldCalculationRecord } from '../../core/field/calculationSnapsh
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { useAppNav } from '../navigation/AppNav';
+import { ScreenHeader } from '../navigation/ScreenHeader';
 
 type FieldTab = 'rebar-sub' | 'rebar-lap' | 'rebar-pro' | 'concrete' | 'formwork' | 'earth' | 'rigging' | 'survey' | 'sheet-nesting' | 'site-eng-pro' | 'norm-checks' | 'building-modules' | 'norms-field';
+
+/** Названия экранов для шапки с кнопкой возврата. */
+const FIELD_SCREEN_TITLES: Record<FieldTab, string> = {
+  'rebar-sub': 'Замена арматуры',
+  'rebar-lap': 'Анкеровка и нахлёст',
+  'rebar-pro': 'Арматура PRO (BBS)',
+  concrete: 'Бетон и миксеры',
+  formwork: 'Давление опалубки',
+  earth: 'Котлован и грунт',
+  rigging: 'Строповка и кран',
+  survey: 'Уклоны и допуски',
+  'sheet-nesting': '2D-раскрой листов',
+  'site-eng-pro': 'Шпунт, марши, ОВ и металл',
+  'norm-checks': 'Проверки СП 63/16/22',
+  'building-modules': 'Строймодули и СП 50',
+  'norms-field': 'Нормы, ПНСВ и нивелир',
+};
 
 const parseNum = (raw: string): number => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (value: number, digits = 2) =>
@@ -56,7 +75,11 @@ export function FieldCalculatorsWorkspace({
   onNotify: (message: string) => void;
   onCalculationSaved?: () => void;
 }) {
-  const [tab, setTab] = useState<FieldTab>('rebar-sub');
+  const nav = useAppNav();
+  const screen = (nav.screen ?? '') as FieldTab | '';
+  // На хабе раздела ни один калькулятор не открыт: экран выбирается карточкой.
+  const tab: FieldTab | '' = screen;
+  const setTab = (next: FieldTab) => nav.go('field', next);
   const [siteEngInitialSub, setSiteEngInitialSub] = useState<'sheet-pile' | 'metal-mass'>('sheet-pile');
   const [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || '');
   const [elementId, setElementId] = useState('');
@@ -136,6 +159,7 @@ export function FieldCalculatorsWorkspace({
 
   const computed = useMemo(() => {
     try {
+      if (!tab) return { ok: false as const, error: 'Выберите расчёт в разделе «Полевые расчёты».' };
       if (tab === 'rebar-sub') {
         if (subMode === 'spacing') {
           const res = calculateRebarSpacingSubstitution({
@@ -411,43 +435,44 @@ export function FieldCalculatorsWorkspace({
     else if (outcome === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
   };
 
-  const tabButton = (id: FieldTab, label: string, Icon: typeof HardHat) => (
-    <button
-      key={id}
-      className={`field-tab-btn ${tab === id ? 'active' : ''}`}
-      onClick={() => setTab(id)}
-    >
-      <Icon size={16} /> <span>{label}</span>
-    </button>
+  const exportActionBar = (
+    <div className="section-actions">
+      <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', false)}>
+        <FileText size={15} /> Word
+      </button>
+      <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('xlsx', false)}>
+        <FileSpreadsheet size={15} /> Excel
+      </button>
+      <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', true)}>
+        <Send size={15} /> На ноутбук
+      </button>
+      <button className="primary-button" disabled={saving || !computed.ok} onClick={() => void saveToCalculations()}>
+        <Save size={16} /> {saving ? 'Сохранение…' : 'Сохранить в проект'}
+      </button>
+    </div>
   );
 
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <div className="breadcrumb">Стройплощадка · Конструктор / ПТО</div>
-          <h1>Полевые расчёты</h1>
-          <p>Быстрые инженерные расчёты без обязательной привязки к структуре проекта — с возможностью фиксации снимка.</p>
-        </div>
-        {tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && (
-          <div className="section-actions">
-            <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', false)}>
-              <FileText size={15} /> Word
-            </button>
-            <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('xlsx', false)}>
-              <FileSpreadsheet size={15} /> Excel
-            </button>
-            <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', true)}>
-              <Send size={15} /> На ноутбук
-            </button>
-            <button className="primary-button" disabled={saving || !computed.ok} onClick={() => void saveToCalculations()}>
-              <Save size={16} /> {saving ? 'Сохранение…' : 'Сохранить в проект'}
-            </button>
+      {tab ? (
+        <ScreenHeader
+          kicker="Стройплощадка · Конструктор / ПТО"
+          title={FIELD_SCREEN_TITLES[tab]}
+          onBack={() => nav.back()}
+        />
+      ) : (
+        <div className="page-heading">
+          <div>
+            <div className="breadcrumb">Стройплощадка · Конструктор / ПТО</div>
+            <h1>Полевые расчёты</h1>
+            <p>Быстрые инженерные расчёты без обязательной привязки к структуре проекта — с возможностью фиксации снимка.</p>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {projects.length > 0 && (
+      {tab && tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && exportActionBar}
+
+      {tab && projects.length > 0 && (
         <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
           <div className="form-grid">
             <label>
@@ -467,18 +492,21 @@ export function FieldCalculatorsWorkspace({
         </section>
       )}
 
+      {!tab && (
+      <>
       <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
         <div className="card-title">
           <div>
             <span className="kicker">БЫСТРЫЙ ДОСТУП НА ПЛОЩАДКЕ</span>
             <h3>Быстрые расчёты</h3>
-            <p className="muted-copy">Один тап — и нужный калькулятор открыт. Без прокрутки по всем вкладкам.</p>
+            <p className="muted-copy">Один тап — и нужный калькулятор открыт. Возврат — кнопкой «Назад» в шапке экрана.</p>
           </div>
         </div>
         <div className="quick-grid">
           {([
             { id: 'rebar-sub', title: 'Замена арматуры', detail: 'Равнопрочная замена Ø и шага/числа', Icon: Layers },
             { id: 'rebar-lap', title: 'Анкеровка и нахлёст', detail: 'СП 63 · длина анкеровки и перепуска', Icon: Anchor },
+            { id: 'rebar-pro', title: 'Арматура PRO (BBS)', detail: 'Спецификация, раскрой и отходы', Icon: Scissors },
             { id: 'concrete', title: 'Бетон и миксеры', detail: 'Объём, потери, рейсы миксера', Icon: Boxes },
             { id: 'formwork', title: 'Давление опалубки', detail: 'Скорость заливки и стяжные винты', Icon: HardHat },
             { id: 'earth', title: 'Котлован и грунт', detail: 'Объём выемки, вывоз, засыпка', Icon: Shovel },
@@ -487,6 +515,8 @@ export function FieldCalculatorsWorkspace({
             { id: 'sheet-nesting', title: '2D-раскрой листов', detail: 'Фанера, профлист, ГКЛ — КИМ и карта', Icon: Grid },
             { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, термовкладыши', Icon: Boxes },
             { id: 'site-eng-pro', title: 'Калькулятор металла', detail: 'Массы проката/арматуры, раскрой, цены → ВОР', Icon: Weight, sub: 'metal-mass' },
+            { id: 'norm-checks', title: 'Проверки СП 63/16/22', detail: 'Колонны, плиты, фундаменты и пакетный режим', Icon: Shield },
+            { id: 'norms-field', title: 'Нормы, ПНСВ и нивелир', detail: 'Расход материалов, прогрев и отметки', Icon: HardHat },
           ] as const).map(({ id, title, detail, Icon, ...rest }) => (
             <button
               key={id}
@@ -535,22 +565,8 @@ export function FieldCalculatorsWorkspace({
           ))}
         </div>
       </section>
-
-      <div className="field-tab-bar" role="tablist">
-        {tabButton('rebar-sub', 'Замена арматуры', Layers)}
-        {tabButton('rebar-lap', 'Анкеровка / нахлёст', Anchor)}
-        {tabButton('rebar-pro', 'Арматура PRO (BBS)', Scissors)}
-        {tabButton('concrete', 'Бетон и миксеры', Boxes)}
-        {tabButton('formwork', 'Давление опалубки', HardHat)}
-        {tabButton('earth', 'Котлован и грунт', Shovel)}
-        {tabButton('rigging', 'Строповка и кран', Weight)}
-        {tabButton('survey', 'Уклоны и допуски', Compass)}
-        {tabButton('sheet-nesting', '2D-раскрой листов', Grid)}
-        {tabButton('site-eng-pro', 'Шпунт / Марши / ОВ / Металл', Shield)}
-        {tabButton('norm-checks', 'Проверки СП 63/16/22', Layers)}
-        {tabButton('building-modules', 'Строймодули / СП 50', Boxes)}
-        {tabButton('norms-field', 'Нормы / ПНСВ / Нивелир', HardHat)}
-      </div>
+      </>
+      )}
 
       {tab === 'norm-checks' ? (
         <NormChecksWorkspace
@@ -596,7 +612,7 @@ export function FieldCalculatorsWorkspace({
           onNotify={onNotify}
           onCalculationSaved={onCalculationSaved}
         />
-      ) : (
+      ) : tab ? (
       <section className="surface-card settings-section">
         {tab === 'rebar-sub' && (
           <>
@@ -810,7 +826,7 @@ export function FieldCalculatorsWorkspace({
           )}
         </div>
       </section>
-      )}
+      ) : null}
     </>
   );
 }

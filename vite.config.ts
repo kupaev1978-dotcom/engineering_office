@@ -2,10 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// ВАЖНО: имя папки, в которой сайт лежит на GitHub Pages.
-// По умолчанию /engineering_office/, но можно переопределить через VITE_BASE (например, "/" для корня домена).
+// ВАЖНО: база сборки. По умолчанию "/" — так сайт работает в предпросмотре
+// и на отдельном домене. Для GitHub Pages деплой задаёт VITE_BASE=/engineering_office/.
 const envBase = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITE_BASE;
-const BASE = envBase || '/engineering_office/';
+const BASE = envBase || '/';
 
 export default defineConfig({
   // Эта строка говорит сборке: "все файлы ищи внутри /engineering_office/"

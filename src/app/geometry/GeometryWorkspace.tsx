@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calculator, Plus, Trash2, Ruler, History } from 'lucide-react';
+import { Calculator, ChevronRight, FileText, History, Layers, Plus, Ruler, Trash2 } from 'lucide-react';
 import type { ConstructionElement, Project } from '../../core/projects/model';
 import type { GeometryModel, GeometryParameters } from '../../core/geometry/model';
 import { createGeometryModel, reviseGeometryModel } from '../../core/geometry/operations';
@@ -10,6 +10,21 @@ import { SectionWorkspace } from './SectionWorkspace';
 import { SolidWorkspace } from './SolidWorkspace';
 import { GeometryElementSchedule } from './GeometryElementSchedule';
 import { TypicalNodesWorkspace } from './TypicalNodesWorkspace';
+import { useAppNav } from '../navigation/AppNav';
+import { ScreenHeader } from '../navigation/ScreenHeader';
+
+/** Экраны раздела «Геометрия PRO»: хаб с карточками вместо простыни из блоков. */
+const GEOMETRY_SCREENS = [
+  { id: 'drawing', title: 'Чертёж и ГОСТ', detail: '2D-редактор, слои, размеры, рамка и штамп', Icon: Ruler },
+  { id: 'pdf', title: 'Подложка PDF', detail: 'Загрузка плана, разметка и наложения', Icon: FileText },
+  { id: 'sections', title: 'Сечения', detail: 'Контуры, площадь, центр тяжести, ревизии', Icon: Layers },
+  { id: 'solids', title: '3D-тела', detail: 'Объёмы, массы, спецификация материалов', Icon: Calculator },
+  { id: 'nodes', title: 'Типовые узлы', detail: 'Опирание плиты, кровля, узел КМ, опалубка', Icon: Layers },
+  { id: 'models', title: 'Модели и ведомость', detail: 'Примитивы, библиотека моделей, сводка', Icon: Calculator },
+  { id: 'schedule', title: 'Ведомость по элементам', detail: 'Площади, объёмы и массы по конструкциям', Icon: FileText },
+] as const;
+
+type GeometryScreen = typeof GEOMETRY_SCREENS[number]['id'];
 
 const kinds = [
   { id: 'rectangle', label: 'Прямоугольник' },
@@ -25,6 +40,8 @@ const kinds = [
 type Kind = typeof kinds[number]['id'];
 
 export function GeometryWorkspace({ projects, elements, activeProjectId, onNotify }: { projects: Project[]; elements: ConstructionElement[]; activeProjectId?: string; onNotify: (message: string) => void }) {
+  const nav = useAppNav();
+  const screen = (nav.screen ?? '') as GeometryScreen | '';
   const [models, setModels] = useState<GeometryModel[]>([]), [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || ''), [name, setName] = useState(''), [kind, setKind] = useState<Kind>('rectangle');
   const [elementId, setElementId] = useState('');
   const [a, setA] = useState('4'), [b, setB] = useState('3'), [c, setC] = useState('2'), [editing, setEditing] = useState<string | null>(null), [busy, setBusy] = useState(false);
@@ -104,14 +121,40 @@ export function GeometryWorkspace({ projects, elements, activeProjectId, onNotif
   const showC = kind === 'rectangular-prism' || kind === 'triangle' || kind === 'trapezoid' || kind === 'opening-subtraction' || kind === 'section-prismoid';
 
   return <>
-    <div className="page-heading"><div><div className="breadcrumb">Конструктор / Инструменты</div><h1>Геометрия PRO</h1><p>Параметрические примитивы, треугольники/трапеции, вычитание проёмов, сечения и 3D-объёмы</p></div></div>
-    <DrawingEditor projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <PlanPdfOverlayViewer projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <SectionWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <SolidWorkspace projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <TypicalNodesWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <GeometryElementSchedule projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />
-    <div className="geometry-layout"><section className="surface-card geometry-form"><div className="card-title"><div><span className="kicker">ГЕОМЕТРИЧЕСКАЯ МОДЕЛЬ</span><h3>{editing ? 'Новая ревизия' : 'Создать модель'}</h3></div><Ruler size={19} /></div>
+    {screen ? (
+      <ScreenHeader
+        kicker="Конструктор · Геометрия"
+        title={GEOMETRY_SCREENS.find(s => s.id === screen)?.title ?? 'Геометрия PRO'}
+        subtitle={GEOMETRY_SCREENS.find(s => s.id === screen)?.detail}
+        onBack={() => nav.back()}
+      />
+    ) : (
+      <div className="page-heading"><div><div className="breadcrumb">Конструктор / Инструменты</div><h1>Геометрия PRO</h1><p>Параметрические примитивы, треугольники/трапеции, вычитание проёмов, сечения и 3D-объёмы</p></div></div>
+    )}
+
+    {!screen && (
+      <div className="quick-grid">
+        {GEOMETRY_SCREENS.map(card => (
+          <button key={card.id} type="button" className="quick-action" onClick={() => nav.go('geometry', card.id)}>
+            <span className="quick-icon"><card.Icon size={19} /></span>
+            <span>
+              <b>{card.title}</b>
+              <small>{card.detail}</small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        ))}
+      </div>
+    )}
+
+    {screen === 'drawing' && <DrawingEditor projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+    {screen === 'pdf' && <PlanPdfOverlayViewer projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+    {screen === 'sections' && <SectionWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+    {screen === 'solids' && <SolidWorkspace projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+    {screen === 'nodes' && <TypicalNodesWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+    {screen === 'schedule' && <GeometryElementSchedule projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} />}
+
+    {screen === 'models' && <div className="geometry-layout"><section className="surface-card geometry-form"><div className="card-title"><div><span className="kicker">ГЕОМЕТРИЧЕСКАЯ МОДЕЛЬ</span><h3>{editing ? 'Новая ревизия' : 'Создать модель'}</h3></div><Ruler size={19} /></div>
       <label className="field-label">Проект<select value={projectId} onChange={e => { setProjectId(e.target.value); setElementId(''); }}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <label className="field-label">Конструктивный элемент<select value={elementId} onChange={e => setElementId(e.target.value)}><option value="">Не привязан</option>{elements.filter(el => el.projectId === projectId).map(el => <option key={el.id} value={el.id}>{el.code} · {el.name}</option>)}</select></label>
       <label className="field-label">Название<input value={name} onChange={e => setName(e.target.value)} placeholder="Например, откос, плита с проёмом…" /></label>
@@ -124,5 +167,6 @@ export function GeometryWorkspace({ projects, elements, activeProjectId, onNotif
       <button className="primary-button" onClick={() => void save()} disabled={busy || !projects.length}><Plus size={16} />{busy ? 'Сохранение…' : editing ? 'Сохранить ревизию' : 'Добавить геометрию'}</button>
       {editing && <button className="secondary-button" onClick={() => { setEditing(null); setName(''); setElementId(''); }}>Отменить редактирование</button>}
       <p className="geometry-hint">Линейные размеры в м, площади в м², объём между сечениями по формуле призмы V = L·(A1+A2)/2.</p></section>
-      <section className="surface-card"><div className="card-title"><div><span className="kicker">ЛОКАЛЬНАЯ БИБЛИОТЕКА</span><h3>Сохранённые модели</h3></div><Calculator size={19} /></div>{models.length === 0 ? <div className="geometry-empty">{projects.length ? 'Здесь появятся созданные геометрические модели.' : 'Сначала создайте проект в разделе «Проекты и объекты».'}</div> : <div className="geometry-list">{models.map(m => <article className="geometry-item" key={m.id}><div className="geometry-item-head"><div><b>{m.name}</b><small>{projects.find(p => p.id === m.projectId)?.name ?? 'Проект не найден'} · {elements.find(e => e.id === m.elementId)?.code ?? 'Без элемента'} · ревизия {m.revision}</small></div><div className="geometry-actions"><button className="icon-button" title="Создать ревизию" onClick={() => edit(m)}><History size={16} /></button><button className="icon-button" title="Удалить" onClick={() => { if (window.confirm('Удалить модель и её историю ревизий?')) void geometryRepository.remove(m.id).then(refresh).then(() => onNotify('Модель удалена.')); }}><Trash2 size={16} /></button></div></div><div className="geometry-metrics">{m.metrics.lengthM !== undefined && <span>Длина: {m.metrics.lengthM.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м</span>}{m.metrics.perimeterM !== undefined && <span>Периметр: {m.metrics.perimeterM.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м</span>}{m.metrics.areaM2 !== undefined && <span>Площадь: {m.metrics.areaM2.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м²</span>}{m.metrics.volumeM3 !== undefined && <span>Объём: {m.metrics.volumeM3.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м³</span>}</div></article>)}</div>}</section></div></>;
+      <section className="surface-card"><div className="card-title"><div><span className="kicker">ЛОКАЛЬНАЯ БИБЛИОТЕКА</span><h3>Сохранённые модели</h3></div><Calculator size={19} /></div>{models.length === 0 ? <div className="geometry-empty">{projects.length ? 'Здесь появятся созданные геометрические модели.' : 'Сначала создайте проект в разделе «Проекты и объекты».'}</div> : <div className="geometry-list">{models.map(m => <article className="geometry-item" key={m.id}><div className="geometry-item-head"><div><b>{m.name}</b><small>{projects.find(p => p.id === m.projectId)?.name ?? 'Проект не найден'} · {elements.find(e => e.id === m.elementId)?.code ?? 'Без элемента'} · ревизия {m.revision}</small></div><div className="geometry-actions"><button className="icon-button" title="Создать ревизию" onClick={() => edit(m)}><History size={16} /></button><button className="icon-button" title="Удалить" onClick={() => { if (window.confirm('Удалить модель и её историю ревизий?')) void geometryRepository.remove(m.id).then(refresh).then(() => onNotify('Модель удалена.')); }}><Trash2 size={16} /></button></div></div><div className="geometry-metrics">{m.metrics.lengthM !== undefined && <span>Длина: {m.metrics.lengthM.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м</span>}{m.metrics.perimeterM !== undefined && <span>Периметр: {m.metrics.perimeterM.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м</span>}{m.metrics.areaM2 !== undefined && <span>Площадь: {m.metrics.areaM2.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м²</span>}{m.metrics.volumeM3 !== undefined && <span>Объём: {m.metrics.volumeM3.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} м³</span>}</div></article>)}</div>}</section></div>}
+  </>;
 }

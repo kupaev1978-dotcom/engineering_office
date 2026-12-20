@@ -65,8 +65,26 @@ import { ToleranceQuickCard } from '../field/ToleranceQuickCard';
 import { buildJvkMinstroyXml, buildOjrMinstroyXml } from '../../core/pto/minstroyXmlExport';
 import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
+import { useAppNav } from '../navigation/AppNav';
+import { ScreenHeader } from '../navigation/ScreenHeader';
 
 type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic';
+
+/** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
+const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
+  'ttk-kokk': { title: 'ТТК и КОКК', hint: 'Технологические карты и карты операционного контроля по захватам', Icon: ClipboardList },
+  vor: { title: 'ВОР и КС-6а', hint: 'Ведомость объёмов работ, приёмки и накопительная ведомость', Icon: ClipboardList },
+  'm29-warehouse': { title: 'Склад М-29 и заявка', hint: 'Баланс материалов, перерасход и заявка снабжению', Icon: PackageCheck },
+  'gost-2026': { title: 'Светофор ИД и АООК', hint: 'Комплектность исполнительной документации по элементам', Icon: CheckCircle2 },
+  'ks-gantt': { title: 'КС-2/3/6 и график', hint: 'Формы КС и календарный график производства работ', Icon: Calendar },
+  journal: { title: 'Замечания', hint: 'Замечания стройконтроля, фотофиксация и АОСР по записи', Icon: Camera },
+  curing: { title: 'Прогрев бетона', hint: 'Журнал заливки, температуры и выдержки бетона', Icon: Thermometer },
+  batches: { title: 'Входной контроль', hint: 'Партии материалов, паспорта и сертификаты', Icon: PackageCheck },
+  welding: { title: 'Журнал сварки', hint: 'Сварные соединения, ВИК/УЗК и исполнители', Icon: Flame },
+  geodetic: { title: 'Геодезия СП 70', hint: 'Исполнительная схема отклонений и допуски', Icon: Compass },
+};
+
 
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
 const uid = () => crypto.randomUUID();
@@ -87,16 +105,16 @@ export function DocumentsWorkspace({
   activeProjectId?: string;
   onNotify: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<DocTab>(() => {
-    try {
-      return window.localStorage.getItem('eo-doc-target-tab') === 'ttk-kokk' ? 'ttk-kokk' : 'acts';
-    } catch { return 'acts'; }
-  });
+  const nav = useAppNav();
+  const screen = (nav.screen ?? '') as DocTab | '';
+  // На хабе раздела ни одна панель не открыта: экран выбирается карточкой.
+  const tab: DocTab | '' = screen;
+  const setTab = (next: DocTab) => nav.go('documents', next);
 
-  // Читаем целевую вкладку при монтировании и слушаем событие перехода (если экран уже был открыт)
+  // Переход на конкретный экран по запросу из другого модуля («На объекте сегодня» и т.п.)
   useEffect(() => {
     const apply = (target: string | null | undefined) => {
-      if (target === 'ttk-kokk') setTab('ttk-kokk');
+      if (target === 'ttk-kokk') nav.go('documents', 'ttk-kokk');
     };
     try {
       const stored = window.localStorage.getItem('eo-doc-target-tab');
@@ -108,7 +126,7 @@ export function DocumentsWorkspace({
     const handler = (event: Event) => apply((event as CustomEvent<string>).detail);
     window.addEventListener('eo-doc-tab', handler);
     return () => window.removeEventListener('eo-doc-tab', handler);
-  }, []);
+  }, [nav.go]);
   const [projectId, setProjectId] = useState(activeProjectId || projects[0]?.id || '');
   const [passportElementId, setPassportElementId] = useState('');
   const [workItems, setWorkItems] = useState<WorkVolumeItem[]>([]);
@@ -652,21 +670,89 @@ export function DocumentsWorkspace({
     return { W, H, toSvg, vecScale };
   }, [geodeticPoints]);
 
+  const screenMeta = screen ? DOC_SCREEN_META[screen] : null;
+
+  const projectStrip = projects.length === 0 ? null : (
+    <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
+      <div className="form-grid">
+        <label>
+          Активный проект
+          <select value={projectId} onChange={e => setProjectId(e.target.value)}>
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <label>
+          Паспорт конструкции (сводка по элементу)
+          <div className="inline-fact-edit" style={{ width: '100%' }}>
+            <select value={passportElementId} onChange={e => setPassportElementId(e.target.value)} style={{ flex: 1 }}>
+              <option value="">— выберите элемент —</option>
+              {projectElements.map(el => <option key={el.id} value={el.id}>{el.code} · {el.name}</option>)}
+            </select>
+            <button className="secondary-button compact-button" disabled={!passportElementId} onClick={() => void printElementPassport()}>
+              <FileText size={14} /> Паспорт PDF
+            </button>
+          </div>
+        </label>
+      </div>
+    </section>
+  );
+
+  const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
+    { id: 'ttk-kokk', title: 'ТТК и КОКК', detail: `${kokkList.length} КОКК · карты и схемы`, Icon: ClipboardList },
+    { id: 'vor', title: 'ВОР и КС-6а', detail: `${workItems.length} позиций · приёмки`, Icon: ClipboardList },
+    { id: 'm29-warehouse', title: 'Склад М-29 и заявка', detail: 'Баланс материалов и дозаказ', Icon: PackageCheck },
+    { id: 'gost-2026', title: 'Светофор ИД и АООК', detail: 'Комплектность ИД по элементам', Icon: CheckCircle2 },
+    { id: 'ks-gantt', title: 'КС-2/3/6 и график', detail: 'Формы КС и график работ', Icon: Calendar },
+    { id: 'journal', title: 'Замечания', detail: `${inspections.length} записей · фото`, Icon: Camera },
+    { id: 'curing', title: 'Прогрев бетона', detail: `${pourLogs.length} заливок · температура`, Icon: Thermometer },
+    { id: 'batches', title: 'Входной контроль', detail: `${batches.length} партий · паспорта`, Icon: PackageCheck },
+    { id: 'welding', title: 'Журнал сварки', detail: `${weldingLogs.length} соединений`, Icon: Flame },
+    { id: 'geodetic', title: 'Геодезия СП 70', detail: `${geodeticPoints.length} точек · схема`, Icon: Compass },
+  ];
+
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <div className="breadcrumb">ПТО / Строительный контроль</div>
-          <h1>Документы, ВОР и полевой журнал</h1>
-          <p>Ведомость ВОР и приёмки КС-6а, входной контроль партий, геодезическая схема СП 70, прогрев бетона и бланки АОСР № 344/пр.</p>
+      {screenMeta ? (
+        <ScreenHeader
+          kicker="ПТО · Строительный контроль"
+          title={screenMeta.title}
+          subtitle={screenMeta.hint}
+          onBack={() => nav.back()}
+        />
+      ) : (
+        <div className="page-heading">
+          <div>
+            <div className="breadcrumb">ПТО · Строительный контроль</div>
+            <h1>Документы, ВОР и полевой журнал</h1>
+            <p>Ведомость ВОР и приёмки КС-6а, входной контроль партий, геодезическая схема СП 70, прогрев бетона и бланки АОСР № 344/пр.</p>
+          </div>
         </div>
-      </div>
+      )}
+
+      {!screenMeta && (
+        <>
+          {projectStrip}
+          <div className="quick-grid">
+            {docCards.map(card => (
+              <button key={card.id} type="button" className="quick-action" onClick={() => setTab(card.id)}>
+                <span className="quick-icon"><card.Icon size={19} /></span>
+                <span>
+                  <b>{card.title}</b>
+                  <small>{card.detail}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       {projects.length === 0 ? (
         <>
           <div className="info-banner" style={{ marginBottom: 12 }}>
-            <b>Проект ещё не создан.</b> Для ВОР, актов и карт КОКК создайте проект в разделе «Проекты и объекты». Библиотека ТТК ниже доступна уже сейчас — для просмотра.
+            <b>Проект ещё не создан.</b> Для ВОР, актов и карт КОКК создайте проект в разделе «Проекты и объекты». Библиотека ТТК доступна уже сейчас — для просмотра.
           </div>
+          {screen === 'ttk-kokk' && (
           <TtkKokkPanel
             project={undefined}
             elements={[]}
@@ -680,45 +766,11 @@ export function DocumentsWorkspace({
             onNotify={onNotify}
             onChanged={refresh}
           />
+          )}
         </>
       ) : (
         <>
-          <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
-            <div className="form-grid">
-              <label>
-                Активный проект
-                <select value={projectId} onChange={e => setProjectId(e.target.value)}>
-                  {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </label>
-              <label>
-                Паспорт конструкции (сводка по элементу)
-                <div className="inline-fact-edit" style={{ width: '100%' }}>
-                  <select value={passportElementId} onChange={e => setPassportElementId(e.target.value)} style={{ flex: 1 }}>
-                    <option value="">— выберите элемент —</option>
-                    {projectElements.map(el => <option key={el.id} value={el.id}>{el.code} · {el.name}</option>)}
-                  </select>
-                  <button className="secondary-button compact-button" disabled={!passportElementId} onClick={() => void printElementPassport()}>
-                    <FileText size={14} /> Паспорт PDF
-                  </button>
-                </div>
-              </label>
-            </div>
-          </section>
-
-          <div className="field-tab-bar" role="tablist">
-            <button className={`field-tab-btn ${tab === 'acts' ? 'active' : ''}`} onClick={() => setTab('acts')}><FileText size={16} /> <span>Акты АОСР (СП / РД)</span></button>
-            <button className={`field-tab-btn ${tab === 'ttk-kokk' ? 'active' : ''}`} onClick={() => setTab('ttk-kokk')}><ClipboardList size={16} /> <span>ТТК и КОКК ({kokkList.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'vor' ? 'active' : ''}`} onClick={() => setTab('vor')}><ClipboardList size={16} /> <span>ВОР и КС-6а ({workItems.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'm29-warehouse' ? 'active' : ''}`} onClick={() => setTab('m29-warehouse')}><PackageCheck size={16} /> <span>Склад М-29 и Заявка</span></button>
-            <button className={`field-tab-btn ${tab === 'gost-2026' ? 'active' : ''}`} onClick={() => setTab('gost-2026')}><CheckCircle2 size={16} /> <span>Светофор ИД / АООК</span></button>
-            <button className={`field-tab-btn ${tab === 'ks-gantt' ? 'active' : ''}`} onClick={() => setTab('ks-gantt')}><Calendar size={16} /> <span>КС-2/3/6 и График</span></button>
-            <button className={`field-tab-btn ${tab === 'journal' ? 'active' : ''}`} onClick={() => setTab('journal')}><Camera size={16} /> <span>Замечания ({inspections.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'curing' ? 'active' : ''}`} onClick={() => setTab('curing')}><Thermometer size={16} /> <span>Прогрев бетона ({pourLogs.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'batches' ? 'active' : ''}`} onClick={() => setTab('batches')}><PackageCheck size={16} /> <span>Входной контроль ({batches.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'welding' ? 'active' : ''}`} onClick={() => setTab('welding')}><Flame size={16} /> <span>Журнал сварки ({weldingLogs.length})</span></button>
-            <button className={`field-tab-btn ${tab === 'geodetic' ? 'active' : ''}`} onClick={() => setTab('geodetic')}><Compass size={16} /> <span>Геодезия СП 70 ({geodeticPoints.length})</span></button>
-          </div>
+          {screenMeta && projectStrip}
 
           {tab === 'ttk-kokk' && (
             <TtkKokkPanel

@@ -29,6 +29,8 @@ jobs:
 
       - name: Build production bundle (dist)
         run: npm run build
+        env:
+          VITE_BASE: /engineering_office/
 
       - uses: actions/configure-pages@v5
 
