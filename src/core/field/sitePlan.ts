@@ -1,4 +1,7 @@
 import type { CalculationStep } from '../calculations/model';
+import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
+import { evaluateGanttSchedule } from '../pto/formsKsAndSchedule';
+import type { WorkScheduleTask } from '../pto/model';
 
 /** Вид потребителя электроэнергии на стройплощадке. */
 export type SitePowerKind = 'power' | 'technological' | 'lighting';
@@ -349,4 +352,419 @@ export function calculateSiteWaterDemand(args: {
     warnings,
     steps,
   };
+}
+
+
+// ---------------- Складские площадки ----------------
+
+export interface SiteWarehouseRowInput {
+  id: string;
+  name: string;
+  /** Общая потребность (объём материала) на период работ, ед. */
+  totalQuantity: number;
+  /** Продолжительность периода потребления, дни. */
+  totalDays: number;
+  /** Срок хранения запаса на складе, дни. */
+  storageDays: number;
+  /** Норма хранения на 1 м² площади склада, ед./м². */
+  normPerM2: number;
+  /** Коэффициент использования площади склада (0…1). */
+  usageFactor: number;
+}
+
+export interface SiteWarehouseRowResult {
+  id: string;
+  name: string;
+  stockQty: number;
+  normPerM2: number;
+  usageFactor: number;
+  usefulM2: number;
+  totalM2: number;
+}
+
+export interface SiteWarehouseResult {
+  rows: SiteWarehouseRowResult[];
+  totalStock: number;
+  totalUsefulM2: number;
+  totalAreaM2: number;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/**
+ * Площади складов: запас на срок Q_зап = Q_общ·T_хр/T_раб, полезная площадь
+ * S_пол = Q_зап/q_норм и общая площадь S_общ = S_пол/k_исп.
+ */
+export function calculateSiteWarehouseAreas(args: {
+  rows: readonly SiteWarehouseRowInput[];
+}): SiteWarehouseResult {
+  if (args.rows.length === 0) throw new RangeError('Добавьте хотя бы одну позицию склада.');
+
+  const warnings: string[] = [];
+  const rows: SiteWarehouseRowResult[] = args.rows.map(r => {
+    const name = r.name.trim() || 'Материал';
+    if (!Number.isFinite(r.totalQuantity) || r.totalQuantity <= 0) {
+      throw new RangeError(`«${name}»: общая потребность должна быть больше нуля.`);
+    }
+    if (!Number.isFinite(r.totalDays) || r.totalDays <= 0) {
+      throw new RangeError(`«${name}»: продолжительность работ должна быть больше нуля.`);
+    }
+    if (!Number.isFinite(r.storageDays) || r.storageDays <= 0) {
+      throw new RangeError(`«${name}»: срок хранения должен быть больше нуля.`);
+    }
+    if (!Number.isFinite(r.normPerM2) || r.normPerM2 <= 0) {
+      throw new RangeError(`«${name}»: норма хранения на 1 м² должна быть больше нуля.`);
+    }
+    if (!Number.isFinite(r.usageFactor) || r.usageFactor <= 0 || r.usageFactor > 1) {
+      throw new RangeError(`«${name}»: коэффициент использования площади должен быть в пределах 0…1.`);
+    }
+    if (r.storageDays > r.totalDays) {
+      warnings.push(`«${name}»: срок хранения ${num(r.storageDays, 0)} дн. больше периода работ ${num(r.totalDays, 0)} дн. — запас принят равным общей потребности.`);
+    }
+    const stockQty = r.totalQuantity * Math.min(1, r.storageDays / r.totalDays);
+    const usefulM2 = stockQty / r.normPerM2;
+    const totalM2 = usefulM2 / r.usageFactor;
+    return { id: r.id, name, stockQty, normPerM2: r.normPerM2, usageFactor: r.usageFactor, usefulM2, totalM2 };
+  });
+
+  const totalStock = rows.reduce((sum, r) => sum + r.stockQty, 0);
+  const totalUsefulM2 = rows.reduce((sum, r) => sum + r.usefulM2, 0);
+  const totalAreaM2 = rows.reduce((sum, r) => sum + r.totalM2, 0);
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Запас материалов на срок хранения',
+      formula: 'Q_зап,i = Q_общ,i · T_хр,i / T_раб,i (не более Q_общ,i)',
+      substitution: rows.slice(0, 4).map(r => `${r.name}: ${num(r.stockQty, 2)}`).join('; ') + (rows.length > 4 ? '; …' : ''),
+      result: `Σ Q_зап = ${num(totalStock, 2)} ед.`,
+      clauseRef: 'СП 48.13330',
+    },
+    {
+      stepTitle: 'Полезная площадь склада',
+      formula: 'S_пол,i = Q_зап,i / q_норм,i',
+      substitution: `Σ S_пол = ${rows.slice(0, 4).map(r => num(r.usefulM2, 2)).join(' + ')}${rows.length > 4 ? ' + …' : ''} = ${num(totalUsefulM2, 2)} м²`,
+      result: `${num(totalUsefulM2, 2)} м²`,
+      clauseRef: 'СП 48.13330',
+    },
+    {
+      stepTitle: 'Общая площадь складов',
+      formula: 'S_общ,i = S_пол,i / k_исп,i',
+      substitution: `Σ S_общ = ${num(totalAreaM2, 2)} м² при полезной площади ${num(totalUsefulM2, 2)} м²`,
+      result: `${num(totalAreaM2, 2)} м²`,
+      clauseRef: 'СП 48.13330',
+    },
+  ];
+
+  warnings.push(
+    'Расчёт оценочный: нормы хранения на 1 м² и коэффициенты использования площади приняты по введённым значениям — уточните их по справочникам ППР и СП 48.13330.',
+  );
+
+  return { rows, totalStock, totalUsefulM2, totalAreaM2, warnings, steps };
+}
+
+// ---------------- Бытовые помещения ----------------
+
+export interface SiteWelfareStageInput {
+  id: string;
+  name: string;
+  workers: number;
+}
+
+export interface SiteWelfareNorms {
+  /** Гардеробные, м² на человека. */
+  wardrobeM2PerPerson: number;
+  /** Бытовки (отдых и обогрев), м² на человека. */
+  restM2PerPerson: number;
+  /** Столовая, м² на человека. */
+  canteenM2PerPerson: number;
+  /** Санузлы, м² на человека. */
+  sanitaryM2PerPerson: number;
+}
+
+export const SITE_WELFARE_DEFAULT_NORMS: SiteWelfareNorms = {
+  wardrobeM2PerPerson: 0.7,
+  restM2PerPerson: 0.5,
+  canteenM2PerPerson: 0.5,
+  sanitaryM2PerPerson: 0.1,
+};
+
+export interface SiteWelfareStageResult {
+  id: string;
+  name: string;
+  workers: number;
+  totalM2: number;
+}
+
+export interface SiteWelfareResult {
+  stages: SiteWelfareStageResult[];
+  peakWorkers: number;
+  norms: SiteWelfareNorms;
+  wardrobeM2: number;
+  restM2: number;
+  canteenM2: number;
+  sanitaryM2: number;
+  totalM2: number;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/** Бытовые помещения: площади гардеробных, бытовок, столовой и санузлов по пиковой численности. */
+export function calculateSiteWelfareAreas(args: {
+  stages: readonly SiteWelfareStageInput[];
+  norms?: Partial<SiteWelfareNorms>;
+}): SiteWelfareResult {
+  if (args.stages.length === 0) throw new RangeError('Добавьте хотя бы один этап с численностью работающих.');
+  const norms: SiteWelfareNorms = { ...SITE_WELFARE_DEFAULT_NORMS, ...args.norms };
+  for (const [key, value] of Object.entries(norms)) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new RangeError(`Норма площади (${key}) не может быть отрицательной.`);
+    }
+  }
+  const normSum = norms.wardrobeM2PerPerson + norms.restM2PerPerson + norms.canteenM2PerPerson + norms.sanitaryM2PerPerson;
+
+  const stages: SiteWelfareStageResult[] = args.stages.map(s => {
+    const name = s.name.trim() || 'Этап';
+    if (!Number.isFinite(s.workers) || s.workers < 0) {
+      throw new RangeError(`«${name}»: численность работающих не может быть отрицательной.`);
+    }
+    return { id: s.id, name, workers: s.workers, totalM2: s.workers * normSum };
+  });
+
+  const peakWorkers = stages.reduce((max, s) => Math.max(max, s.workers), 0);
+  const wardrobeM2 = peakWorkers * norms.wardrobeM2PerPerson;
+  const restM2 = peakWorkers * norms.restM2PerPerson;
+  const canteenM2 = peakWorkers * norms.canteenM2PerPerson;
+  const sanitaryM2 = peakWorkers * norms.sanitaryM2PerPerson;
+  const totalM2 = wardrobeM2 + restM2 + canteenM2 + sanitaryM2;
+
+  const peakStage = stages.reduce<SiteWelfareStageResult | null>((best, s) => (best === null || s.workers > best.workers ? s : best), null);
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Расчётная численность работающих',
+      formula: 'N_расч = max(N_этапа)',
+      substitution: stages.map(s => `${s.name}: ${num(s.workers, 0)}`).join('; '),
+      result: `${num(peakWorkers, 0)} чел.${peakStage ? ` (${peakStage.name})` : ''}`,
+      clauseRef: 'СП 44.13330',
+    },
+    {
+      stepTitle: 'Гардеробные',
+      formula: 'S_гард = N_расч · q_гард',
+      substitution: `S_гард = ${num(peakWorkers, 0)} · ${num(norms.wardrobeM2PerPerson, 2)} = ${num(wardrobeM2, 2)} м²`,
+      result: `${num(wardrobeM2, 2)} м²`,
+      clauseRef: 'СП 44.13330',
+    },
+    {
+      stepTitle: 'Бытовки (отдых и обогрев)',
+      formula: 'S_быт = N_расч · q_быт',
+      substitution: `S_быт = ${num(peakWorkers, 0)} · ${num(norms.restM2PerPerson, 2)} = ${num(restM2, 2)} м²`,
+      result: `${num(restM2, 2)} м²`,
+      clauseRef: 'СП 44.13330',
+    },
+    {
+      stepTitle: 'Столовая',
+      formula: 'S_стол = N_расч · q_стол',
+      substitution: `S_стол = ${num(peakWorkers, 0)} · ${num(norms.canteenM2PerPerson, 2)} = ${num(canteenM2, 2)} м²`,
+      result: `${num(canteenM2, 2)} м²`,
+      clauseRef: 'СП 44.13330',
+    },
+    {
+      stepTitle: 'Санузлы',
+      formula: 'S_сан = N_расч · q_сан',
+      substitution: `S_сан = ${num(peakWorkers, 0)} · ${num(norms.sanitaryM2PerPerson, 2)} = ${num(sanitaryM2, 2)} м²`,
+      result: `${num(sanitaryM2, 2)} м²`,
+      clauseRef: 'СП 44.13330',
+    },
+    {
+      stepTitle: 'Итого площадь бытовых помещений',
+      formula: 'S_быт.общ = S_гард + S_быт + S_стол + S_сан',
+      substitution: `${num(wardrobeM2, 2)} + ${num(restM2, 2)} + ${num(canteenM2, 2)} + ${num(sanitaryM2, 2)} = ${num(totalM2, 2)} м²`,
+      result: `${num(totalM2, 2)} м²`,
+    },
+  ];
+
+  const warnings: string[] = [
+    'Расчёт оценочный: нормы площади на человека приняты справочно (гардеробные, бытовки, столовая, санузлы) — уточните их по СП 44.13330 и проекту ППР.',
+  ];
+  if (peakWorkers === 0) warnings.push('Численность работающих равна нулю — площади бытовых помещений не требуются.');
+
+  return { stages, peakWorkers, norms, wardrobeM2, restM2, canteenM2, sanitaryM2, totalM2, warnings, steps };
+}
+
+// ---------------- Машины и механизмы по графику ----------------
+
+export interface SiteMachineryRow {
+  id: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  laborManHours: number;
+  machineHours: number;
+  crewsNeeded: number;
+  assignedCrew: string;
+}
+
+export interface SiteMachineryResult {
+  rows: SiteMachineryRow[];
+  totalMachineHours: number;
+  totalManHours: number;
+  totalDurationDays: number;
+  machineShifts: number;
+  avgMachinesPerShift: number;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/** Потребность в машинах и механизмах по календарному графику: маш.-ч, маш.-смены, среднее число машин в смену. */
+export function summarizeSiteMachinery(
+  tasks: readonly WorkScheduleTask[],
+  todayIso?: string,
+): SiteMachineryResult {
+  const gantt = evaluateGanttSchedule(tasks, todayIso);
+  const rows: SiteMachineryRow[] = gantt.tasks.map(t => ({
+    id: t.id,
+    title: t.title,
+    startDate: t.startDate,
+    endDate: t.endDate,
+    durationDays: t.durationDays,
+    laborManHours: t.laborManHours,
+    machineHours: t.machineHours,
+    crewsNeeded: t.crewsNeeded,
+    assignedCrew: t.assignedCrew,
+  }));
+
+  const totalMachineHours = gantt.totalMachineHours;
+  const totalManHours = gantt.totalManHours;
+  const totalDurationDays = gantt.totalDurationDays;
+  const machineShifts = totalMachineHours / 8;
+  const avgMachinesPerShift = totalDurationDays > 0 ? totalMachineHours / (totalDurationDays * 8) : 0;
+
+  const warnings: string[] = [];
+  const steps: CalculationStep[] = [];
+
+  if (tasks.length === 0) {
+    warnings.push('Календарный график пуст — заполните задачи в разделе «Документы и ПТО → КС-2/3/6 и график», тогда потребность в машинах и механизмах посчитается автоматически.');
+  } else {
+    warnings.push('Машино-часы и трудозатраты взяты из календарного графика; конкретные марки и количество машин уточните по ППР и графику движения машин.');
+    steps.push(
+      {
+        stepTitle: 'Машино-часы по календарному графику',
+        formula: 'ΣМ-ч = Σ machineHours_i',
+        substitution: `по ${num(rows.length, 0)} задачам графика: ${num(totalMachineHours, 1)} маш.-ч`,
+        result: `${num(totalMachineHours, 1)} маш.-ч`,
+      },
+      {
+        stepTitle: 'Машино-смены',
+        formula: 'М-см = ΣМ-ч / 8',
+        substitution: `${num(totalMachineHours, 1)} / 8 = ${num(machineShifts, 2)} маш.-см`,
+        result: `${num(machineShifts, 2)} маш.-см`,
+      },
+      {
+        stepTitle: 'Средняя потребность в механизмах в смену',
+        formula: 'N_мех = ΣМ-ч / (T · 8)',
+        substitution: `${num(totalMachineHours, 1)} / (${num(totalDurationDays, 0)} · 8) = ${num(avgMachinesPerShift, 2)} маш.`,
+        result: `${num(avgMachinesPerShift, 2)} маш.`,
+      },
+    );
+  }
+
+  return {
+    rows,
+    totalMachineHours,
+    totalManHours,
+    totalDurationDays,
+    machineShifts,
+    avgMachinesPerShift,
+    warnings,
+    steps,
+  };
+}
+
+/** Word-таблица «Площади складов, бытовых помещений и техники» для вставки в ППР. */
+export function buildSitePlanPprDocx(args: {
+  projectName: string;
+  warehouse?: SiteWarehouseResult | null;
+  welfare?: SiteWelfareResult | null;
+  machinery?: SiteMachineryResult | null;
+  dateLabel?: string;
+}): Blob {
+  const blocks: DocxBlock[] = [
+    { kind: 'paragraph', text: 'СТРОЙГЕНПЛАН · ПОС / ППР · ПЛОЩАДИ И ТЕХНИКА', align: 'right', small: true },
+    {
+      kind: 'title',
+      text: 'Расчёт площадей складов, бытовых помещений и потребности в технике',
+      subtitle: `${args.projectName} · ${args.dateLabel ?? new Date().toLocaleDateString('ru-RU')}`,
+    },
+  ];
+
+  const warehouse = args.warehouse;
+  if (warehouse && warehouse.rows.length > 0) {
+    blocks.push({ kind: 'heading', text: `1. Склады — общая площадь ${num(warehouse.totalAreaM2, 2)} м²`, level: 1 });
+    blocks.push({
+      kind: 'table',
+      headers: ['Наименование', 'Запас на срок, ед.', 'Норма хранения, ед./м²', 'Полезная площадь, м²', 'Общая площадь, м²'],
+      colWidthsPct: [30, 18, 16, 18, 18],
+      rows: [
+        ...warehouse.rows.map(r => [r.name, num(r.stockQty, 2), num(r.normPerM2, 2), num(r.usefulM2, 2), num(r.totalM2, 2)]),
+        ['Итого', num(warehouse.totalStock, 2), '—', num(warehouse.totalUsefulM2, 2), num(warehouse.totalAreaM2, 2)],
+      ],
+    });
+  }
+
+  const welfare = args.welfare;
+  if (welfare) {
+    blocks.push({ kind: 'heading', text: `2. Бытовые помещения — общая площадь ${num(welfare.totalM2, 2)} м²`, level: 1 });
+    blocks.push({ kind: 'paragraph', text: `Расчётная численность работающих — ${num(welfare.peakWorkers, 0)} чел. (максимум по этапам).` });
+    blocks.push({
+      kind: 'table',
+      headers: ['Помещение', 'Норма, м²/чел', 'Площадь, м²'],
+      colWidthsPct: [52, 22, 26],
+      rows: [
+        ['Гардеробные', num(welfare.norms.wardrobeM2PerPerson, 2), num(welfare.wardrobeM2, 2)],
+        ['Бытовки (отдых и обогрев)', num(welfare.norms.restM2PerPerson, 2), num(welfare.restM2, 2)],
+        ['Столовая', num(welfare.norms.canteenM2PerPerson, 2), num(welfare.canteenM2, 2)],
+        ['Санузлы', num(welfare.norms.sanitaryM2PerPerson, 2), num(welfare.sanitaryM2, 2)],
+        ['Итого', '—', num(welfare.totalM2, 2)],
+      ],
+    });
+    blocks.push({
+      kind: 'table',
+      headers: ['Этап', 'Численность, чел', 'Площадь бытовых, м²'],
+      colWidthsPct: [52, 22, 26],
+      rows: welfare.stages.map(s => [s.name, num(s.workers, 0), num(s.totalM2, 2)]),
+    });
+  }
+
+  const machinery = args.machinery;
+  if (machinery) {
+    blocks.push({ kind: 'heading', text: '3. Машины и механизмы по календарному графику', level: 1 });
+    if (machinery.rows.length === 0) {
+      blocks.push({ kind: 'paragraph', text: 'Календарный график пуст — машино-часы не заданы.' });
+    } else {
+      blocks.push({
+        kind: 'table',
+        headers: ['Работа', 'Начало', 'Конец', 'Дней', 'Маш.-ч', 'Чел.-ч', 'Бригада'],
+        colWidthsPct: [28, 12, 12, 8, 10, 10, 20],
+        rows: [
+          ...machinery.rows.map(r => [r.title, r.startDate, r.endDate, r.durationDays, num(r.machineHours, 1), num(r.laborManHours, 1), r.assignedCrew || '—']),
+          ['Итого', '—', '—', machinery.totalDurationDays, num(machinery.totalMachineHours, 1), num(machinery.totalManHours, 1), '—'],
+        ],
+      });
+      blocks.push({
+        kind: 'paragraph',
+        text: `Машино-смены: ${num(machinery.machineShifts, 2)}; средняя потребность в механизмах в смену: ${num(machinery.avgMachinesPerShift, 2)} маш.`,
+      });
+    }
+  }
+
+  blocks.push({
+    kind: 'signatures',
+    items: [
+      { role: 'Разработал: инженер ПТО', signer: '____________________' },
+      { role: 'Проверил: руководитель проекта', signer: '____________________' },
+    ],
+  });
+
+  return buildDocx({ blocks });
 }
