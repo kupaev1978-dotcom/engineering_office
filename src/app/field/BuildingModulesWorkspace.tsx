@@ -31,6 +31,7 @@ import {
   calculateRoomHeatLossAndRadiators,
   type HeaterKind,
 } from '../../core/field/heatLossRadiators';
+import { calculateVentilationAirExchange } from '../../core/field/ventilation';
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
@@ -57,7 +58,7 @@ const THERMAL_MATERIAL_CATEGORY_ORDER: readonly ThermalMaterialCategory[] = [
   'membrane',
 ];
 
-type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'checklist';
+type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'ventilation' | 'checklist';
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
 
@@ -77,6 +78,22 @@ const DEFAULT_HEAT_LOSS_ROOMS: HeatLossRoomRow[] = [
   { id: 'hl-101', name: '101 · Кабинет', indoorTempC: '20', volumeM3: '48', wallAreaM2: '14', windowAreaM2: '3.2', roofAreaM2: '24', infiltrationAch: '0.3', ventilationAch: '1' },
   { id: 'hl-102', name: '102 · Коридор', indoorTempC: '18', volumeM3: '30', wallAreaM2: '8', windowAreaM2: '1.5', roofAreaM2: '12', infiltrationAch: '0.3', ventilationAch: '0.5' },
   { id: 'hl-201', name: '201 · Зал заседаний', indoorTempC: '20', volumeM3: '120', wallAreaM2: '36', windowAreaM2: '9', roofAreaM2: '60', infiltrationAch: '0.3', ventilationAch: '1.5' },
+];
+
+interface VentilationRoomRow {
+  id: string;
+  name: string;
+  volumeM3: string;
+  supplyAch: string;
+  exhaustAch: string;
+  heatGainW: string;
+  ductLengthM: string;
+}
+
+const DEFAULT_VENTILATION_ROOMS: VentilationRoomRow[] = [
+  { id: 'vn-101', name: '101 · Кабинет', volumeM3: '48', supplyAch: '3', exhaustAch: '3', heatGainW: '300', ductLengthM: '12' },
+  { id: 'vn-102', name: '102 · Коридор', volumeM3: '30', supplyAch: '2', exhaustAch: '3', heatGainW: '150', ductLengthM: '8' },
+  { id: 'vn-201', name: '201 · Зал заседаний', volumeM3: '120', supplyAch: '3', exhaustAch: '3.2', heatGainW: '1800', ductLengthM: '16' },
 ];
 
 const LAYER_COLORS: Record<MaterialHatchType, { fill: string; patId: string; legend: string }> = {
@@ -518,6 +535,20 @@ export function BuildingModulesWorkspace({
     }]);
   const removeHlRoom = (id: string) => setHlRooms(rows => rows.filter(r => r.id !== id));
 
+  // 9. Воздухообмен и подбор вентиляции
+  const [vnSupplyT, setVnSupplyT] = useState('18');
+  const [vnExtractT, setVnExtractT] = useState('26');
+  const [vnMaxV, setVnMaxV] = useState('4');
+  const [vnZeta, setVnZeta] = useState('2');
+  const [vnRooms, setVnRooms] = useState<VentilationRoomRow[]>(DEFAULT_VENTILATION_ROOMS);
+  const patchVnRoom = (id: string, patch: Partial<VentilationRoomRow>) =>
+    setVnRooms(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
+  const addVnRoom = () =>
+    setVnRooms(rows => [...rows, {
+      id: crypto.randomUUID(), name: 'Новое помещение', volumeM3: '40', supplyAch: '3', exhaustAch: '3', heatGainW: '500', ductLengthM: '10',
+    }]);
+  const removeVnRoom = (id: string) => setVnRooms(rows => rows.filter(r => r.id !== id));
+
   const computed = useMemo(() => {
     try {
       if (sub === 'thermal-sp50') {
@@ -581,11 +612,32 @@ export function BuildingModulesWorkspace({
           }),
         };
       }
+      if (sub === 'ventilation') {
+        return {
+          ok: true as const,
+          kind: sub,
+          res: calculateVentilationAirExchange({
+            supplyTempC: parseNum(vnSupplyT),
+            extractTempC: parseNum(vnExtractT),
+            maxVelocityMS: parseNum(vnMaxV || '4'),
+            localLossCoeff: parseNum(vnZeta || '0'),
+            rooms: vnRooms.map(r => ({
+              id: r.id,
+              name: r.name,
+              volumeM3: parseNum(r.volumeM3 || '0'),
+              supplyAch: parseNum(r.supplyAch || '0'),
+              exhaustAch: parseNum(r.exhaustAch || '0'),
+              heatGainW: parseNum(r.heatGainW || '0'),
+              ductLengthM: parseNum(r.ductLengthM || '0'),
+            })),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'checklist' as const };
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
     }
-  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms]);
+  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms]);
 
   const buildSnapshotRecord = async (projId: string) => {
     if (!computed.ok || computed.kind === 'checklist') return null;
@@ -599,6 +651,7 @@ export function BuildingModulesWorkspace({
       mep: `Сети (${mMedium === 'water' ? 'вода' : 'воздух'} Ø${mDia})`,
       electric: `Электрика (${elP} кВт, ${elS} мм²)`,
       'heat-loss': `Теплопотери помещений и радиаторы (${hlRooms.length} пом.)`,
+      ventilation: `Вентиляция и воздухообмен (${vnRooms.length} пом.)`,
     };
     const encLabels: Record<ThermalEnclosureType, string> = {
       wall: 'Наружная стена',
@@ -651,7 +704,19 @@ export function BuildingModulesWorkspace({
               value: `${r.indoorTempC} °C / ${r.volumeM3} м³ / ${r.wallAreaM2} м² / ${r.windowAreaM2} м² / ${r.roofAreaM2} м² / ${r.infiltrationAch} 1/ч / ${r.ventilationAch} 1/ч`,
             })),
           ]
-        : [];
+        : computed.kind === 'ventilation'
+          ? [
+              { key: 'tSupply', label: 'Температура приточного воздуха t_пр, °C', value: parseNum(vnSupplyT) },
+              { key: 'tExtract', label: 'Температура удаляемого воздуха t_у, °C', value: parseNum(vnExtractT) },
+              { key: 'vMax', label: 'Допустимая скорость воздуха v_max, м/с', value: parseNum(vnMaxV || '4') },
+              { key: 'zeta', label: 'Сумма КМС ветви Σζ', value: parseNum(vnZeta || '0') },
+              ...vnRooms.map(r => ({
+                key: `room-${r.id}`,
+                label: `Помещение «${r.name}»: V / n_пр / n_выт / Q_изб / l`,
+                value: `${r.volumeM3} м³ / ${r.supplyAch} 1/ч / ${r.exhaustAch} 1/ч / ${r.heatGainW} Вт / ${r.ductLengthM} м`,
+              })),
+            ]
+          : [];
     const results = computed.kind === 'thermal-sp50'
       ? [
           { key: 'rTotal', label: 'Приведённое сопротивление R0', value: `${computed.res.rTotal.toFixed(2)} м²·°C/Вт (норма ${effectiveRReq.toFixed(2)})` },
@@ -674,7 +739,18 @@ export function BuildingModulesWorkspace({
             })),
             ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
           ]
-        : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
+        : computed.kind === 'ventilation'
+          ? [
+              ...computed.res.rooms.map(r => ({
+                key: `room-${r.id}`,
+                label: `${r.name}: приток / вытяжка / Ø / Δp`,
+                value: `${r.supplyFlowM3PerHour.toFixed(0)} / ${r.exhaustFlowM3PerHour.toFixed(0)} м³/ч / Ø${r.designDiameterMm} мм / ${r.pressureLossPa.toFixed(1)} Па`,
+              })),
+              { key: 'imbalance', label: 'Дисбаланс притока и вытяжки', value: `${computed.res.imbalancePct.toFixed(1)} % (${computed.res.imbalancePasses ? 'OK' : 'ДИСБАЛАНС'})` },
+              { key: 'fan', label: 'Вентилятор (ориентир)', value: `${computed.res.fanFlowM3PerHour.toFixed(0)} м³/ч × ${computed.res.fanPressurePa.toFixed(0)} Па` },
+              ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+            ]
+          : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
@@ -683,7 +759,11 @@ export function BuildingModulesWorkspace({
       inputs,
       results,
       steps,
-      warnings: computed.kind === 'heat-loss' ? computed.res.warnings : undefined,
+      warnings: computed.kind === 'heat-loss'
+        ? computed.res.warnings
+        : computed.kind === 'ventilation'
+          ? computed.res.warnings
+          : undefined,
     });
   };
 
@@ -1193,6 +1273,7 @@ export function BuildingModulesWorkspace({
         <button className={`field-tab-btn ${sub === 'mep' ? 'active' : ''}`} onClick={() => setSub('mep')}><Wind size={15} /> Сети</button>
         <button className={`field-tab-btn ${sub === 'electric' ? 'active' : ''}`} onClick={() => setSub('electric')}><Zap size={15} /> Электрика</button>
         <button className={`field-tab-btn ${sub === 'heat-loss' ? 'active' : ''}`} onClick={() => setSub('heat-loss')}>Теплопотери и радиаторы</button>
+        <button className={`field-tab-btn ${sub === 'ventilation' ? 'active' : ''}`} onClick={() => setSub('ventilation')}>Вентиляция</button>
         <button className={`field-tab-btn ${sub === 'checklist' ? 'active' : ''}`} onClick={() => setSub('checklist')}><CheckSquare size={15} /> Чек-листы</button>
       </div>
 
@@ -1593,6 +1674,43 @@ export function BuildingModulesWorkspace({
         </>
       )}
 
+      {sub === 'ventilation' && (
+        <>
+          <div className="form-grid">
+            <label>Температура приточного воздуха t_пр, °C<input inputMode="decimal" value={vnSupplyT} onChange={e => setVnSupplyT(e.target.value)} /></label>
+            <label>Температура удаляемого воздуха t_у, °C<input inputMode="decimal" value={vnExtractT} onChange={e => setVnExtractT(e.target.value)} /></label>
+            <label>Допустимая скорость v_max, м/с<input inputMode="decimal" value={vnMaxV} onChange={e => setVnMaxV(e.target.value)} /></label>
+            <label>Сумма КМС ветви Σζ<input inputMode="decimal" value={vnZeta} onChange={e => setVnZeta(e.target.value)} /></label>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Расход воздуха — максимум из расчёта по кратностям и по теплоизбыткам; сечение круглого воздуховода подбирается по допустимой скорости из стандартного ряда, потери давления — по формуле Альтшуля.
+          </p>
+          <div className="table-wrap" style={{ marginTop: 8 }}>
+            <table className="data-table">
+              <thead>
+                <tr><th>Помещение</th><th>V, м³</th><th>Приток, 1/ч</th><th>Вытяжка, 1/ч</th><th>Теплоизбытки, Вт</th><th>Длина ветви, м</th><th /></tr>
+              </thead>
+              <tbody>
+                {vnRooms.map((row, index) => (
+                  <tr key={row.id}>
+                    <td><input style={{ minWidth: 130 }} aria-label={`Помещение ${index + 1}: наименование`} value={row.name} onChange={e => patchVnRoom(row.id, { name: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: объём, м³`} value={row.volumeM3} onChange={e => patchVnRoom(row.id, { volumeM3: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность притока, 1/ч`} value={row.supplyAch} onChange={e => patchVnRoom(row.id, { supplyAch: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность вытяжки, 1/ч`} value={row.exhaustAch} onChange={e => patchVnRoom(row.id, { exhaustAch: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 76 }} aria-label={`Помещение ${index + 1}: теплоизбытки, Вт`} value={row.heatGainW} onChange={e => patchVnRoom(row.id, { heatGainW: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 72 }} aria-label={`Помещение ${index + 1}: длина ветви, м`} value={row.ductLengthM} onChange={e => patchVnRoom(row.id, { ductLengthM: e.target.value })} /></td>
+                    <td><button type="button" className="secondary-button compact-button" onClick={() => removeVnRoom(row.id)} aria-label={`Удалить помещение ${row.name}`}><Trash2 size={14} /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-actions" style={{ marginTop: 8 }}>
+            <button type="button" className="secondary-button" onClick={addVnRoom}><Plus size={15} /> Добавить помещение</button>
+          </div>
+        </>
+      )}
+
       {sub === 'checklist' ? (
         <div style={{ marginTop: 12 }}>
           <label className="field-label">Карта приёмки
@@ -1864,6 +1982,48 @@ export function BuildingModulesWorkspace({
                       <td><b>{computed.res.totalDevices}</b> {computed.res.heaterUnitLabel}</td>
                       <td><b>{fmt(computed.res.totalInstalledOutputW, 0)}</b></td>
                       <td><b>{fmt(computed.res.totalFlowKgPerHour, 0)}</b></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'ventilation' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Расход воздуха по помещениям</span><b>{fmt(computed.res.totalSupplyM3PerHour, 0)} / {fmt(computed.res.totalExhaustM3PerHour, 0)} м³/ч</b><small>Приток / вытяжка · помещений {computed.res.rooms.length}</small></div>
+                <div className="metric-card"><span>Дисбаланс притока и вытяжки</span><b>{fmt(computed.res.imbalancePct, 1)} %</b><small>{fmt(computed.res.imbalanceM3PerHour, 0)} м³/ч · {computed.res.imbalancePasses ? `в пределах ${computed.res.imbalanceLimitPct} %` : `выше ${computed.res.imbalanceLimitPct} %`}</small></div>
+                <div className="metric-card"><span>Потери давления по сети</span><b>{fmt(computed.res.networkPressureLossPa, 1)} Па</b><small>Макс. ветвь · v_max = {fmt(computed.res.maxVelocityMS, 1)} м/с · Σζ = {fmt(computed.res.localLossCoeff, 1)}</small></div>
+                <div className="metric-card"><span>Вентилятор (ориентир)</span><b>{fmt(computed.res.fanFlowM3PerHour, 0)} м³/ч</b><small>Напор {fmt(computed.res.fanPressurePa, 0)} Па (запас 15 %)</small></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Помещение</th><th>V, м³</th><th>L по кратн., пр / выт, м³/ч</th><th>L по теплоизб., м³/ч</th><th>L_пр / L_выт, м³/ч</th><th>Ø, мм</th><th>v, м/с</th><th>R, Па/м</th><th>Δp, Па</th></tr>
+                  </thead>
+                  <tbody>
+                    {computed.res.rooms.map(r => (
+                      <tr key={r.id}>
+                        <td><b>{r.name}</b></td>
+                        <td>{fmt(r.volumeM3, 0)}</td>
+                        <td>{fmt(r.achSupplyFlowM3PerHour, 0)} / {fmt(r.achExhaustFlowM3PerHour, 0)}</td>
+                        <td>{fmt(r.heatGainFlowM3PerHour, 0)}</td>
+                        <td><b>{fmt(r.supplyFlowM3PerHour, 0)} / {fmt(r.exhaustFlowM3PerHour, 0)}</b>{r.controlFlow === 'heat' ? <small className="muted-copy" style={{ display: 'block' }}>по теплоизбыткам</small> : null}</td>
+                        <td><b>Ø{fmt(r.designDiameterMm, 0)}</b></td>
+                        <td>{fmt(r.actualVelocityMS, 2)}</td>
+                        <td>{fmt(r.specificLossPaPerM, 2)}</td>
+                        <td><b>{fmt(r.pressureLossPa, 1)}</b></td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td colSpan={4}><b>Итого</b></td>
+                      <td><b>{fmt(computed.res.totalSupplyM3PerHour, 0)} / {fmt(computed.res.totalExhaustM3PerHour, 0)}</b></td>
+                      <td colSpan={3}>—</td>
+                      <td><b>{fmt(computed.res.networkPressureLossPa, 1)}</b></td>
                     </tr>
                   </tbody>
                 </table>
