@@ -153,13 +153,15 @@ describe('stair flight, stringer and precast lintel', () => {
     expect(wide.warnings.some(w => w.includes('ПЕРЕМЫЧКА НЕ ПОДОБРАНА'))).toBe(true);
     expect(PRECAST_LINTELS[PRECAST_LINTELS.length - 1].openingWidthM).toBe(3.0);
 
-    // малое опирание: A_c = 120·100 = 12 000 мм² → 24 кН < реакции 26,25 кН
+    // малое опирание 100 мм: L_0 = 1,5 + 0,1 = 1,6 м; Q = 27·1,2·1,6/2 = 25,92 кН > N_оп = 24 кН
     const weakBearing = calculateStaircaseAndRamp({
-      ...baseArgs, lintelLoadKNPerM: 25, lintelSupportDepthMm: 100,
+      ...baseArgs, lintelLoadKNPerM: 27, lintelSupportDepthMm: 100,
     });
+    expect(weakBearing.structure.lintelEffectiveSpanM).toBeCloseTo(1.6, 6);
+    expect(weakBearing.structure.lintel.code).toBe('2ПБ-22');
     expect(weakBearing.structure.lintelPasses).toBe(true);
     expect(weakBearing.structure.bearingCapacityKN).toBeCloseTo(24, 6);
-    expect(weakBearing.structure.bearingReactionKN).toBeCloseTo(26.25, 6);
+    expect(weakBearing.structure.bearingReactionKN).toBeCloseTo(25.92, 6);
     expect(weakBearing.structure.bearingPasses).toBe(false);
     expect(weakBearing.structure.passes).toBe(false);
     expect(weakBearing.warnings.some(w => w.includes('ОПИРАНИЕ ПЕРЕМЫЧКИ'))).toBe(true);
@@ -192,7 +194,7 @@ describe('stair flight, stringer and precast lintel', () => {
     expect(() => calculateStaircaseAndRamp({ ...baseArgs, stringerRebarDiaMm: 0 })).toThrow(/больше нуля/);
     expect(() => calculateStaircaseAndRamp({ ...baseArgs, openingWidthM: 0 })).toThrow(/больше нуля/);
     expect(() => calculateStaircaseAndRamp({ ...baseArgs, lintelSupportDepthMm: 0 })).toThrow(/больше нуля/);
-    expect(() => calculateStaircaseAndRamp({ ...baseArgs, lintelLoadKNPerM: -1 })).toThrow(/не меньше нуля/);
+    expect(() => calculateStaircaseAndRamp({ ...baseArgs, lintelLoadKNPerM: -1 })).toThrow(/отрицательным/);
     expect(() => calculateStaircaseAndRamp({ ...baseArgs, masonryResistanceMPa: 0 })).toThrow(/больше нуля/);
     expect(() => calculateStaircaseAndRamp({ ...baseArgs, coverMm: 145 })).toThrow(/не помещаются в толщину плиты марша/);
     expect(() => calculateStaircaseAndRamp({
