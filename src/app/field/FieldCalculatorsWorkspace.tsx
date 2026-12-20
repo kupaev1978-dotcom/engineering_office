@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Anchor, Boxes, Compass, FileSpreadsheet, FileText, Grid, HardHat, Layers, Save, Scissors, Send, Shield, Shovel, Weight } from 'lucide-react';
+import { Anchor, Boxes, Compass, FileSpreadsheet, FileText, Grid, HardHat, Layers, Save, Scissors, Send, Shield, Shovel, Weight, Zap } from 'lucide-react';
 import type { ConstructionElement, Project } from '../../core/projects/model';
 import {
   calculateRebarAnchorageAndLap,
@@ -31,6 +31,7 @@ import { BuildingModulesWorkspace } from './BuildingModulesWorkspace';
 import { MaterialNormsWorkspace } from './MaterialNormsWorkspace';
 import { SheetNesting2dWorkspace } from './SheetNesting2dWorkspace';
 import { SiteEngineeringProWorkspace } from './SiteEngineeringProWorkspace';
+import { SitePlanWorkspace } from './SitePlanWorkspace';
 import { ToleranceQuickCard } from './ToleranceQuickCard';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
@@ -40,7 +41,7 @@ import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 import { exportCalculationReport } from '../calculations/reportExport';
 
-type FieldTab = 'rebar-sub' | 'rebar-lap' | 'rebar-pro' | 'concrete' | 'formwork' | 'earth' | 'rigging' | 'survey' | 'sheet-nesting' | 'site-eng-pro' | 'norm-checks' | 'building-modules' | 'norms-field';
+type FieldTab = 'rebar-sub' | 'rebar-lap' | 'rebar-pro' | 'concrete' | 'formwork' | 'earth' | 'rigging' | 'survey' | 'sheet-nesting' | 'site-eng-pro' | 'site-plan' | 'norm-checks' | 'building-modules' | 'norms-field';
 
 /** Названия экранов для шапки с кнопкой возврата. */
 const FIELD_SCREEN_TITLES: Record<FieldTab, string> = {
@@ -54,6 +55,7 @@ const FIELD_SCREEN_TITLES: Record<FieldTab, string> = {
   survey: 'Уклоны и допуски',
   'sheet-nesting': '2D-раскрой листов',
   'site-eng-pro': 'Шпунт, марши, ОВ и металл',
+  'site-plan': 'Стройгенплан',
   'norm-checks': 'Проверки СП 63/16/22',
   'building-modules': 'Строймодули и СП 50',
   'norms-field': 'Нормы, ПНСВ и нивелир',
@@ -245,7 +247,7 @@ export function FieldCalculatorsWorkspace({
         });
         return { ok: true as const, kind: 'rigging' as const, res, outrigger };
       }
-      if (tab === 'norm-checks' || tab === 'rebar-pro' || tab === 'building-modules' || tab === 'norms-field' || tab === 'sheet-nesting') {
+      if (tab === 'norm-checks' || tab === 'rebar-pro' || tab === 'building-modules' || tab === 'norms-field' || tab === 'sheet-nesting' || tab === 'site-plan') {
         return { ok: true as const, kind: 'norm-checks' as const };
       }
       const slope = calculateSlopeConversion({
@@ -497,7 +499,7 @@ export function FieldCalculatorsWorkspace({
         </div>
       )}
 
-      {tab && tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && exportActionBar}
+      {tab && tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && tab !== 'site-plan' && exportActionBar}
 
       {tab && projects.length > 0 && (
         <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
@@ -542,6 +544,7 @@ export function FieldCalculatorsWorkspace({
             { id: 'sheet-nesting', title: '2D-раскрой листов', detail: 'Фанера, профлист, ГКЛ — КИМ и карта', Icon: Grid },
             { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, термовкладыши', Icon: Boxes },
             { id: 'site-eng-pro', title: 'Калькулятор металла', detail: 'Массы проката/арматуры, раскрой, цены → ВОР', Icon: Weight, sub: 'metal-mass' },
+            { id: 'site-plan', title: 'Стройгенплан', detail: 'Электро- и водоснабжение площадки · ПОС / ППР', Icon: Zap },
             { id: 'norm-checks', title: 'Проверки СП 63/16/22', detail: 'Колонны, плиты, фундаменты и пакетный режим', Icon: Shield },
             { id: 'norms-field', title: 'Нормы, ПНСВ и нивелир', detail: 'Расход материалов, прогрев и отметки', Icon: HardHat },
           ] as const).map(({ id, title, detail, Icon, ...rest }) => (
@@ -636,6 +639,14 @@ export function FieldCalculatorsWorkspace({
           projectId={effectiveProjectId}
           elementId={elementId}
           initialSub={siteEngInitialSub}
+          onNotify={onNotify}
+          onCalculationSaved={onCalculationSaved}
+        />
+      ) : tab === 'site-plan' ? (
+        <SitePlanWorkspace
+          projectId={effectiveProjectId}
+          elementId={elementId}
+          projectName={projects.find(p => p.id === effectiveProjectId)?.name}
           onNotify={onNotify}
           onCalculationSaved={onCalculationSaved}
         />
