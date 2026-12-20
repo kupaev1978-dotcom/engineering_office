@@ -66,6 +66,10 @@ import {
   type FireMemberKind,
 } from '../../core/structural/fireResistance';
 import {
+  analyzeStripOnElasticFoundation,
+  checkFoundationSlabEccentric,
+} from '../../core/structural/elasticFoundation';
+import {
   BATCH_CHECK_ELEMENT_HINTS,
   BATCH_CHECK_ELEMENT_TYPES,
   BATCH_CHECK_LABELS,
@@ -100,9 +104,13 @@ type DesignerModule =
   | 'steel-buckling'
   | 'footing-bearing'
   | 'masonry'
-  | 'fire-resistance';
+  | 'fire-resistance'
+  | 'elastic-foundation';
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
+const fmt = (value: number, digits = 2) => (
+  Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
+);
 
 export function DesignerChecksWorkspace({
   projects,
@@ -247,6 +255,17 @@ export function DesignerChecksWorkspace({
   const [frAxis, setFrAxis] = useState('30');
   const [frArea, setFrArea] = useState('32.7');
   const [frPerimeter, setFrPerimeter] = useState('95');
+
+  // 11. Elastic (Winkler) foundation: strip/beam with epures and eccentric slab with tilt
+  const [efKind, setEfKind] = useState<'strip' | 'slab'>('strip');
+  const [efL, setEfL] = useState('12'), [efB, setEfB] = useState('1.0'), [efH, setEfH] = useState('0.4');
+  const [efE, setEfE] = useState('30000'), [efK, setEfK] = useState('20000');
+  const [efQ, setEfQ] = useState('150'), [efP, setEfP] = useState('300'), [efPa, setEfPa] = useState('6');
+  const [efR, setEfR] = useState('250'), [efSlim, setEfSlim] = useState('100');
+  const [efsB, setEfsB] = useState('6'), [efsL, setEfsL] = useState('8'), [efsN, setEfsN] = useState('4000');
+  const [efsMx, setEfsMx] = useState('1200'), [efsMy, setEfsMy] = useState('800');
+  const [efsK, setEfsK] = useState('20000'), [efsR, setEfsR] = useState('250');
+  const [efsSlim, setEfsSlim] = useState('100'), [efsTilt, setEfsTilt] = useState('0.004');
 
   // Пакетный прогон проверок СП по элементам проекта
   const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
@@ -482,6 +501,29 @@ export function DesignerChecksWorkspace({
           }),
         };
       }
+      if (mod === 'elastic-foundation') {
+        if (efKind === 'strip') {
+          return {
+            ok: true as const, kind: 'elastic-foundation' as const,
+            res: analyzeStripOnElasticFoundation({
+              lengthM: parseNum(efL), widthM: parseNum(efB), thicknessM: parseNum(efH),
+              elasticModulusMPa: parseNum(efE), subgradeModulusKNM3: parseNum(efK),
+              uniformLoadKNPerM: parseNum(efQ), pointLoadKN: parseNum(efP || '0'),
+              pointLoadPositionM: parseNum(efPa || '0'), soilResistanceKPa: parseNum(efR),
+              allowableSettlementMm: parseNum(efSlim),
+            }),
+          };
+        }
+        return {
+          ok: true as const, kind: 'elastic-foundation' as const,
+          res: checkFoundationSlabEccentric({
+            widthBM: parseNum(efsB), lengthLM: parseNum(efsL), verticalLoadKN: parseNum(efsN),
+            momentXKNM: parseNum(efsMx || '0'), momentYKNM: parseNum(efsMy || '0'),
+            subgradeModulusKNM3: parseNum(efsK), soilResistanceKPa: parseNum(efsR),
+            allowableTilt: parseNum(efsTilt), allowableSettlementMm: parseNum(efsSlim),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте числовые параметры.' };
@@ -506,6 +548,8 @@ export function DesignerChecksWorkspace({
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
+    efKind, efL, efB, efH, efE, efK, efQ, efP, efPa, efR, efSlim,
+    efsB, efsL, efsN, efsMx, efsMy, efsK, efsR, efsSlim, efsTilt,
   ]);
 
   const buildSnapshot = async (projId: string) => {
@@ -693,6 +737,34 @@ export function DesignerChecksWorkspace({
         ...(fr.firePaintRateKgPerM2 !== null ? [{ key: 'rate', label: 'Расход огнезащитного состава', value: fr.firePaintRateKgPerM2, precision: 2 }] : []),
         { key: 'passes', label: 'Огнестойкость обеспечена', value: fr.passes },
       ];
+    } else if (computed.kind === 'elastic-foundation') {
+      const ef = computed.res;
+      if (ef.check === 'strip') {
+        title = `СП 22 Лента на упругом основании L=${ef.lengthM} м · b=${ef.widthM} м (Винклер)`;
+        results = [
+          { key: 'pAvg', label: 'Среднее давление под подошвой p_ср', value: ef.averagePressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'pMax', label: 'Максимальное давление p_max', value: ef.maxPressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'pMin', label: 'Минимальное давление p_min', value: ef.minPressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'sMax', label: 'Максимальная осадка s_max', value: ef.maxSettlementMm, unitId: 'mm', precision: 2 },
+          { key: 'mMax', label: 'Максимальный момент M_max', value: ef.maxMomentKNM, unitId: 'kN*m', precision: 2 },
+          { key: 'qMax', label: 'Максимальная поперечная сила Q_max', value: ef.maxShearKN, unitId: 'kN', precision: 2 },
+          { key: 'sigma', label: 'Напряжение в ленте σ', value: ef.maxBendingStressMPa, unitId: 'MPa', precision: 2 },
+          { key: 'L0', label: 'Характеристическая длина L₀', value: ef.characteristicLengthM, unitId: 'm', precision: 2 },
+          { key: 'passes', label: 'Лента проходит', value: ef.passes },
+        ];
+      } else {
+        title = `СП 22 Плита ${ef.widthM}×${ef.lengthM} м на упругом основании (e_x=${ef.eccentricityXM.toFixed(2)} м, e_y=${ef.eccentricityYM.toFixed(2)} м)`;
+        results = [
+          { key: 'pAvg', label: 'Среднее давление p_ср', value: ef.averagePressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'pMax', label: 'Краевое давление p_max', value: ef.maxPressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'pMin', label: 'Минимальное давление p_min', value: ef.minPressureKPa, unitId: 'kPa', precision: 1 },
+          { key: 'contact', label: 'Контакт подошвы', value: ef.contactFraction, precision: 3 },
+          { key: 'tilt', label: 'Крен плиты i', value: ef.maxTilt, precision: 4 },
+          { key: 'sMax', label: 'Максимальная осадка s_max', value: ef.maxSettlementMm, unitId: 'mm', precision: 2 },
+          { key: 'sMin', label: 'Минимальная осадка s_min', value: ef.minSettlementMm, unitId: 'mm', precision: 2 },
+          { key: 'passes', label: 'Плита проходит', value: ef.passes },
+        ];
+      }
     } else {
       title = `СП 22 Подпорная стена H=${rwH} м`;
       results = [
@@ -716,7 +788,34 @@ export function DesignerChecksWorkspace({
                 { key: 'perimeter', label: 'Периметр обогрева P_обогр, см', value: parseNum(frPerimeter || '0') },
               ]),
         ]
-      : [];
+      : computed.kind === 'elastic-foundation'
+        ? (computed.res.check === 'strip'
+          ? [
+              { key: 'stripKind', label: 'Расчёт', value: 'Лента на упругом основании (Винклер)' },
+              { key: 'L', label: 'Длина ленты L, м', value: parseNum(efL), unitId: 'm' },
+              { key: 'b', label: 'Ширина ленты b, м', value: parseNum(efB), unitId: 'm' },
+              { key: 'h', label: 'Толщина ленты h, м', value: parseNum(efH), unitId: 'm' },
+              { key: 'E', label: 'Модуль упругости бетона E', value: parseNum(efE), unitId: 'MPa' },
+              { key: 'k', label: 'Коэффициент постели k', value: parseNum(efK), unitId: 'kN/m3' },
+              { key: 'q', label: 'Равномерная нагрузка q', value: parseNum(efQ), unitId: 'kN/m' },
+              { key: 'P', label: 'Сосредоточенная сила P', value: parseNum(efP || '0'), unitId: 'kN' },
+              { key: 'a', label: 'Точка приложения P, м', value: computed.res.pointLoadPositionM, unitId: 'm' },
+              { key: 'R', label: 'Расчётное сопротивление грунта R', value: parseNum(efR), unitId: 'kPa' },
+              { key: 'slim', label: 'Предельная осадка s_u', value: parseNum(efSlim), unitId: 'mm' },
+            ]
+          : [
+              { key: 'slabKind', label: 'Расчёт', value: 'Фундаментная плита при внецентренной нагрузке' },
+              { key: 'B', label: 'Ширина плиты B, м', value: parseNum(efsB), unitId: 'm' },
+              { key: 'L', label: 'Длина плиты L, м', value: parseNum(efsL), unitId: 'm' },
+              { key: 'N', label: 'Вертикальная нагрузка N', value: parseNum(efsN), unitId: 'kN' },
+              { key: 'Mx', label: 'Момент Mx', value: parseNum(efsMx || '0'), unitId: 'kN*m' },
+              { key: 'My', label: 'Момент My', value: parseNum(efsMy || '0'), unitId: 'kN*m' },
+              { key: 'k', label: 'Коэффициент постели k', value: parseNum(efsK), unitId: 'kN/m3' },
+              { key: 'R', label: 'Расчётное сопротивление грунта R', value: parseNum(efsR), unitId: 'kPa' },
+              { key: 'tilt', label: 'Предельный крен i_u', value: parseNum(efsTilt) },
+              { key: 'slim', label: 'Предельная осадка s_u', value: parseNum(efsSlim), unitId: 'mm' },
+            ])
+        : [];
     return createFieldCalculationRecord({
       projectId: projId,
       moduleId: `designer-${computed.kind}`,
@@ -884,6 +983,132 @@ export function DesignerChecksWorkspace({
 
   const supportsLoadLinking = mod === 'rc-column' || mod === 'nm-column' || mod === 'slab-punching' || mod === 'anchors-base' || mod === 'steel-joints' || mod === 'geotech' || (mod === 'advanced-mech' && advKind === 'p-delta');
 
+  /** Эпюры ленты на упругом основании и план плиты с краевыми давлениями. */
+  const renderElasticFoundationDiagrams = () => {
+    if (!computed.ok || computed.kind !== 'elastic-foundation') return null;
+    const res = computed.res;
+    const num = (value: number, digits = 1) => (
+      Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
+    );
+    if (res.check === 'strip') {
+      const stations = res.stations;
+      const padX = 32;
+      const plotW = 300;
+      const toX = (x: number) => padX + (x / res.lengthM) * plotW;
+      const chart = (
+        yTop: number,
+        height: number,
+        values: number[],
+        color: string,
+        title: string,
+        unit: string,
+      ) => {
+        const vMax = Math.max(...values);
+        const vMin = Math.min(...values);
+        const span = Math.max(vMax - vMin, 1e-9);
+        const yOf = (value: number) => yTop + ((vMax - value) / span) * height;
+        const points = values.map((value, i) => `${toX(stations[i].xM).toFixed(1)},${yOf(value).toFixed(1)}`).join(' ');
+        const zeroY = vMin < 0 && vMax > 0 ? yOf(0) : null;
+        return (
+          <g>
+            <text x={2} y={yTop - 6} fontSize="9.5" fontWeight={600} fill={color}>{title} · max {num(vMax)} {unit}</text>
+            <rect x={padX} y={yTop} width={plotW} height={height} fill="none" stroke="#334155" strokeWidth={0.8} rx={3} />
+            {zeroY !== null && <line x1={padX} y1={zeroY} x2={padX + plotW} y2={zeroY} stroke="#64748b" strokeDasharray="3 3" strokeWidth={0.8} />}
+            {res.pointLoadKN > 0 && (
+              <line x1={toX(res.pointLoadPositionM)} y1={yTop} x2={toX(res.pointLoadPositionM)} y2={yTop + height} stroke="#f59e0b" strokeDasharray="2 3" strokeWidth={1} />
+            )}
+            <polyline points={points} fill="none" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
+          </g>
+        );
+      };
+      return (
+        <div className="structural-diagram-card" style={{ marginTop: 10 }}>
+          <div className="structural-diagram-bar">
+            <span>Эпюры по длине ленты L={res.lengthM} м · шаг сетки {num(res.lengthM / (stations.length - 1), 2)} м</span>
+            <span className={`status-pill ${res.passes ? 'verified' : 'warning'}`}>{res.passes ? 'Проходит' : 'Не проходит'}</span>
+          </div>
+          <svg viewBox="0 0 340 300" className="structural-svg" style={{ maxHeight: 300 }} role="img" aria-label="Эпюры давления, момента и осадки ленты на упругом основании">
+            {chart(26, 50, stations.map(s => s.pressureKPa), '#38bdf8', 'Давление p(x)', 'кПа')}
+            {chart(110, 50, stations.map(s => s.momentKNM), '#f97316', 'Момент M(x)', 'кН·м')}
+            {chart(194, 50, stations.map(s => s.settlementMm), '#4ade80', 'Осадка w(x)', 'мм')}
+            <text x={padX} y={262} fontSize="8.5" fill="#94a3b8">0</text>
+            <text x={padX + plotW} y={262} fontSize="8.5" textAnchor="end" fill="#94a3b8">x = {res.lengthM} м</text>
+            {res.pointLoadKN > 0 && (
+              <text x={Math.min(padX + plotW - 2, Math.max(padX + 2, toX(res.pointLoadPositionM)))} y={276} fontSize="8.5" textAnchor="middle" fill="#f59e0b">
+                P = {num(res.pointLoadKN, 0)} кН при x = {num(res.pointLoadPositionM, 2)} м
+              </text>
+            )}
+            <text x={padX} y={292} fontSize="8.5" fill="#94a3b8">M = −EI·w″, r = k·b·w · разбиение 60 участков</text>
+          </svg>
+        </div>
+      );
+    }
+    // Плита при внецентренной нагрузке: план с краевыми давлениями и эпюра по диагонали
+    const widthB = res.widthM;
+    const lengthL = res.lengthM;
+    const scale = Math.min(150 / widthB, 96 / lengthL);
+    const rectW = widthB * scale;
+    const rectH = lengthL * scale;
+    const centerX = 170;
+    const centerY = 78;
+    const left = centerX - rectW / 2;
+    const top = centerY - rectH / 2;
+    const corners = res.cornerPressuresKPa;
+    const cornerText = (value: number) => (value < -0.5 ? 'отрыв' : `${num(Math.max(value, 0), 0)} кПа`);
+    const pStart = corners[0];
+    const pEnd = corners[2];
+    const diagMax = Math.max(pStart, pEnd, 1e-9);
+    const chartLeft = 32;
+    const chartRight = 330;
+    const chartTop = 178;
+    const chartH = 44;
+    const chartX = (t: number) => chartLeft + t * (chartRight - chartLeft);
+    const chartY = (value: number) => chartTop + ((diagMax - value) / diagMax) * chartH;
+    const startT = pStart < 0 ? pStart / (pStart - pEnd) : 0;
+    const startValue = pStart < 0 ? 0 : pStart;
+    const areaPoints = [
+      `${chartX(startT).toFixed(1)},${chartY(0).toFixed(1)}`,
+      `${chartX(startT).toFixed(1)},${chartY(startValue).toFixed(1)}`,
+      `${chartX(1).toFixed(1)},${chartY(pEnd).toFixed(1)}`,
+      `${chartX(1).toFixed(1)},${chartY(0).toFixed(1)}`,
+    ].join(' ');
+    const eccX = Math.max(left + 4, Math.min(left + rectW - 4, centerX + res.eccentricityXM * scale));
+    const eccY = Math.max(top + 4, Math.min(top + rectH - 4, centerY - res.eccentricityYM * scale));
+    return (
+      <div className="structural-diagram-card" style={{ marginTop: 10 }}>
+        <div className="structural-diagram-bar">
+          <span>Плита {res.widthM}×{res.lengthM} м · контакт {num(res.contactFraction * 100, 0)} % · крен i = {num(res.maxTilt, 4)}</span>
+          <span className={`status-pill ${res.passes ? 'verified' : 'warning'}`}>{res.passes ? 'Проходит' : 'Не проходит'}</span>
+        </div>
+        <svg viewBox="0 0 340 282" className="structural-svg" style={{ maxHeight: 282 }} role="img" aria-label="План плиты с краевыми давлениями и эпюра давления по диагонали">
+          <rect x={left} y={top} width={rectW} height={rectH} fill="rgba(56,189,248,0.1)" stroke="#38bdf8" strokeWidth={1.6} rx={2} />
+          <line x1={centerX} y1={top} x2={centerX} y2={top + rectH} stroke="#475569" strokeDasharray="3 3" strokeWidth={0.8} />
+          <line x1={left} y1={centerY} x2={left + rectW} y2={centerY} stroke="#475569" strokeDasharray="3 3" strokeWidth={0.8} />
+          <circle cx={eccX} cy={eccY} r={3.2} fill="#f59e0b" />
+          <text x={left - 6} y={top + 11} fontSize="9" textAnchor="end" fill="currentColor">{cornerText(corners[3])}</text>
+          <text x={left + rectW + 6} y={top + 11} fontSize="9" fill="currentColor">{cornerText(corners[2])}</text>
+          <text x={left - 6} y={top + rectH - 2} fontSize="9" textAnchor="end" fill="currentColor">{cornerText(corners[0])}</text>
+          <text x={left + rectW + 6} y={top + rectH - 2} fontSize="9" fill="currentColor">{cornerText(corners[1])}</text>
+          <text x={centerX} y={top + rectH + 14} fontSize="8.5" textAnchor="middle" fill="#94a3b8">B = {res.widthM} м · L = {res.lengthM} м · p_max = {num(res.maxPressureKPa, 1)} кПа</text>
+          <text x={centerX} y={top + rectH + 26} fontSize="8.5" textAnchor="middle" fill="#94a3b8">e_x = {num(res.eccentricityXM, 2)} м; e_y = {num(res.eccentricityYM, 2)} м; i_x = {num(res.tiltAlongX, 4)}; i_y = {num(res.tiltAlongY, 4)}</text>
+          <text x={2} y={chartTop - 6} fontSize="9.5" fontWeight={600} fill="#38bdf8">Давление по диагонали (−x−y → +x+y), кПа · max {num(diagMax)}</text>
+          <rect x={chartLeft} y={chartTop} width={chartRight - chartLeft} height={chartH} fill="none" stroke="#334155" strokeWidth={0.8} rx={3} />
+          <line x1={chartLeft} y1={chartY(0)} x2={chartRight} y2={chartY(0)} stroke="#64748b" strokeDasharray="3 3" strokeWidth={0.8} />
+          {pStart < 0 && (
+            <>
+              <line x1={chartX(0)} y1={chartY(pStart)} x2={chartX(startT)} y2={chartY(0)} stroke="#64748b" strokeDasharray="3 2" strokeWidth={1.2} />
+              <line x1={chartX(startT)} y1={chartTop} x2={chartX(startT)} y2={chartY(0)} stroke="#64748b" strokeDasharray="2 2" strokeWidth={0.8} />
+              <text x={chartX(startT / 2)} y={chartY(0) + 11} fontSize="8.5" textAnchor="middle" fill="#f59e0b">отрыв</text>
+            </>
+          )}
+          <polygon points={areaPoints} fill="rgba(56,189,248,0.22)" stroke="#38bdf8" strokeWidth={1.8} />
+          <text x={chartLeft} y={chartTop + chartH + 14} fontSize="8.5" fill="#94a3b8">0</text>
+          <text x={chartRight} y={chartTop + chartH + 14} fontSize="8.5" textAnchor="end" fill="#94a3b8">диагональ √(B² + L²) = {num(Math.hypot(widthB, lengthL), 2)} м</text>
+        </svg>
+      </div>
+    );
+  };
+
   return (
     <section className="surface-card settings-section" style={{ marginTop: 18 }}>
       <div className="card-title">
@@ -914,6 +1139,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
         <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
         <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
+        <button className={`field-tab-btn ${mod === 'elastic-foundation' ? 'active' : ''}`} onClick={() => setMod('elastic-foundation')}>СП 22 · Упругое основание</button>
       </div>
 
       {supportsLoadLinking && (
@@ -1598,6 +1824,69 @@ export function DesignerChecksWorkspace({
                 : ''}
             </div>
           )}
+        </>
+      )}
+
+      {mod === 'elastic-foundation' && (
+        <>
+          <div className="form-grid">
+            <label>Расчёт на упругом основании (Винклер)
+              <select value={efKind} onChange={e => setEfKind(e.target.value as 'strip' | 'slab')}>
+                <option value="strip">Лента / балка на упругом основании и эпюры</option>
+                <option value="slab">Фундаментная плита при внецентренной нагрузке</option>
+              </select>
+            </label>
+            {efKind === 'strip' ? (
+              <>
+                <label>Длина ленты L, м<input inputMode="decimal" value={efL} onChange={e => setEfL(e.target.value)} /></label>
+                <label>Ширина ленты b, м<input inputMode="decimal" value={efB} onChange={e => setEfB(e.target.value)} /></label>
+                <label>Толщина ленты h, м<input inputMode="decimal" value={efH} onChange={e => setEfH(e.target.value)} /></label>
+                <label>Модуль бетона E, МПа<input inputMode="decimal" value={efE} onChange={e => setEfE(e.target.value)} /></label>
+                <label>Коэффициент постели k, кН/м³<input inputMode="decimal" value={efK} onChange={e => setEfK(e.target.value)} /></label>
+                <label>Равномерная нагрузка q, кН/м<input inputMode="decimal" value={efQ} onChange={e => setEfQ(e.target.value)} /></label>
+                <label>Сосредоточенная сила P, кН<input inputMode="decimal" value={efP} onChange={e => setEfP(e.target.value)} /></label>
+                <label>Точка приложения P, м от начала<input inputMode="decimal" value={efPa} onChange={e => setEfPa(e.target.value)} /></label>
+                <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={efR} onChange={e => setEfR(e.target.value)} /></label>
+                <label>Предельная осадка s_u, мм<input inputMode="decimal" value={efSlim} onChange={e => setEfSlim(e.target.value)} /></label>
+              </>
+            ) : (
+              <>
+                <label>Ширина плиты B, м<input inputMode="decimal" value={efsB} onChange={e => setEfsB(e.target.value)} /></label>
+                <label>Длина плиты L, м<input inputMode="decimal" value={efsL} onChange={e => setEfsL(e.target.value)} /></label>
+                <label>Вертикальная нагрузка N (с весом плиты), кН<input inputMode="decimal" value={efsN} onChange={e => setEfsN(e.target.value)} /></label>
+                <label>Момент Mx (вдоль стороны B), кН·м<input inputMode="decimal" value={efsMx} onChange={e => setEfsMx(e.target.value)} /></label>
+                <label>Момент My (вдоль стороны L), кН·м<input inputMode="decimal" value={efsMy} onChange={e => setEfsMy(e.target.value)} /></label>
+                <label>Коэффициент постели k, кН/м³<input inputMode="decimal" value={efsK} onChange={e => setEfsK(e.target.value)} /></label>
+                <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={efsR} onChange={e => setEfsR(e.target.value)} /></label>
+                <label>Предельный крен i_u<input inputMode="decimal" value={efsTilt} onChange={e => setEfsTilt(e.target.value)} /></label>
+                <label>Предельная осадка s_u, мм<input inputMode="decimal" value={efsSlim} onChange={e => setEfsSlim(e.target.value)} /></label>
+              </>
+            )}
+          </div>
+          {computed.ok && computed.kind === 'elastic-foundation' && (
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              {computed.res.check === 'strip' ? (
+                <>
+                  <div className="metric-card"><span>Давление под подошвой p_max</span><b>{fmt(computed.res.maxPressureKPa, 1)} кПа</b><small>1,2·R = {fmt(computed.res.edgeLimitKPa, 1)} кПа · {computed.res.passesEdgePressure ? 'ПРОХОДИТ' : 'ПЕРЕГРУЗ'} · p_min = {fmt(computed.res.minPressureKPa, 1)} кПа</small></div>
+                  <div className="metric-card"><span>Среднее давление p_ср</span><b>{fmt(computed.res.averagePressureKPa, 1)} кПа</b><small>{computed.res.passesAveragePressure ? '≤ R' : '> R'} при R = {efR} кПа</small></div>
+                  <div className="metric-card"><span>Осадка ленты s_max</span><b>{fmt(computed.res.maxSettlementMm, 2)} мм</b><small>{computed.res.passesSettlement ? '≤' : '>'} s_u = {efSlim} мм · s_min = {fmt(computed.res.minSettlementMm, 2)} мм</small></div>
+                  <div className="metric-card"><span>Момент и поперечная сила в ленте</span><b>{fmt(computed.res.maxMomentKNM, 1)} кН·м</b><small>Q_max = {fmt(computed.res.maxShearKN, 1)} кН · σ = {fmt(computed.res.maxBendingStressMPa, 2)} МПа</small></div>
+                  <div className="metric-card"><span>Жёсткость и характеристическая длина</span><b>EI = {fmt(computed.res.flexuralRigidityKNM2, 0)} кН·м²</b><small>βL = {fmt(computed.res.flexuralLengthRatio, 2)} · L₀ = {fmt(computed.res.characteristicLengthM, 2)} м</small></div>
+                  <div className="metric-card"><span>Равновесие</span><b>Σr·Δx = {fmt(computed.res.totalReactionKN, 1)} кН</b><small>q·L + P = {fmt(computed.res.totalLoadKN, 1)} кН · невязка {fmt(computed.res.equilibriumErrorPct, 2)} %</small></div>
+                </>
+              ) : (
+                <>
+                  <div className="metric-card"><span>Краевое давление p_max</span><b>{fmt(computed.res.maxPressureKPa, 1)} кПа</b><small>1,2·R = {fmt(computed.res.edgeLimitKPa, 1)} кПа · {computed.res.passesEdgePressure ? 'ПРОХОДИТ' : 'ПЕРЕГРУЗ'} · p_min = {fmt(computed.res.minPressureKPa, 1)} кПа</small></div>
+                  <div className="metric-card"><span>Среднее давление p_ср</span><b>{fmt(computed.res.averagePressureKPa, 1)} кПа</b><small>{computed.res.passesAveragePressure ? '≤ R' : '> R'} при R = {efsR} кПа</small></div>
+                  <div className="metric-card"><span>Эксцентриситеты и ядро сечения</span><b>{fmt(computed.res.eccentricityXM, 2)} / {fmt(computed.res.eccentricityYM, 2)} м</b><small>ядро B/6 = {fmt(computed.res.kernXM, 2)} м, L/6 = {fmt(computed.res.kernYM, 2)} м · {computed.res.withinKernX && computed.res.withinKernY ? 'в ядре' : 'вне ядра'}</small></div>
+                  <div className="metric-card"><span>Контакт подошвы</span><b>{fmt(computed.res.contactFraction * 100, 0)} %</b><small>{computed.res.upliftDetected ? 'частичный отрыв — модель Винклера' : 'полный контакт'}</small></div>
+                  <div className="metric-card"><span>Крен плиты i</span><b>{fmt(computed.res.maxTilt, 4)}</b><small>{computed.res.passesTilt ? '≤' : '>'} i_u = {efsTilt} · i_x = {fmt(computed.res.tiltAlongX, 4)}, i_y = {fmt(computed.res.tiltAlongY, 4)}</small></div>
+                  <div className="metric-card"><span>Осадка плиты s_max</span><b>{fmt(computed.res.maxSettlementMm, 2)} мм</b><small>{computed.res.passesSettlement ? '≤' : '>'} s_u = {efsSlim} мм · s_min = {fmt(computed.res.minSettlementMm, 2)} мм</small></div>
+                </>
+              )}
+            </div>
+          )}
+          {renderElasticFoundationDiagrams()}
         </>
       )}
 
