@@ -663,7 +663,24 @@ export function DocumentsWorkspace({
       </div>
 
       {projects.length === 0 ? (
-        <div className="surface-card settings-section"><p className="muted-copy">Сначала создайте проект в разделе «Проекты и объекты».</p></div>
+        <>
+          <div className="info-banner" style={{ marginBottom: 12 }}>
+            <b>Проект ещё не создан.</b> Для ВОР, актов и карт КОКК создайте проект в разделе «Проекты и объекты». Библиотека ТТК ниже доступна уже сейчас — для просмотра.
+          </div>
+          <TtkKokkPanel
+            project={undefined}
+            elements={[]}
+            customTemplates={[]}
+            kokkList={[]}
+            batches={[]}
+            geodeticPoints={[]}
+            pourLogs={[]}
+            attachments={[]}
+            onLaunchAosr={() => undefined}
+            onNotify={onNotify}
+            onChanged={refresh}
+          />
+        </>
       ) : (
         <>
           <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
@@ -703,9 +720,9 @@ export function DocumentsWorkspace({
             <button className={`field-tab-btn ${tab === 'geodetic' ? 'active' : ''}`} onClick={() => setTab('geodetic')}><Compass size={16} /> <span>Геодезия СП 70 ({geodeticPoints.length})</span></button>
           </div>
 
-          {tab === 'ttk-kokk' && projects.find(p => p.id === projectId) && (
+          {tab === 'ttk-kokk' && (
             <TtkKokkPanel
-              project={projects.find(p => p.id === projectId)!}
+              project={projects.find(p => p.id === projectId)}
               elements={projectElements}
               customTemplates={customTtkTemplates}
               kokkList={kokkList}

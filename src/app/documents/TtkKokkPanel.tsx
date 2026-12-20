@@ -183,7 +183,7 @@ export function TtkKokkPanel({
   onNotify,
   onChanged,
 }: {
-  project: Project;
+  project?: Project;
   elements: ConstructionElement[];
   customTemplates: CustomTtkTemplate[];
   kokkList: KokkInspectionRecord[];
@@ -230,6 +230,7 @@ export function TtkKokkPanel({
   );
 
   const startKokkFromSelected = async () => {
+    if (!project) { onNotify('Сначала создайте проект в «Проектах и объектах» — карта КОКК привязывается к проекту.'); return; }
     setBusy(true);
     try {
       const ctx = loadSiteWalkContext(project.id);
@@ -280,7 +281,7 @@ export function TtkKokkPanel({
         const hash = await sha256Hex(packed.bytes);
         const att: FieldAttachment = {
           id: crypto.randomUUID(),
-          projectId: project.id,
+          projectId: activeKokk.projectId,
           ownerKind: 'inspection',
           ownerId: activeKokk.id,
           fileName: packed.fileName,
@@ -331,7 +332,7 @@ export function TtkKokkPanel({
       id: `custom-${crypto.randomUUID().slice(0, 8)}`,
       code: `${tpl.code}-П`,
       title: `${tpl.title} (ред. проекта)`,
-      projectId: project.id,
+      projectId: project?.id ?? '',
       baseTemplateId: tpl.id,
       approvedBy: '',
       createdAt: now,
@@ -359,7 +360,7 @@ export function TtkKokkPanel({
 
   const exportDocx = async (kokk: KokkInspectionRecord) => {
     const tpl = getTtkTemplateById(kokk.templateId, customTemplates);
-    const blob = buildKokkReportDocx({ kokk, template: tpl, projectName: project.name });
+    const blob = buildKokkReportDocx({ kokk, template: tpl, projectName: project?.name ?? 'Проект не выбран' });
     const fname = `KOKK-${kokk.ttkCode}-${kokk.inspectionDate}.docx`.replace(/[^\p{L}\p{N}.-]+/gu, '_');
     const out = await deliverExportFile(blob, fname, false, `КОКК ${kokk.ttkCode}`);
     if (out === 'downloaded' || out === 'shared') onNotify(`Лист КОКК ${fname} выгружен.`);
@@ -367,7 +368,7 @@ export function TtkKokkPanel({
 
   const printKokk = (kokk: KokkInspectionRecord) => {
     const tpl = getTtkTemplateById(kokk.templateId, customTemplates);
-    const html = buildKokkPrintHtml({ kokk, template: tpl, projectName: project.name });
+    const html = buildKokkPrintHtml({ kokk, template: tpl, projectName: project?.name ?? 'Проект не выбран' });
     const win = window.open('', '_blank', 'width=1020,height=720');
     if (!win) { onNotify('Разрешите всплывающие окна для печати КОКК.'); return; }
     win.document.write(html);
@@ -440,10 +441,10 @@ export function TtkKokkPanel({
               <h4 style={{ margin: '2px 0 0' }}>{selectedTemplate.title}</h4>
             </div>
             <div className="section-actions">
-              <button type="button" className="secondary-button compact-button" onClick={() => cloneTemplateForEdit(selectedTemplate)}>
+              <button type="button" className="secondary-button compact-button" disabled={!project} title={project ? undefined : 'Сначала создайте проект'} onClick={() => cloneTemplateForEdit(selectedTemplate)}>
                 <CopyPlus size={14} /> Своя редакция ТТК
               </button>
-              <button type="button" className="primary-button compact-button" disabled={busy} onClick={() => void startKokkFromSelected()}>
+              <button type="button" className="primary-button compact-button" disabled={busy || !project} title={project ? undefined : 'Сначала создайте проект'} onClick={() => void startKokkFromSelected()}>
                 <ClipboardCheck size={14} /> Открыть КОКК по захвату
               </button>
             </div>
