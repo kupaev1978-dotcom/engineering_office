@@ -167,4 +167,16 @@ describe('object readiness board (readiness matrix & meeting summary)', () => {
     expect(board.summary.idReadinessPct).toBe(0);
     expect(board.summary.blockers).toHaveLength(0);
   });
+
+  it('extracts floor from the axis text and strips separators from the axis label', () => {
+    const board = buildObjectReadinessBoard({
+      elements: [],
+      kokkList: [kokk({ id: 'k9', templateId: 'ttk-06-concrete', ttkCode: 'ТТК-06', locationAxis: 'Этаж 1 · Оси А–Г / 1–4', overallStatus: 'in_progress' })],
+      acts: [], inspections: [], geodeticPoints: [], today,
+    });
+    expect(board.rows).toHaveLength(1);
+    expect(board.rows[0].axisLabel).toBe('Оси А–Г / 1–4');
+    expect(board.rows[0].floorLabel).toBe('Этаж 1');
+    expect(board.floors).toEqual(['Этаж 1']);
+  });
 });

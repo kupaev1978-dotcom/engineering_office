@@ -151,7 +151,7 @@ function deriveLocation(locationAxis: string | null | undefined, element?: Const
     const match = raw.match(/(?:,\s*)?(?:этаж|эт\.?|ярус)\s*№?\s*(-?\d+)/i);
     if (match) {
       floorLabel = `Этаж ${match[1]}`;
-      axisSource = raw.replace(match[0], '').trim();
+      axisSource = raw.replace(match[0], '').replace(/^[\s·,;/\-–—]+|[\s·,;/\-–—]+$/g, '').trim();
     }
   }
   const axisLabel = axisSource || (element ? `Элемент ${element.code}` : 'Без привязки');
