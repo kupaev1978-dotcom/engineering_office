@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FileSpreadsheet,
+  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileSpreadsheet,
   FileText, FolderArchive, Plus, Send, Share2, Trash2, Upload, Users,
 } from 'lucide-react';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
@@ -18,6 +18,7 @@ import {
   type ProjectParticipantsTemplate,
 } from '../../core/pto/acts';
 import { buildActDocx, buildActHtmlForPrint, buildActXlsx } from '../../core/pto/actExport';
+import { useAppNav } from '../navigation/AppNav';
 import { buildExecutiveActMinstroyXml } from '../../core/pto/minstroyXmlExport';
 import {
   buildExecutiveActsBatchZip,
@@ -65,6 +66,7 @@ export function ExecutiveActsPanel({
   onNotify: (msg: string) => void;
   onChanged: () => Promise<void>;
 }) {
+  const nav = useAppNav();
   const [acts, setActs] = useState<ExecutiveActRecord[]>([]);
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const [tpl, setTpl] = useState<ProjectParticipantsTemplate>(() =>
@@ -710,7 +712,14 @@ export function ExecutiveActsPanel({
           )}
         </div>
         {acts.length === 0 ? (
-          <p className="muted-copy">Актов по проекту пока нет. Оформите бланк выше или нажмите «Создать АОСР» в прогреве бетона, ВОР или замечании.</p>
+          <div>
+            <p className="muted-copy">Актов по проекту пока нет. Начните с готового пустого бланка по виду работ — его можно заполнить в приложении или отправить на ноутбук.</p>
+            <div className="act-export-bar" style={{ marginTop: 10 }}>
+              <button className="primary-button compact-button" onClick={() => nav.go('documents', 'blanks')}>
+                <FilePlus2 size={15} /> Открыть библиотеку бланков
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="geometry-list">
             {acts.map(act => {

@@ -67,12 +67,14 @@ import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttk
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
+import { BlankFormsPanel } from './BlankFormsPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
   acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
+  blanks: { title: 'Бланки актов', hint: 'Пустые бланки по видам работ: заполнить в приложении или отправить на ноутбук', Icon: ClipboardList },
   'ttk-kokk': { title: 'ТТК и КОКК', hint: 'Технологические карты и карты операционного контроля по захватам', Icon: ClipboardList },
   vor: { title: 'ВОР и КС-6а', hint: 'Ведомость объёмов работ, приёмки и накопительная ведомость', Icon: ClipboardList },
   'm29-warehouse': { title: 'Склад М-29 и заявка', hint: 'Баланс материалов, перерасход и заявка снабжению', Icon: PackageCheck },
@@ -699,6 +701,7 @@ export function DocumentsWorkspace({
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
     { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
+    { id: 'blanks', title: 'Бланки актов', detail: 'Пустые бланки по видам работ · Word / Excel', Icon: ClipboardList },
     { id: 'ttk-kokk', title: 'ТТК и КОКК', detail: `${kokkList.length} КОКК · карты и схемы`, Icon: ClipboardList },
     { id: 'vor', title: 'ВОР и КС-6а', detail: `${workItems.length} позиций · приёмки`, Icon: ClipboardList },
     { id: 'm29-warehouse', title: 'Склад М-29 и заявка', detail: 'Баланс материалов и дозаказ', Icon: PackageCheck },
@@ -767,10 +770,15 @@ export function DocumentsWorkspace({
             onChanged={refresh}
           />
           )}
+          {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
         </>
       ) : (
         <>
           {screenMeta && projectStrip}
+
+          {tab === 'blanks' && (
+            <BlankFormsPanel project={projects.find(p => p.id === projectId)} onNotify={onNotify} />
+          )}
 
           {tab === 'ttk-kokk' && (
             <TtkKokkPanel

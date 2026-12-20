@@ -38,6 +38,7 @@ import { calculationRepository } from '../../infrastructure/database/calculation
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
+import { exportCalculationReport } from '../calculations/reportExport';
 
 type FieldTab = 'rebar-sub' | 'rebar-lap' | 'rebar-pro' | 'concrete' | 'formwork' | 'earth' | 'rigging' | 'survey' | 'sheet-nesting' | 'site-eng-pro' | 'norm-checks' | 'building-modules' | 'norms-field';
 
@@ -435,6 +436,26 @@ export function FieldCalculatorsWorkspace({
     else if (outcome === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
   };
 
+  /** Расчётная записка с формулами, пунктами норм, выводами и подписями. */
+  const exportReport = async (format: 'docx' | 'pdf', share = false) => {
+    if (!computed.ok) { onNotify(computed.error); return; }
+    const record = await buildSnapshotRecord(effectiveProjectId || 'field-standalone');
+    if (!record) return;
+    const project = projects.find(p => p.id === effectiveProjectId);
+    await exportCalculationReport({
+      format,
+      share,
+      task: record.task,
+      revisions: [record.revision],
+      context: {
+        projectName: project?.name ?? 'Полевой расчёт (без проекта)',
+        objectName: project ? `${project.code} · ${project.name}` : undefined,
+        executor: elementId ? projectElements.find(el => el.id === elementId)?.name : undefined,
+      },
+      onNotify,
+    });
+  };
+
   const exportActionBar = (
     <div className="section-actions">
       <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', false)}>
@@ -442,6 +463,12 @@ export function FieldCalculatorsWorkspace({
       </button>
       <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('xlsx', false)}>
         <FileSpreadsheet size={15} /> Excel
+      </button>
+      <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportReport('docx')}>
+        <FileText size={15} /> Отчёт
+      </button>
+      <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportReport('pdf')}>
+        <FileText size={15} /> Отчёт PDF
       </button>
       <button className="secondary-button" disabled={!computed.ok} onClick={() => void exportField('docx', true)}>
         <Send size={15} /> На ноутбук
