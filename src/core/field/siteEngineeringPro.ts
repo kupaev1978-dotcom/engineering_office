@@ -191,6 +191,77 @@ export function calculateSheetPileAndDewatering(args: {
 // 2. МОНОЛИТНЫЕ / СТАЛЬНЫЕ ЛЕСТНИЧНЫЕ МАРШИ И ПАНДУСЫ
 // =========================================================================
 
+/** Сборная железобетонная перемычка (оценочный ряд по серии 1.038.1-1 / ГОСТ 948). */
+export interface PrecastLintelSpec {
+  code: string;
+  /** Максимальная ширина проёма в свету, м. */
+  openingWidthM: number;
+  /** Несущая способность по изгибающему моменту, кН·м. */
+  capacityMomentKNM: number;
+  /** Несущая способность по поперечной силе, кН. */
+  capacityShearKN: number;
+  /** Ширина сечения перемычки (для опирания на кладку), мм. */
+  widthMm: number;
+  /** Высота сечения перемычки, мм. */
+  heightMm: number;
+}
+
+export const PRECAST_LINTELS: readonly PrecastLintelSpec[] = [
+  { code: '2ПБ-10', openingWidthM: 1.0, capacityMomentKNM: 8, capacityShearKN: 12, widthMm: 120, heightMm: 140 },
+  { code: '2ПБ-13', openingWidthM: 1.3, capacityMomentKNM: 12, capacityShearKN: 16, widthMm: 120, heightMm: 140 },
+  { code: '2ПБ-16', openingWidthM: 1.6, capacityMomentKNM: 16, capacityShearKN: 20, widthMm: 120, heightMm: 140 },
+  { code: '2ПБ-19', openingWidthM: 1.9, capacityMomentKNM: 20, capacityShearKN: 24, widthMm: 120, heightMm: 140 },
+  { code: '2ПБ-22', openingWidthM: 2.2, capacityMomentKNM: 24, capacityShearKN: 28, widthMm: 120, heightMm: 140 },
+  { code: '2ПБ-25', openingWidthM: 2.5, capacityMomentKNM: 28, capacityShearKN: 32, widthMm: 120, heightMm: 140 },
+  { code: '3ПБ-27', openingWidthM: 2.7, capacityMomentKNM: 36, capacityShearKN: 40, widthMm: 120, heightMm: 220 },
+  { code: '3ПБ-30', openingWidthM: 3.0, capacityMomentKNM: 44, capacityShearKN: 48, widthMm: 120, heightMm: 220 },
+];
+
+const STAIR_E_B_MPA = 30000;
+const STAIR_DEFLECTION_LIMIT_RATIO = 200;
+
+export interface StairStructureResult {
+  flightLiveLoadKPa: number;
+  flightDesignLoadKNPerM: number;
+  flightMomentKNM: number;
+  flightEffectiveDepthMm: number;
+  flightRequiredAsMm2PerM: number;
+  flightProvidedAsMm2PerM: number;
+  flightRebarPasses: boolean;
+  flightDeflectionMm: number;
+  flightDeflectionLimitMm: number;
+  flightDeflectionPasses: boolean;
+  flightPasses: boolean;
+  stringerLineLoadKNPerM: number;
+  stringerMomentKNM: number;
+  stringerEffectiveDepthMm: number;
+  stringerRequiredAsMm2: number;
+  stringerProvidedAsMm2: number;
+  stringerRebarPasses: boolean;
+  stringerDeflectionMm: number;
+  stringerDeflectionLimitMm: number;
+  stringerDeflectionPasses: boolean;
+  stringerPasses: boolean;
+  lintelSpanM: number;
+  lintelEffectiveSpanM: number;
+  lintelDesignLoadKNPerM: number;
+  lintelMomentKNM: number;
+  lintelShearKN: number;
+  lintel: PrecastLintelSpec;
+  lintelMomentUtilizationPct: number;
+  lintelShearUtilizationPct: number;
+  lintelSpanPasses: boolean;
+  lintelMomentPasses: boolean;
+  lintelShearPasses: boolean;
+  lintelPasses: boolean;
+  bearingReactionKN: number;
+  bearingAreaMm2: number;
+  bearingCapacityKN: number;
+  bearingUtilizationPct: number;
+  bearingPasses: boolean;
+  passes: boolean;
+}
+
 export interface StairAndRampResult {
   riserCount: number;
   treadCount: number;
@@ -206,6 +277,7 @@ export interface StairAndRampResult {
   rampLengthM: number;
   rampPassesSlope: boolean;
   rampConcreteVolumeM3: number;
+  structure: StairStructureResult;
   steps: CalculationStep[];
   warnings: string[];
 }
@@ -221,6 +293,36 @@ export function calculateStaircaseAndRamp(args: {
   rampSlopePercent?: number; // уклон пандуса, % (по СП 59 <= 5..8%)
   rampWidthM?: number;
   rampSlabThicknessMm?: number;
+  /** Полезная нагрузка на марш q, кПа (по умолчанию 3 кПа). */
+  flightLiveLoadKPa?: number;
+  /** Коэффициент надёжности по нагрузке γ_f (по умолчанию 1,2). */
+  loadFactor?: number;
+  /** Защитный слой рабочей арматуры марша и косоура a, мм (по умолчанию 25 мм). */
+  coverMm?: number;
+  /** Диаметр рабочей арматуры плиты марша, мм (по умолчанию 14 мм). */
+  rebarDiaMm?: number;
+  /** Шаг рабочей арматуры плиты марша, мм (по умолчанию 200 мм). */
+  rebarStepMm?: number;
+  /** Расчётное сопротивление арматуры Rs, МПа (по умолчанию 435 МПа — А500С). */
+  steelStrengthMPa?: number;
+  /** Количество косоуров (по умолчанию 2). */
+  stringerCount?: number;
+  /** Ширина косоура b, мм (по умолчанию 250 мм). */
+  stringerWidthMm?: number;
+  /** Высота косоура h, мм (по умолчанию 350 мм). */
+  stringerHeightMm?: number;
+  /** Диаметр арматуры косоура, мм (по умолчанию 16 мм). */
+  stringerRebarDiaMm?: number;
+  /** Число стержней арматуры косоура (по умолчанию 2). */
+  stringerRebarCount?: number;
+  /** Ширина проёма под перемычку l, м (по умолчанию 1,5 м). */
+  openingWidthM?: number;
+  /** Глубина опирания перемычки на кладку a, мм (по умолчанию 250 мм). */
+  lintelSupportDepthMm?: number;
+  /** Нагрузка на перемычку q, кН/м (по умолчанию 12 кН/м). */
+  lintelLoadKNPerM?: number;
+  /** Расчётное сопротивление кладки R, МПа (по умолчанию 2,0 МПа). */
+  masonryResistanceMPa?: number;
 }): StairAndRampResult {
   pos(args.floorHeightMm, 'Высота подъёма марша ΔH, мм');
   pos(args.treadWidthMm, 'Ширина проступи b, мм');
@@ -254,6 +356,140 @@ export function calculateStaircaseAndRamp(args: {
   const rThickM = Math.max(0.1, (args.rampSlabThicknessMm ?? 150) / 1000);
   const rampConcreteVolumeM3 = rampLengthM * rWidthM * rThickM;
 
+  // Прочность и прогиб плиты марша, косоура и подбор сборной перемычки (СП 63 / СП 15)
+  const flightLiveLoadKPa = args.flightLiveLoadKPa ?? 3;
+  nonNeg(flightLiveLoadKPa, 'Полезная нагрузка на марш q, кПа');
+  const loadFactor = args.loadFactor ?? 1.2;
+  if (!Number.isFinite(loadFactor) || loadFactor < 1) {
+    throw new RangeError('Коэффициент надёжности по нагрузке γ_f должен быть не меньше 1,0.');
+  }
+  const coverMm = args.coverMm ?? 25;
+  nonNeg(coverMm, 'Защитный слой арматуры a, мм');
+  const rebarDiaMm = args.rebarDiaMm ?? 14;
+  pos(rebarDiaMm, 'Диаметр рабочей арматуры марша, мм');
+  const rebarStepMm = args.rebarStepMm ?? 200;
+  pos(rebarStepMm, 'Шаг рабочей арматуры марша, мм');
+  const steelStrengthMPa = args.steelStrengthMPa ?? 435;
+  pos(steelStrengthMPa, 'Расчётное сопротивление арматуры Rs, МПа');
+  const stringerCount = Math.max(1, Math.round(args.stringerCount ?? 2));
+  const stringerWidthMm = args.stringerWidthMm ?? 250;
+  pos(stringerWidthMm, 'Ширина косоура b, мм');
+  const stringerHeightMm = args.stringerHeightMm ?? 350;
+  pos(stringerHeightMm, 'Высота косоура h, мм');
+  const stringerRebarDiaMm = args.stringerRebarDiaMm ?? 16;
+  pos(stringerRebarDiaMm, 'Диаметр арматуры косоура, мм');
+  const stringerRebarCount = Math.max(1, Math.round(args.stringerRebarCount ?? 2));
+  const openingWidthM = args.openingWidthM ?? 1.5;
+  pos(openingWidthM, 'Ширина проёма l, м');
+  const lintelSupportDepthMm = args.lintelSupportDepthMm ?? 250;
+  pos(lintelSupportDepthMm, 'Глубина опирания перемычки a, мм');
+  const lintelLoadKNPerM = args.lintelLoadKNPerM ?? 12;
+  nonNeg(lintelLoadKNPerM, 'Нагрузка на перемычку q, кН/м');
+  const masonryResistanceMPa = args.masonryResistanceMPa ?? 2.0;
+  pos(masonryResistanceMPa, 'Расчётное сопротивление кладки R, МПа');
+
+  const slabThicknessM = args.waistSlabThicknessMm / 1000;
+  const selfWeightKPa = slabThicknessM * 25;
+  const flightDesignLoadKNPerM = (flightLiveLoadKPa + selfWeightKPa) * loadFactor;
+  const flightMomentKNM = (flightDesignLoadKNPerM * horizontalRunM * horizontalRunM) / 8;
+  const flightEffectiveDepthMm = args.waistSlabThicknessMm - coverMm - rebarDiaMm / 2;
+  if (flightEffectiveDepthMm <= 20) {
+    throw new RangeError('Защитный слой и диаметр арматуры не помещаются в толщину плиты марша — уменьшите a или диаметр.');
+  }
+  const flightRequiredAsMm2PerM = (flightMomentKNM * 1e6) / (0.9 * steelStrengthMPa * flightEffectiveDepthMm);
+  const rebarAreaMm2 = (Math.PI * rebarDiaMm * rebarDiaMm) / 4;
+  const flightProvidedAsMm2PerM = rebarAreaMm2 * (1000 / rebarStepMm);
+  const flightRebarPasses = flightProvidedAsMm2PerM >= flightRequiredAsMm2PerM - 1e-9;
+  const flightNormLoadKNPerM = flightLiveLoadKPa + selfWeightKPa;
+  const flightInertiaMm4 = (1000 * Math.pow(args.waistSlabThicknessMm, 3)) / 12;
+  const flightSpanMm = horizontalRunM * 1000;
+  const flightDeflectionMm = (5 * flightNormLoadKNPerM * Math.pow(flightSpanMm, 4)) / (384 * STAIR_E_B_MPA * flightInertiaMm4);
+  const flightDeflectionLimitMm = flightSpanMm / STAIR_DEFLECTION_LIMIT_RATIO;
+  const flightDeflectionPasses = flightDeflectionMm <= flightDeflectionLimitMm + 1e-9;
+  const flightPasses = flightRebarPasses && flightDeflectionPasses;
+
+  const stringerSelfWeightKNPerM = (stringerWidthMm / 1000) * (stringerHeightMm / 1000) * 25;
+  const stringerLineLoadKNPerM = (flightDesignLoadKNPerM * args.stairWidthM) / stringerCount + stringerSelfWeightKNPerM * loadFactor;
+  const stringerMomentKNM = (stringerLineLoadKNPerM * horizontalRunM * horizontalRunM) / 8;
+  const stringerEffectiveDepthMm = stringerHeightMm - coverMm - stringerRebarDiaMm / 2;
+  if (stringerEffectiveDepthMm <= 20) {
+    throw new RangeError('Защитный слой и диаметр арматуры не помещаются в высоту косоура — увеличьте высоту косоура.');
+  }
+  const stringerRequiredAsMm2 = (stringerMomentKNM * 1e6) / (0.9 * steelStrengthMPa * stringerEffectiveDepthMm);
+  const stringerProvidedAsMm2 = stringerRebarCount * ((Math.PI * stringerRebarDiaMm * stringerRebarDiaMm) / 4);
+  const stringerRebarPasses = stringerProvidedAsMm2 >= stringerRequiredAsMm2 - 1e-9;
+  const stringerNormLoadKNPerM = (flightNormLoadKNPerM * args.stairWidthM) / stringerCount + stringerSelfWeightKNPerM;
+  const stringerInertiaMm4 = (stringerWidthMm * Math.pow(stringerHeightMm, 3)) / 12;
+  const stringerDeflectionMm = (5 * stringerNormLoadKNPerM * Math.pow(flightSpanMm, 4)) / (384 * STAIR_E_B_MPA * stringerInertiaMm4);
+  const stringerDeflectionLimitMm = flightSpanMm / STAIR_DEFLECTION_LIMIT_RATIO;
+  const stringerDeflectionPasses = stringerDeflectionMm <= stringerDeflectionLimitMm + 1e-9;
+  const stringerPasses = stringerRebarPasses && stringerDeflectionPasses;
+
+  const lintelEffectiveSpanM = openingWidthM + lintelSupportDepthMm / 1000;
+  const lintelDesignLoadKNPerM = lintelLoadKNPerM * loadFactor;
+  const lintelMomentKNM = (lintelDesignLoadKNPerM * lintelEffectiveSpanM * lintelEffectiveSpanM) / 8;
+  const lintelShearKN = (lintelDesignLoadKNPerM * lintelEffectiveSpanM) / 2;
+  const lintel = PRECAST_LINTELS.find(l =>
+    l.openingWidthM >= openingWidthM - 1e-9
+    && l.capacityMomentKNM >= lintelMomentKNM - 1e-9
+    && l.capacityShearKN >= lintelShearKN - 1e-9,
+  ) ?? PRECAST_LINTELS[PRECAST_LINTELS.length - 1];
+  const lintelSpanPasses = lintel.openingWidthM >= openingWidthM - 1e-9;
+  const lintelMomentPasses = lintel.capacityMomentKNM >= lintelMomentKNM - 1e-9;
+  const lintelShearPasses = lintel.capacityShearKN >= lintelShearKN - 1e-9;
+  const lintelPasses = lintelSpanPasses && lintelMomentPasses && lintelShearPasses;
+  const lintelMomentUtilizationPct = (lintelMomentKNM / lintel.capacityMomentKNM) * 100;
+  const lintelShearUtilizationPct = (lintelShearKN / lintel.capacityShearKN) * 100;
+  const bearingReactionKN = lintelShearKN;
+  const bearingAreaMm2 = lintel.widthMm * lintelSupportDepthMm;
+  // Кладка на смятие: N ≤ ψ·d·R·A_c, ψ = 1 (равномерная), d = 1,5 − 0,5ψ = 1
+  const bearingCapacityKN = (masonryResistanceMPa * bearingAreaMm2) / 1000;
+  const bearingUtilizationPct = (bearingReactionKN / bearingCapacityKN) * 100;
+  const bearingPasses = bearingReactionKN <= bearingCapacityKN + 1e-9;
+  const structurePasses = flightPasses && stringerPasses && lintelPasses && bearingPasses;
+
+  const structure: StairStructureResult = {
+    flightLiveLoadKPa,
+    flightDesignLoadKNPerM,
+    flightMomentKNM,
+    flightEffectiveDepthMm,
+    flightRequiredAsMm2PerM,
+    flightProvidedAsMm2PerM,
+    flightRebarPasses,
+    flightDeflectionMm,
+    flightDeflectionLimitMm,
+    flightDeflectionPasses,
+    flightPasses,
+    stringerLineLoadKNPerM,
+    stringerMomentKNM,
+    stringerEffectiveDepthMm,
+    stringerRequiredAsMm2,
+    stringerProvidedAsMm2,
+    stringerRebarPasses,
+    stringerDeflectionMm,
+    stringerDeflectionLimitMm,
+    stringerDeflectionPasses,
+    stringerPasses,
+    lintelSpanM: openingWidthM,
+    lintelEffectiveSpanM,
+    lintelDesignLoadKNPerM,
+    lintelMomentKNM,
+    lintelShearKN,
+    lintel,
+    lintelMomentUtilizationPct,
+    lintelShearUtilizationPct,
+    lintelSpanPasses,
+    lintelMomentPasses,
+    lintelShearPasses,
+    lintelPasses,
+    bearingReactionKN,
+    bearingAreaMm2,
+    bearingCapacityKN,
+    bearingUtilizationPct,
+    bearingPasses,
+    passes: structurePasses,
+  };
+
   const warnings: string[] = [];
   if (!blondelComfortable) {
     warnings.push(`Формула шага 2h + b = ${blondelSumMm.toFixed(0)} мм выходит за комфортный коридор 600–640 мм.`);
@@ -263,6 +499,27 @@ export function calculateStaircaseAndRamp(args: {
   }
   if (!rampPassesSlope) {
     warnings.push(`Уклон пандуса ${rSlopePct}% превышает нормативный максимум 5–8% для МГН (СП 59.13330).`);
+  }
+  warnings.push('Расчёт оценочный: изгиб плиты марша и косоура принят по балочной схеме на горизонтальной проекции, арматура — по СП 63.13330, прогиб — по упругой стадии (E_b = 30 000 МПа) с пределом L/200; перемычка — по оценочному ряду серии 1.038.1-1 (ГОСТ 948), опирание — по СП 15.13330; уточните по проекту и сертификатам.');
+  if (!flightRebarPasses) {
+    warnings.push(`ПРЕВЫШЕНИЕ: арматура плиты марша Ø${rebarDiaMm} шаг ${rebarStepMm} мм даёт As = ${flightProvidedAsMm2PerM.toFixed(0)} мм²/м < требуемых ${flightRequiredAsMm2PerM.toFixed(0)} мм²/м (M = ${flightMomentKNM.toFixed(1)} кН·м) — уменьшите шаг или увеличьте диаметр.`);
+  }
+  if (!flightDeflectionPasses) {
+    warnings.push(`ПРОГИБ МАРША: f = ${flightDeflectionMm.toFixed(2)} мм > предела L/200 = ${flightDeflectionLimitMm.toFixed(1)} мм — увеличьте толщину плиты марша или уменьшите пролёт.`);
+  }
+  if (!stringerRebarPasses) {
+    warnings.push(`ПРЕВЫШЕНИЕ: арматура косоура ${stringerRebarCount}×Ø${stringerRebarDiaMm} мм даёт As = ${stringerProvidedAsMm2.toFixed(0)} мм² < требуемых ${stringerRequiredAsMm2.toFixed(0)} мм² (M = ${stringerMomentKNM.toFixed(1)} кН·м) — увеличьте сечение или арматуру косоура.`);
+  }
+  if (!stringerDeflectionPasses) {
+    warnings.push(`ПРОГИБ КОСОУРА: f = ${stringerDeflectionMm.toFixed(2)} мм > предела L/200 = ${stringerDeflectionLimitMm.toFixed(1)} мм — увеличьте высоту или ширину косоура.`);
+  }
+  if (!lintelSpanPasses) {
+    warnings.push(`ПЕРЕМЫЧКА НЕ ПОДОБРАНА: проём ${openingWidthM.toFixed(2)} м больше максимального в ряду (${PRECAST_LINTELS[PRECAST_LINTELS.length - 1].openingWidthM} м) — уточните по серии 1.038.1-1 (ГОСТ 948).`);
+  } else if (!lintelMomentPasses || !lintelShearPasses) {
+    warnings.push(`ПЕРЕМЫЧКА ${lintel.code} НЕ ПРОХОДИТ: M = ${lintelMomentKNM.toFixed(1)} / ${lintel.capacityMomentKNM} кН·м, Q = ${lintelShearKN.toFixed(1)} / ${lintel.capacityShearKN} кН — выберите перемычку с большей несущей способностью.`);
+  }
+  if (!bearingPasses) {
+    warnings.push(`ОПИРАНИЕ ПЕРЕМЫЧКИ: реакция ${bearingReactionKN.toFixed(1)} кН > несущей способности кладки на смятие ${bearingCapacityKN.toFixed(1)} кН (R = ${masonryResistanceMPa} МПа, площадь ${bearingAreaMm2.toFixed(0)} мм²) — увеличьте глубину опирания или марку кладки.`);
   }
 
   return {
@@ -280,12 +537,31 @@ export function calculateStaircaseAndRamp(args: {
     rampLengthM,
     rampPassesSlope,
     rampConcreteVolumeM3,
+    structure,
     warnings,
     steps: [
       { stepTitle: 'Разбивка ступеней и формула шага (Блонделя)', formula: 'n = ΔH / h;  2h + b ∈ [600; 640] мм', result: `${riserCount} подъёмов (${treadCount} прост.) · ${actualRiserHeightMm.toFixed(1)}×${actualTreadWidthMm} мм · 2h+b = ${blondelSumMm.toFixed(0)} мм` },
       { stepTitle: 'Габариты и наклон марша', formula: 'L_гор = (n−1)·b;  L_накл = √(L_гор² + ΔH_прост²)', result: `Гориз. ${horizontalRunM.toFixed(2)} м · Накл. ${inclinedLengthM.toFixed(2)} м · Угол ${slopeDegrees.toFixed(1)}°` },
       { stepTitle: 'Объём бетона и арматура марша', formula: 'V = B · (L_накл·δ + n · 0.5·h·b)', result: `Бетон ${concreteVolumeM3.toFixed(2)} м³ · Арматура ~${estimatedRebarKg.toFixed(0)} кг` },
       { stepTitle: 'Пандус / съезд (СП 59.13330)', formula: 'L_п = ΔH / (i% / 100)', result: `Длина ${rampLengthM.toFixed(2)} м при ${rSlopePct}% (${rampPassesSlope ? 'норма ≤8%' : 'круто!'}) · Бетон ${rampConcreteVolumeM3.toFixed(2)} м³` },
+      {
+        stepTitle: 'Прочность и прогиб плиты марша',
+        formula: 'M = q_д·L²/8;  As = M/(0,9·Rs·h0);  f = 5·q_н·L⁴/(384·E·I)',
+        result: `q_д = ${flightDesignLoadKNPerM.toFixed(2)} кН/м · M = ${flightMomentKNM.toFixed(1)} кН·м · h0 = ${flightEffectiveDepthMm.toFixed(0)} мм · As_тр = ${flightRequiredAsMm2PerM.toFixed(0)} ≤ As = ${flightProvidedAsMm2PerM.toFixed(0)} мм²/м (Ø${rebarDiaMm} шаг ${rebarStepMm}) · f = ${flightDeflectionMm.toFixed(2)} ≤ ${flightDeflectionLimitMm.toFixed(1)} мм — ${flightPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+        clauseRef: 'СП 63.13330',
+      },
+      {
+        stepTitle: 'Прочность и прогиб косоура',
+        formula: 'p = q_д·B/n + b·h·25·γ_f;  M = p·L²/8;  As = M/(0,9·Rs·h0);  f = 5·q_н·L⁴/(384·E·I)',
+        result: `p = ${stringerLineLoadKNPerM.toFixed(2)} кН/м · M = ${stringerMomentKNM.toFixed(1)} кН·м · h0 = ${stringerEffectiveDepthMm.toFixed(0)} мм · As_тр = ${stringerRequiredAsMm2.toFixed(0)} ≤ As = ${stringerProvidedAsMm2.toFixed(0)} мм² (${stringerRebarCount}×Ø${stringerRebarDiaMm}) · f = ${stringerDeflectionMm.toFixed(2)} ≤ ${stringerDeflectionLimitMm.toFixed(1)} мм — ${stringerPasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+        clauseRef: 'СП 63.13330',
+      },
+      {
+        stepTitle: 'Подбор сборной перемычки и проверка опирания',
+        formula: 'L_0 = l + a;  M = q_д·L_0²/8;  Q = q_д·L_0/2;  N_оп = Q ≤ ψ·d·R·A_c',
+        result: `L_0 = ${lintelEffectiveSpanM.toFixed(2)} м · M = ${lintelMomentKNM.toFixed(1)} кН·м · Q = ${lintelShearKN.toFixed(1)} кН → ${lintel.code} (M_н = ${lintel.capacityMomentKNM} кН·м, Q_н = ${lintel.capacityShearKN} кН); опирание: A_c = ${bearingAreaMm2.toFixed(0)} мм², N_оп = ${bearingCapacityKN.toFixed(1)} кН (R = ${masonryResistanceMPa} МПа), запас ${(100 - bearingUtilizationPct).toFixed(0)} % — ${structurePasses ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}`,
+        clauseRef: 'СП 63.13330 / СП 15.13330',
+      },
     ],
   };
 }

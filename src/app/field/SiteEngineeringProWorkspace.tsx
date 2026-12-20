@@ -85,6 +85,23 @@ export function SiteEngineeringProWorkspace({
   const [rmpSlope, setRmpSlope] = useState('5');
   const [rmpWidth, setRmpWidth] = useState('1.2');
 
+  // 2а. Прочность марша, косоура и перемычка
+  const [stLiveLoad, setStLiveLoad] = useState('3');
+  const [stLoadFactor, setStLoadFactor] = useState('1.2');
+  const [stCover, setStCover] = useState('25');
+  const [stMainDia, setStMainDia] = useState('14');
+  const [stMainStep, setStMainStep] = useState('200');
+  const [stRs, setStRs] = useState('435');
+  const [stStrCount, setStStrCount] = useState('2');
+  const [stStrB, setStStrB] = useState('250');
+  const [stStrH, setStStrH] = useState('350');
+  const [stStrDia, setStStrDia] = useState('16');
+  const [stStrBars, setStStrBars] = useState('2');
+  const [stOpeningW, setStOpeningW] = useState('1.5');
+  const [stLintelSupport, setStLintelSupport] = useState('250');
+  const [stLintelLoad, setStLintelLoad] = useState('12');
+  const [stMasonryR, setStMasonryR] = useState('2.0');
+
   // 3. Трубная изоляция от конденсата и фитинги ОВ/ВК
   const [piDia, setPiDia] = useState('89');
   const [piMedT, setPiMedT] = useState('5');
@@ -194,6 +211,21 @@ export function SiteEngineeringProWorkspace({
             rampHeightMm: parseNum(rmpHeight || '600'),
             rampSlopePercent: parseNum(rmpSlope || '5'),
             rampWidthM: parseNum(rmpWidth || '1.2'),
+            flightLiveLoadKPa: parseNum(stLiveLoad || '3'),
+            loadFactor: parseNum(stLoadFactor || '1.2'),
+            coverMm: parseNum(stCover || '25'),
+            rebarDiaMm: parseNum(stMainDia),
+            rebarStepMm: parseNum(stMainStep),
+            steelStrengthMPa: parseNum(stRs || '435'),
+            stringerCount: parseNum(stStrCount || '2'),
+            stringerWidthMm: parseNum(stStrB),
+            stringerHeightMm: parseNum(stStrH),
+            stringerRebarDiaMm: parseNum(stStrDia),
+            stringerRebarCount: parseNum(stStrBars || '2'),
+            openingWidthM: parseNum(stOpeningW),
+            lintelSupportDepthMm: parseNum(stLintelSupport),
+            lintelLoadKNPerM: parseNum(stLintelLoad || '0'),
+            masonryResistanceMPa: parseNum(stMasonryR || '2'),
           }),
         };
       }
@@ -229,6 +261,8 @@ export function SiteEngineeringProWorkspace({
     sub, spScheme, spDepth, spStrutDepth, spPhi, spGamma, spQ, spSpacing, spWx, spRy, spPitArea, spPitPerim, spWaterHead, spKf, spRain, spPumpCap,
     slHeight, slAngle, slQ, slGw, slEmbed, slNorm, slLayers,
     stFloorH, stTargetH, stTreadB, stWidth, stSlabT, stRebarRate, rmpHeight, rmpSlope, rmpWidth,
+    stLiveLoad, stLoadFactor, stCover, stMainDia, stMainStep, stRs, stStrCount, stStrB, stStrH, stStrDia, stStrBars,
+    stOpeningW, stLintelSupport, stLintelLoad, stMasonryR,
     piDia, piMedT, piAmbT, piAmbRh, piLambda, piLen, piElbows, piTees, piHangerStep,
     mmItems, mmPricePerTon, mmPaintPricePerM2,
   ]);
@@ -329,7 +363,20 @@ export function SiteEngineeringProWorkspace({
           value: `${r.thicknessM} м / ${r.phiDeg}° / ${r.cohesionKPa} кПа / ${r.unitWeightKNM3} кН/м³`,
         })),
       ]
-      : [];
+      : computed.kind === 'stairs-ramps'
+        ? [
+            { key: 'floorH', label: 'Высота марша ΔH, мм', value: parseNum(stFloorH) },
+            { key: 'tread', label: 'Проступь b, мм', value: parseNum(stTreadB) },
+            { key: 'stairWidth', label: 'Ширина марша B, м', value: parseNum(stWidth) },
+            { key: 'slabT', label: 'Толщина плиты марша δ, мм', value: parseNum(stSlabT) },
+            { key: 'qLive', label: 'Полезная нагрузка на марш q, кПа', value: parseNum(stLiveLoad || '3') },
+            { key: 'gammaF', label: 'Коэффициент надёжности γ_f', value: parseNum(stLoadFactor || '1.2') },
+            { key: 'cover', label: 'Защитный слой a, мм', value: parseNum(stCover || '25') },
+            { key: 'rebar', label: 'Арматура плиты марша Ø / шаг, мм', value: `Ø${stMainDia} / ${stMainStep}` },
+            { key: 'stringers', label: 'Косоуры: количество / сечение / арматура', value: `${stStrCount} × ${stStrB}×${stStrH} мм / ${stStrBars}×Ø${stStrDia}` },
+            { key: 'lintel', label: 'Проём и нагрузка на перемычку', value: `${stOpeningW} м / ${stLintelLoad} кН/м · опирание ${stLintelSupport} мм · кладка R=${stMasonryR} МПа` },
+          ]
+        : [];
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
@@ -477,6 +524,7 @@ export function SiteEngineeringProWorkspace({
       )}
 
       {sub === 'stairs-ramps' && (
+        <>
         <div className="form-grid">
           <label>Высота марша / этажа ΔH, мм<input inputMode="numeric" value={stFloorH} onChange={e => setStFloorH(e.target.value)} /></label>
           <label>Целевой подступенок, мм<input inputMode="numeric" value={stTargetH} onChange={e => setStTargetH(e.target.value)} /></label>
@@ -488,6 +536,38 @@ export function SiteEngineeringProWorkspace({
           <label>Уклон пандуса, % (СП 59 ≤5–8%)<input inputMode="decimal" value={rmpSlope} onChange={e => setRmpSlope(e.target.value)} /></label>
           <label>Ширина пандуса, м<input inputMode="decimal" value={rmpWidth} onChange={e => setRmpWidth(e.target.value)} /></label>
         </div>
+        <div className="card-title" style={{ marginTop: 14 }}>
+          <div>
+            <span className="kicker">ПРОЧНОСТЬ МАРША, КОСОУРА И ПЕРЕМЫЧКА · СП 63 / СП 15</span>
+            <h4 style={{ margin: '2px 0 0' }}>Арматура плиты марша, косоур и подбор перемычки над проёмом</h4>
+          </div>
+        </div>
+        <div className="form-grid">
+          <label>Полезная нагрузка на марш q, кПа<input inputMode="decimal" value={stLiveLoad} onChange={e => setStLiveLoad(e.target.value)} /></label>
+          <label>Коэффициент надёжности γ_f<input inputMode="decimal" value={stLoadFactor} onChange={e => setStLoadFactor(e.target.value)} /></label>
+          <label>Защитный слой a, мм<input inputMode="decimal" value={stCover} onChange={e => setStCover(e.target.value)} /></label>
+          <label>Рабочая арматура марша Ø, мм
+            <select value={stMainDia} onChange={e => setStMainDia(e.target.value)}>
+              {[8, 10, 12, 14, 16, 18, 20, 22, 25].map(d => <option key={d} value={d}>Ø{d}</option>)}
+            </select>
+          </label>
+          <label>Шаг арматуры марша, мм<input inputMode="decimal" value={stMainStep} onChange={e => setStMainStep(e.target.value)} /></label>
+          <label>Rs арматуры, МПа<input inputMode="decimal" value={stRs} onChange={e => setStRs(e.target.value)} /></label>
+          <label>Косоуров, шт<input inputMode="numeric" value={stStrCount} onChange={e => setStStrCount(e.target.value)} /></label>
+          <label>Ширина косоура b, мм<input inputMode="decimal" value={stStrB} onChange={e => setStStrB(e.target.value)} /></label>
+          <label>Высота косоура h, мм<input inputMode="decimal" value={stStrH} onChange={e => setStStrH(e.target.value)} /></label>
+          <label>Арматура косоура Ø, мм
+            <select value={stStrDia} onChange={e => setStStrDia(e.target.value)}>
+              {[10, 12, 14, 16, 18, 20, 22, 25, 28, 32].map(d => <option key={d} value={d}>Ø{d}</option>)}
+            </select>
+          </label>
+          <label>Стержней арматуры косоура, шт<input inputMode="numeric" value={stStrBars} onChange={e => setStStrBars(e.target.value)} /></label>
+          <label>Ширина проёма под перемычку l, м<input inputMode="decimal" value={stOpeningW} onChange={e => setStOpeningW(e.target.value)} /></label>
+          <label>Глубина опирания перемычки a, мм<input inputMode="decimal" value={stLintelSupport} onChange={e => setStLintelSupport(e.target.value)} /></label>
+          <label>Нагрузка на перемычку q, кН/м<input inputMode="decimal" value={stLintelLoad} onChange={e => setStLintelLoad(e.target.value)} /></label>
+          <label>Расчётное сопротивление кладки R, МПа<input inputMode="decimal" value={stMasonryR} onChange={e => setStMasonryR(e.target.value)} /></label>
+        </div>
+        </>
       )}
 
       {sub === 'pipe-insulation' && (
@@ -637,6 +717,14 @@ export function SiteEngineeringProWorkspace({
                 <div className="metric-card"><span>Бетон и арматура марша</span><b>{fmt(computed.res.concreteVolumeM3, 2)} м³</b><small>Арматура ~{fmt(computed.res.estimatedRebarKg, 0)} кг · Дл. гор. {fmt(computed.res.horizontalRunM, 2)} м</small></div>
                 <div className="metric-card"><span>Пандус (уклон {rmpSlope}%)</span><b>{fmt(computed.res.rampLengthM, 2)} м</b><small>Бетон {fmt(computed.res.rampConcreteVolumeM3, 2)} м³ ({computed.res.rampPassesSlope ? '≤ 8% норма' : 'круто!'})</small></div>
               </div>
+              {computed.res.structure && (
+                <div className="metric-grid" style={{ marginTop: 10 }}>
+                  <div className="metric-card"><span>Плита марша: арматура Ø{stMainDia} шаг {stMainStep} мм</span><b>{fmt(computed.res.structure.flightProvidedAsMm2PerM, 0)} ≥ {fmt(computed.res.structure.flightRequiredAsMm2PerM, 0)} мм²/м</b><small>M = {fmt(computed.res.structure.flightMomentKNM, 1)} кН·м · h0 = {fmt(computed.res.structure.flightEffectiveDepthMm, 0)} мм · {computed.res.structure.flightRebarPasses ? 'OK' : 'НЕДОБОР АРМАТУРЫ'}</small></div>
+                  <div className="metric-card"><span>Прогиб плиты марша</span><b>{fmt(computed.res.structure.flightDeflectionMm, 2)} мм</b><small>Предел L/200 = {fmt(computed.res.structure.flightDeflectionLimitMm, 1)} мм · {computed.res.structure.flightDeflectionPasses ? 'OK' : 'ПРЕВЫШЕНИЕ'}</small></div>
+                  <div className="metric-card"><span>Косоур: {stStrBars}×Ø{stStrDia} в сечении {stStrB}×{stStrH} мм</span><b>{fmt(computed.res.structure.stringerProvidedAsMm2, 0)} ≥ {fmt(computed.res.structure.stringerRequiredAsMm2, 0)} мм²</b><small>M = {fmt(computed.res.structure.stringerMomentKNM, 1)} кН·м · f = {fmt(computed.res.structure.stringerDeflectionMm, 2)} / {fmt(computed.res.structure.stringerDeflectionLimitMm, 1)} мм · {computed.res.structure.stringerPasses ? 'OK' : 'НЕ ПРОХОДИТ'}</small></div>
+                  <div className="metric-card"><span>Перемычка над проёмом {stOpeningW} м</span><b>{computed.res.structure.lintel.code} · {computed.res.structure.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b><small>M {fmt(computed.res.structure.lintelMomentUtilizationPct, 0)} % · Q {fmt(computed.res.structure.lintelShearUtilizationPct, 0)} % · опирание {fmt(computed.res.structure.bearingUtilizationPct, 0)} % (N_оп {fmt(computed.res.structure.bearingReactionKN, 1)} ≤ {fmt(computed.res.structure.bearingCapacityKN, 1)} кН)</small></div>
+                </div>
+              )}
               <div className="section-actions" style={{ marginTop: 10 }}>
                 <button
                   type="button"
