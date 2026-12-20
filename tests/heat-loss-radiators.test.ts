@@ -95,8 +95,10 @@ describe('room heat loss and radiator selection', () => {
     // Δt_ср = 70 °C − 20 °C = 50 °C → поправка (50/70)^1,3
     expect(low.rooms[0].heaterCorrection).toBeCloseTo(Math.pow(50 / 70, 1.3), 6);
     expect(low.rooms[0].deviceCount).toBeGreaterThan(high.rooms[0].deviceCount);
-    expect(low.rooms[0].installedOutputW).toBeGreaterThan(high.rooms[0].installedOutputW);
-    // расход выше из-за меньшего перепада t_п − t_о = 10 °C (та же разность 10 °C, но Q_тр тот же)
+    // секции округляются вверх, поэтому установленная мощность не ниже требуемой
+    expect(low.rooms[0].installedOutputW).toBeGreaterThanOrEqual(low.rooms[0].requiredOutputW - 1e-6);
+    expect(low.rooms[0].installedReservePct).toBeGreaterThanOrEqual(0);
+    // требуемая мощность не зависит от температуры теплоносителя; расход тот же при t_п − t_о = 10 °C
     expect(low.totalRequiredW).toBeCloseTo(high.totalRequiredW, 6);
     expect(low.rooms[0].flowKgPerHour).toBeCloseTo(high.rooms[0].flowKgPerHour, 6);
   });
