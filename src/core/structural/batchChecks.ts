@@ -1,4 +1,5 @@
 import type { CalculationStep } from '../calculations/model';
+import { checkMasonryPier } from './masonryChecks';
 import {
   checkFootingBearing,
   checkRcShearAndCracking,
@@ -7,13 +8,14 @@ import {
 } from './normChecks';
 
 /** Проверки СП, доступные в пакетном режиме по элементам проекта. */
-export type BatchCheckKind = 'rc-shear-crack' | 'punching-shear' | 'steel-buckling' | 'footing-bearing';
+export type BatchCheckKind = 'rc-shear-crack' | 'punching-shear' | 'steel-buckling' | 'footing-bearing' | 'masonry';
 
 export const BATCH_CHECK_LABELS: Record<BatchCheckKind, string> = {
   'rc-shear-crack': 'СП 63 · Срез и трещины ЖБ',
   'punching-shear': 'СП 63 · Продавливание плиты',
   'steel-buckling': 'СП 16 · Устойчивость стальной стойки',
   'footing-bearing': 'СП 22 · Давление под подошвой',
+  masonry: 'СП 15 · Сжатие кладки (простенок)',
 };
 
 /** Типы конструктивных элементов, к которым применима проверка. */
@@ -22,6 +24,7 @@ export const BATCH_CHECK_ELEMENT_TYPES: Record<BatchCheckKind, readonly string[]
   'punching-shear': ['slab'],
   'steel-buckling': ['column'],
   'footing-bearing': ['foundation'],
+  masonry: ['wall', 'column'],
 };
 
 export const BATCH_CHECK_ELEMENT_HINTS: Record<BatchCheckKind, string> = {
@@ -29,6 +32,7 @@ export const BATCH_CHECK_ELEMENT_HINTS: Record<BatchCheckKind, string> = {
   'punching-shear': 'плиты',
   'steel-buckling': 'колонны',
   'footing-bearing': 'фундаменты',
+  masonry: 'стены и простенки',
 };
 
 /** Нагрузка, которая в пакетном режиме задаётся отдельно для каждого элемента. */
@@ -37,6 +41,7 @@ export const BATCH_LOAD_LABELS: Record<BatchCheckKind, string> = {
   'punching-shear': 'F, кН',
   'steel-buckling': 'N, кН',
   'footing-bearing': 'N, кН',
+  masonry: 'N, кН',
 };
 
 export interface BatchCheckElement {
@@ -50,7 +55,8 @@ export type BatchCheckInput =
   | { kind: 'rc-shear-crack'; args: Parameters<typeof checkRcShearAndCracking>[0] }
   | { kind: 'punching-shear'; args: Parameters<typeof checkSlabPunchingShear>[0] }
   | { kind: 'steel-buckling'; args: Parameters<typeof checkSteelColumnBuckling>[0] }
-  | { kind: 'footing-bearing'; args: Parameters<typeof checkFootingBearing>[0] };
+  | { kind: 'footing-bearing'; args: Parameters<typeof checkFootingBearing>[0] }
+  | { kind: 'masonry'; args: Parameters<typeof checkMasonryPier>[0] };
 
 export interface BatchCheckOutcome {
   elementId: string;
@@ -70,6 +76,7 @@ export function applyBatchLoad(input: BatchCheckInput, load: number): BatchCheck
   if (input.kind === 'rc-shear-crack') return { kind: input.kind, args: { ...input.args, shearForceKN: load } };
   if (input.kind === 'punching-shear') return { kind: input.kind, args: { ...input.args, forceKN: load } };
   if (input.kind === 'steel-buckling') return { kind: input.kind, args: { ...input.args, axialForceKN: load } };
+  if (input.kind === 'masonry') return { kind: input.kind, args: { ...input.args, axialForceKN: load } };
   return { kind: input.kind, args: { ...input.args, verticalLoadKN: load } };
 }
 
@@ -111,6 +118,20 @@ function buildOutcome(el: BatchCheckElement, input: BatchCheckInput): BatchCheck
         { label: 'Гибкость λ', value: r.slenderness.toFixed(1) },
         { label: 'Коэффициент φ', value: r.phi.toFixed(3) },
         { label: 'Напряжение σ', value: `${r.actualStressMPa.toFixed(1)} МПа` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'masonry') {
+    const r = checkMasonryPier(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `N=${input.args.axialForceKN} кН ${r.passes ? '≤' : '>'} N_ult=${r.capacityKN.toFixed(1)} кН · λ=${r.slenderness.toFixed(1)} · φ=${r.phi.toFixed(3)}`,
+      details: [
+        { label: 'Несущая способность N_ult', value: `${r.capacityKN.toFixed(1)} кН` },
+        { label: 'Использование', value: `${(r.utilization * 100).toFixed(0)} %` },
+        { label: 'Гибкость λ_h', value: r.slenderness.toFixed(1) },
       ],
       steps: r.steps,
     };

@@ -51,6 +51,14 @@ import {
   type SteelBucklingCurve,
 } from '../../core/structural/normChecks';
 import {
+  MASONRY_MATERIALS,
+  checkMasonryLintel,
+  checkMasonryLocalCompression,
+  checkMasonryPier,
+  type MasonryMaterialId,
+  type MasonrySupportMode,
+} from '../../core/structural/masonryChecks';
+import {
   BATCH_CHECK_ELEMENT_HINTS,
   BATCH_CHECK_ELEMENT_TYPES,
   BATCH_CHECK_LABELS,
@@ -83,7 +91,8 @@ type DesignerModule =
   | 'rc-shear-crack'
   | 'punching-shear'
   | 'steel-buckling'
-  | 'footing-bearing';
+  | 'footing-bearing'
+  | 'masonry';
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 
@@ -210,6 +219,17 @@ export function DesignerChecksWorkspace({
 
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
+
+  // 9. Masonry SP 15: pier compression, local compression under support, lintel bearing
+  const [masKind, setMasKind] = useState<'pier' | 'bearing' | 'lintel'>('pier');
+  const [masMat, setMasMat] = useState<MasonryMaterialId>('brick-ceramic');
+  const [masR, setMasR] = useState(String(MASONRY_MATERIALS['brick-ceramic'].defaultRMPa));
+  const [masB, setMasB] = useState('1200'), [masH, setMasH] = useState('380');
+  const [masWallH, setMasWallH] = useState('3.3'), [masSupport, setMasSupport] = useState<MasonrySupportMode>('floor');
+  const [masN, setMasN] = useState('420'), [masM, setMasM] = useState('25');
+  const [masBearW, setMasBearW] = useState('250'), [masBearL, setMasBearL] = useState('190');
+  const [masPattern, setMasPattern] = useState<'uniform' | 'concentrated'>('uniform');
+  const [masLq, setMasLq] = useState('14'), [masLspan, setMasLspan] = useState('1.5'), [masLsup, setMasLsup] = useState('150');
 
   // Пакетный прогон проверок СП по элементам проекта
   const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
@@ -398,14 +418,16 @@ export function DesignerChecksWorkspace({
           }),
         };
       }
-      if (geoKind === 'settlement') {
-        return { ok: true as const, kind: 'settlement' as const, res: calculateSoilSettlement({ pressureKPa: parseNum(geoP), depthM: parseNum(geoD), widthBM: parseNum(geoB), lengthLM: parseNum(geoL), layers: [{ name: 'Слой 1', thicknessM: parseNum(h1), modulusMPa: parseNum(e1), gammaKNM3: 18.5 }, { name: 'Слой 2', thicknessM: parseNum(h2), modulusMPa: parseNum(e2), gammaKNM3: 19.5 }] }) };
-      }
-      if (geoKind === 'strip') {
-        return { ok: true as const, kind: 'strip' as const, res: checkStripFooting({ linearLoadKNPerM: parseNum(stripN), momentKNMPerM: parseNum(stripM), wallThicknessM: parseNum(stripWall), footingWidthBM: parseNum(stripB), footingHeightMm: parseNum(stripH), embedmentDepthM: parseNum(stripD), soilRKPa: parseNum(stripR) }) };
-      }
-      if (geoKind === 'pile') {
-        return { ok: true as const, kind: 'pile' as const, res: checkPileFoundation({ pileSideMm: parseNum(pileSide), pileLengthM: parseNum(pileLen), tipResistanceR_KPa: parseNum(pileR), avgShaftFrictionF_KPa: parseNum(pileF), pileCount: parseNum(pileCnt), verticalLoadKN: parseNum(pileN), momentXKNM: parseNum(pileM), maxRowOffsetM: parseNum(pileX), sumX2M2: parseNum(pileSumX2) }) };
+      if (mod === 'geotech') {
+        if (geoKind === 'settlement') {
+          return { ok: true as const, kind: 'settlement' as const, res: calculateSoilSettlement({ pressureKPa: parseNum(geoP), depthM: parseNum(geoD), widthBM: parseNum(geoB), lengthLM: parseNum(geoL), layers: [{ name: 'Слой 1', thicknessM: parseNum(h1), modulusMPa: parseNum(e1), gammaKNM3: 18.5 }, { name: 'Слой 2', thicknessM: parseNum(h2), modulusMPa: parseNum(e2), gammaKNM3: 19.5 }] }) };
+        }
+        if (geoKind === 'strip') {
+          return { ok: true as const, kind: 'strip' as const, res: checkStripFooting({ linearLoadKNPerM: parseNum(stripN), momentKNMPerM: parseNum(stripM), wallThicknessM: parseNum(stripWall), footingWidthBM: parseNum(stripB), footingHeightMm: parseNum(stripH), embedmentDepthM: parseNum(stripD), soilRKPa: parseNum(stripR) }) };
+        }
+        if (geoKind === 'pile') {
+          return { ok: true as const, kind: 'pile' as const, res: checkPileFoundation({ pileSideMm: parseNum(pileSide), pileLengthM: parseNum(pileLen), tipResistanceR_KPa: parseNum(pileR), avgShaftFrictionF_KPa: parseNum(pileF), pileCount: parseNum(pileCnt), verticalLoadKN: parseNum(pileN), momentXKNM: parseNum(pileM), maxRowOffsetM: parseNum(pileX), sumX2M2: parseNum(pileSumX2) }) };
+        }
       }
       if (mod === 'footing-bearing') {
         return { ok: true as const, kind: 'footing-bearing' as const, res: checkFootingBearing({ verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy), widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD), soilResistanceKPa: parseNum(nfbR) }) };
@@ -418,6 +440,15 @@ export function DesignerChecksWorkspace({
       }
       if (mod === 'steel-buckling') {
         return { ok: true as const, kind: 'steel-buckling' as const, res: checkSteelColumnBuckling({ axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA), inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve }) };
+      }
+      if (mod === 'masonry') {
+        if (masKind === 'pier') {
+          return { ok: true as const, kind: 'masonry' as const, res: checkMasonryPier({ material: masMat, resistanceMPa: parseNum(masR), widthMm: parseNum(masB), heightMm: parseNum(masH), wallHeightM: parseNum(masWallH), support: masSupport, axialForceKN: parseNum(masN), momentKNM: parseNum(masM || '0') }) };
+        }
+        if (masKind === 'bearing') {
+          return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLocalCompression({ material: masMat, resistanceMPa: parseNum(masR), loadKN: parseNum(masN), bearingWidthMm: parseNum(masBearW), bearingLengthMm: parseNum(masBearL), loadPattern: masPattern }) };
+        }
+        return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLintel({ material: masMat, resistanceMPa: parseNum(masR), uniformLoadKNM: parseNum(masLq), spanM: parseNum(masLspan), supportDepthMm: parseNum(masLsup), wallThicknessMm: parseNum(masBearW) }) };
       }
       return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
     } catch (error) {
@@ -441,6 +472,7 @@ export function DesignerChecksWorkspace({
     npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
+    masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
   ]);
 
   const buildSnapshot = async (projId: string) => {
@@ -588,6 +620,34 @@ export function DesignerChecksWorkspace({
         { key: 'sigma', label: 'Напряжение σ', value: computed.res.actualStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
       ];
+    } else if (computed.kind === 'masonry') {
+      const mr = computed.res;
+      if (mr.check === 'pier') {
+        title = `СП 15 Кладка · простенок ${masB}×${masH} мм (N=${masN} кН)`;
+        results = [
+          { key: 'lambda', label: 'Гибкость λ_h', value: mr.slenderness, precision: 1 },
+          { key: 'phi', label: 'Коэффициент продольного изгиба φ', value: mr.phi, precision: 3 },
+          { key: 'Nult', label: 'Несущая способность N_ult', value: mr.capacityKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Кладка проходит', value: mr.passes },
+        ];
+      } else if (mr.check === 'bearing') {
+        title = `СП 15 Кладка · смятие под опорой ${masBearW}×${masBearL} мм`;
+        results = [
+          { key: 'Ac', label: 'Площадь смятия A_c', value: mr.areaMm2, unitId: 'mm2', precision: 0 },
+          { key: 'Nult', label: 'Несущая способность при смятии', value: mr.capacityKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Смятие проходит', value: mr.passes },
+        ];
+      } else {
+        title = `СП 15 Кладка · опирание перемычки L=${masLspan} м`;
+        results = [
+          { key: 'N', label: 'Опорная реакция N', value: mr.reactionKN, unitId: 'kN', precision: 1 },
+          { key: 'Nult', label: 'Несущая способность под опорой', value: mr.capacityKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Опирание перемычки проходит', value: mr.passes },
+        ];
+      }
     } else {
       title = `СП 22 Подпорная стена H=${rwH} м`;
       results = [
@@ -652,6 +712,7 @@ export function DesignerChecksWorkspace({
     batchKind === 'rc-shear-crack' ? nscQ
       : batchKind === 'punching-shear' ? npsF
       : batchKind === 'steel-buckling' ? nsbN
+      : batchKind === 'masonry' ? masN
       : nfbN
   );
 
@@ -688,6 +749,16 @@ export function DesignerChecksWorkspace({
         args: {
           axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA),
           inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve,
+        },
+      };
+    }
+    if (batchKind === 'masonry') {
+      return {
+        kind: 'masonry',
+        args: {
+          material: masMat, resistanceMPa: parseNum(masR), widthMm: parseNum(masB), heightMm: parseNum(masH),
+          wallHeightM: parseNum(masWallH), support: masSupport, axialForceKN: parseNum(masN),
+          momentKNM: parseNum(masM || '0'),
         },
       };
     }
@@ -755,7 +826,7 @@ export function DesignerChecksWorkspace({
     <section className="surface-card settings-section" style={{ marginTop: 18 }}>
       <div className="card-title">
         <div>
-          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24</span>
+          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15</span>
           <h3>Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника</h3>
           <p className="muted-copy">Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.</p>
         </div>
@@ -779,6 +850,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
         <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
+        <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
       </div>
 
       {supportsLoadLinking && (
@@ -1362,10 +1434,74 @@ export function DesignerChecksWorkspace({
         </div>
       )}
 
+      {mod === 'masonry' && (
+        <>
+          <div className="form-grid">
+            <label>Проверка кладки
+              <select value={masKind} onChange={e => setMasKind(e.target.value as 'pier' | 'bearing' | 'lintel')}>
+                <option value="pier">Простенок / столб на сжатие</option>
+                <option value="bearing">Смятие под опорой плиты или балки</option>
+                <option value="lintel">Опирание сборной перемычки</option>
+              </select>
+            </label>
+            <label>Материал кладки
+              <select
+                value={masMat}
+                onChange={e => {
+                  const next = e.target.value as MasonryMaterialId;
+                  setMasMat(next);
+                  setMasR(String(MASONRY_MATERIALS[next].defaultRMPa));
+                }}
+              >
+                {(Object.keys(MASONRY_MATERIALS) as MasonryMaterialId[]).map(id => (
+                  <option key={id} value={id}>{MASONRY_MATERIALS[id].label} · α={MASONRY_MATERIALS[id].alphaElastic}</option>
+                ))}
+              </select>
+            </label>
+            <label>Расчётное сопротивление кладки R, МПа<input inputMode="decimal" value={masR} onChange={e => setMasR(e.target.value)} /></label>
+          </div>
+          {masKind === 'pier' ? (
+            <div className="form-grid">
+              <label>Ширина простенка b, мм<input inputMode="decimal" value={masB} onChange={e => setMasB(e.target.value)} /></label>
+              <label>Толщина сечения h, мм<input inputMode="decimal" value={masH} onChange={e => setMasH(e.target.value)} /></label>
+              <label>Высота стены H, м<input inputMode="decimal" value={masWallH} onChange={e => setMasWallH(e.target.value)} /></label>
+              <label>Закрепление концов
+                <select value={masSupport} onChange={e => setMasSupport(e.target.value as MasonrySupportMode)}>
+                  <option value="floor">Перекрытия (l₀ = 0,9H)</option>
+                  <option value="pinned">Шарниры (l₀ = H)</option>
+                  <option value="cantilever">Консоль (l₀ = 2H)</option>
+                </select>
+              </label>
+              <label>Продольная сила N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
+              <label>Момент M, кН·м<input inputMode="decimal" value={masM} onChange={e => setMasM(e.target.value)} /></label>
+            </div>
+          ) : masKind === 'bearing' ? (
+            <div className="form-grid">
+              <label>Нагрузка на опору N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
+              <label>Ширина опирания b, мм<input inputMode="decimal" value={masBearW} onChange={e => setMasBearW(e.target.value)} /></label>
+              <label>Длина опирания a, мм<input inputMode="decimal" value={masBearL} onChange={e => setMasBearL(e.target.value)} /></label>
+              <label>Характер нагрузки
+                <select value={masPattern} onChange={e => setMasPattern(e.target.value as 'uniform' | 'concentrated')}>
+                  <option value="uniform">Равномерная (плита, балка) — ψ = 1</option>
+                  <option value="concentrated">Сосредоточенная у края — ψ = 0,5</option>
+                </select>
+              </label>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <label>Нагрузка на перемычку q, кН/м<input inputMode="decimal" value={masLq} onChange={e => setMasLq(e.target.value)} /></label>
+              <label>Пролёт перемычки L, м<input inputMode="decimal" value={masLspan} onChange={e => setMasLspan(e.target.value)} /></label>
+              <label>Глубина опирания a, мм<input inputMode="decimal" value={masLsup} onChange={e => setMasLsup(e.target.value)} /></label>
+              <label>Толщина стены b, мм<input inputMode="decimal" value={masBearW} onChange={e => setMasBearW(e.target.value)} /></label>
+            </div>
+          )}
+        </>
+      )}
+
       <div className="surface-card settings-section" style={{ marginTop: 14 }}>
         <div className="card-title">
           <div>
-            <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · СП 63 / 16 / 22</span>
+            <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · СП 63 / 16 / 22 / 15</span>
             <h3>Прогнать проверки сразу по всем элементам</h3>
             <p className="muted-copy">Общие параметры берутся из формы выбранной проверки выше, а нагрузка задаётся для каждого элемента своя. Не прошедшие элементы выводятся отдельным списком.</p>
           </div>
@@ -1377,6 +1513,7 @@ export function DesignerChecksWorkspace({
               <option value="punching-shear">{BATCH_CHECK_LABELS['punching-shear']}</option>
               <option value="steel-buckling">{BATCH_CHECK_LABELS['steel-buckling']}</option>
               <option value="footing-bearing">{BATCH_CHECK_LABELS['footing-bearing']}</option>
+              <option value="masonry">{BATCH_CHECK_LABELS.masonry}</option>
             </select>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
