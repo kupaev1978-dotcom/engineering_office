@@ -59,6 +59,13 @@ import {
   type MasonrySupportMode,
 } from '../../core/structural/masonryChecks';
 import {
+  BUILDING_FIRE_DEGREE_REQUIREMENTS,
+  FIRE_MEMBER_KIND_LABELS,
+  checkFireResistance,
+  type BuildingFireDegree,
+  type FireMemberKind,
+} from '../../core/structural/fireResistance';
+import {
   BATCH_CHECK_ELEMENT_HINTS,
   BATCH_CHECK_ELEMENT_TYPES,
   BATCH_CHECK_LABELS,
@@ -92,7 +99,8 @@ type DesignerModule =
   | 'punching-shear'
   | 'steel-buckling'
   | 'footing-bearing'
-  | 'masonry';
+  | 'masonry'
+  | 'fire-resistance';
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 
@@ -230,6 +238,15 @@ export function DesignerChecksWorkspace({
   const [masBearW, setMasBearW] = useState('250'), [masBearL, setMasBearL] = useState('190');
   const [masPattern, setMasPattern] = useState<'uniform' | 'concentrated'>('uniform');
   const [masLq, setMasLq] = useState('14'), [masLspan, setMasLspan] = useState('1.5'), [masLsup, setMasLsup] = useState('150');
+
+  // 10. Fire resistance SP 2.13130: RC slabs/columns and steel members
+  const [frKind, setFrKind] = useState<FireMemberKind>('rc-slab');
+  const [frDegree, setFrDegree] = useState<BuildingFireDegree>('II');
+  const [frLoad, setFrLoad] = useState('0.7');
+  const [frThickness, setFrThickness] = useState('120');
+  const [frAxis, setFrAxis] = useState('30');
+  const [frArea, setFrArea] = useState('32.7');
+  const [frPerimeter, setFrPerimeter] = useState('95');
 
   // Пакетный прогон проверок СП по элементам проекта
   const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
@@ -450,6 +467,21 @@ export function DesignerChecksWorkspace({
         }
         return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLintel({ material: masMat, resistanceMPa: parseNum(masR), uniformLoadKNM: parseNum(masLq), spanM: parseNum(masLspan), supportDepthMm: parseNum(masLsup), wallThicknessMm: parseNum(masBearW) }) };
       }
+      if (mod === 'fire-resistance') {
+        return {
+          ok: true as const,
+          kind: 'fire-resistance' as const,
+          res: checkFireResistance({
+            memberKind: frKind,
+            buildingDegree: frDegree,
+            loadUtilization: parseNum(frLoad),
+            thicknessMm: parseNum(frThickness || '0'),
+            axisDistanceMm: parseNum(frAxis || '0'),
+            areaCm2: parseNum(frArea || '0'),
+            heatedPerimeterCm: parseNum(frPerimeter || '0'),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'retaining' as const, res: checkRetainingWall({ heightM: parseNum(rwH), baseWidthBM: parseNum(rwB), wallWeightKNPerM: parseNum(rwG), soilFrictionPhiDeg: parseNum(rwPhi), soilDensityKNM3: parseNum(rwGamma), surchargeQKPa: parseNum(rwQ), baseFrictionMu: parseNum(rwMu) }) };
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте числовые параметры.' };
@@ -473,6 +505,7 @@ export function DesignerChecksWorkspace({
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
+    frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
   ]);
 
   const buildSnapshot = async (projId: string) => {
@@ -648,6 +681,18 @@ export function DesignerChecksWorkspace({
           { key: 'passes', label: 'Опирание перемычки проходит', value: mr.passes },
         ];
       }
+    } else if (computed.kind === 'fire-resistance') {
+      const fr = computed.res;
+      title = `СП 2.13130 Огнестойкость · ${FIRE_MEMBER_KIND_LABELS[fr.memberKind]} (${fr.actualRatingLabel} ≥ ${fr.requiredRatingLabel})`;
+      results = [
+        { key: 'req', label: 'Требуемый предел огнестойкости', value: fr.requiredRatingLabel },
+        { key: 'act', label: 'Фактический предел огнестойкости', value: `${fr.actualRatingLabel} (${fr.actualResistanceMin.toFixed(1)} мин)` },
+        { key: 'load', label: 'Коэффициент нагрузки k_н', value: fr.loadAdjustmentFactor, precision: 3 },
+        ...(fr.reducedThicknessMm !== null ? [{ key: 'tpr', label: 'Приведённая толщина металла t_пр', value: fr.reducedThicknessMm, unitId: 'mm', precision: 2 }] : []),
+        ...(fr.firePaintThicknessMm !== null ? [{ key: 'paint', label: 'Толщина огнезащитного покрытия', value: fr.firePaintThicknessMm, unitId: 'mm', precision: 2 }] : []),
+        ...(fr.firePaintRateKgPerM2 !== null ? [{ key: 'rate', label: 'Расход огнезащитного состава', value: fr.firePaintRateKgPerM2, precision: 2 }] : []),
+        { key: 'passes', label: 'Огнестойкость обеспечена', value: fr.passes },
+      ];
     } else {
       title = `СП 22 Подпорная стена H=${rwH} м`;
       results = [
@@ -656,13 +701,30 @@ export function DesignerChecksWorkspace({
         { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
       ];
     }
+    const inputs = computed.kind === 'fire-resistance'
+      ? [
+          { key: 'memberKind', label: 'Вид конструкции', value: FIRE_MEMBER_KIND_LABELS[frKind] },
+          { key: 'degree', label: 'Степень огнестойкости здания', value: frDegree },
+          { key: 'load', label: 'Уровень нагрузки при пожаре η_fi', value: parseNum(frLoad) },
+          ...(frKind === 'rc-slab' || frKind === 'rc-column'
+            ? [
+                { key: 'thickness', label: frKind === 'rc-slab' ? 'Толщина плиты h, мм' : 'Размер сечения колонны b, мм', value: parseNum(frThickness || '0') },
+                { key: 'axis', label: 'Расстояние до оси арматуры a, мм', value: parseNum(frAxis || '0') },
+              ]
+            : [
+                { key: 'area', label: 'Площадь сечения металла A, см²', value: parseNum(frArea || '0') },
+                { key: 'perimeter', label: 'Периметр обогрева P_обогр, см', value: parseNum(frPerimeter || '0') },
+              ]),
+        ]
+      : [];
     return createFieldCalculationRecord({
       projectId: projId,
       moduleId: `designer-${computed.kind}`,
       title,
-      inputs: [],
+      inputs,
       results,
       steps,
+      warnings: 'warnings' in computed.res && Array.isArray(computed.res.warnings) ? computed.res.warnings : undefined,
       workspace: 'constructor',
     });
   };
@@ -826,7 +888,7 @@ export function DesignerChecksWorkspace({
     <section className="surface-card settings-section" style={{ marginTop: 18 }}>
       <div className="card-title">
         <div>
-          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15</span>
+          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15 / СП 2.13130</span>
           <h3>Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника</h3>
           <p className="muted-copy">Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.</p>
         </div>
@@ -851,6 +913,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
         <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
+        <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
       </div>
 
       {supportsLoadLinking && (
@@ -1493,6 +1556,46 @@ export function DesignerChecksWorkspace({
               <label>Пролёт перемычки L, м<input inputMode="decimal" value={masLspan} onChange={e => setMasLspan(e.target.value)} /></label>
               <label>Глубина опирания a, мм<input inputMode="decimal" value={masLsup} onChange={e => setMasLsup(e.target.value)} /></label>
               <label>Толщина стены b, мм<input inputMode="decimal" value={masBearW} onChange={e => setMasBearW(e.target.value)} /></label>
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'fire-resistance' && (
+        <>
+          <div className="form-grid">
+            <label>Вид конструкции
+              <select value={frKind} onChange={e => setFrKind(e.target.value as FireMemberKind)}>
+                {(Object.keys(FIRE_MEMBER_KIND_LABELS) as FireMemberKind[]).map(k => <option key={k} value={k}>{FIRE_MEMBER_KIND_LABELS[k]}</option>)}
+              </select>
+            </label>
+            <label>Степень огнестойкости здания
+              <select value={frDegree} onChange={e => setFrDegree(e.target.value as BuildingFireDegree)}>
+                {(Object.keys(BUILDING_FIRE_DEGREE_REQUIREMENTS) as BuildingFireDegree[]).map(d => (
+                  <option key={d} value={d}>{BUILDING_FIRE_DEGREE_REQUIREMENTS[d].label} · несущие R{BUILDING_FIRE_DEGREE_REQUIREMENTS[d].requiredMemberRMin} / перекрытия REI{BUILDING_FIRE_DEGREE_REQUIREMENTS[d].requiredFloorRMin}</option>
+                ))}
+              </select>
+            </label>
+            <label>Уровень нагрузки при пожаре η_fi (табл. 0,7)<input inputMode="decimal" value={frLoad} onChange={e => setFrLoad(e.target.value)} /></label>
+            {frKind === 'rc-slab' || frKind === 'rc-column' ? (
+              <>
+                <label>{frKind === 'rc-slab' ? 'Толщина плиты h, мм' : 'Размер сечения колонны b, мм'}<input inputMode="decimal" value={frThickness} onChange={e => setFrThickness(e.target.value)} /></label>
+                <label>Расстояние до оси арматуры a, мм<input inputMode="decimal" value={frAxis} onChange={e => setFrAxis(e.target.value)} /></label>
+              </>
+            ) : (
+              <>
+                <label>Площадь сечения металла A, см²<input inputMode="decimal" value={frArea} onChange={e => setFrArea(e.target.value)} /></label>
+                <label>Периметр обогрева P_обогр, см<input inputMode="decimal" value={frPerimeter} onChange={e => setFrPerimeter(e.target.value)} /></label>
+              </>
+            )}
+          </div>
+          {computed.ok && computed.kind === 'fire-resistance' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              Требуемый предел: <b>{computed.res.requiredRatingLabel}</b> ({computed.res.requiredRatingMin} мин) · расчётный предел: <b>{computed.res.actualRatingLabel}</b> ({computed.res.actualResistanceMin.toFixed(1)} мин) ·{' '}
+              <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+              {computed.res.firePaintThicknessMm !== null
+                ? ` · огнезащита δ = ${computed.res.firePaintThicknessMm.toFixed(2)} мм (${computed.res.firePaintRateKgPerM2?.toFixed(2)} кг/м²)`
+                : ''}
             </div>
           )}
         </>
