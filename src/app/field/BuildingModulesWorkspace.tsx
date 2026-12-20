@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckSquare, FileSpreadsheet, FileText, Flame, Home, PaintBucket, Printer, Save, Search, Send, Thermometer, Wind, Zap,
+  CheckSquare, FileSpreadsheet, FileText, Flame, Home, PaintBucket, Plus, Printer, Save, Search, Send, Thermometer, Trash2, Wind, Zap,
 } from 'lucide-react';
 import {
   calculateElectricalLineModule,
@@ -26,6 +26,11 @@ import {
   type ThermalMaterialCategory,
   type WallThermalLayer,
 } from '../../core/field/buildingModules';
+import {
+  HEATER_PRESETS,
+  calculateRoomHeatLossAndRadiators,
+  type HeaterKind,
+} from '../../core/field/heatLossRadiators';
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
@@ -52,9 +57,27 @@ const THERMAL_MATERIAL_CATEGORY_ORDER: readonly ThermalMaterialCategory[] = [
   'membrane',
 ];
 
-type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'checklist';
+type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'checklist';
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
+
+interface HeatLossRoomRow {
+  id: string;
+  name: string;
+  indoorTempC: string;
+  volumeM3: string;
+  wallAreaM2: string;
+  windowAreaM2: string;
+  roofAreaM2: string;
+  infiltrationAch: string;
+  ventilationAch: string;
+}
+
+const DEFAULT_HEAT_LOSS_ROOMS: HeatLossRoomRow[] = [
+  { id: 'hl-101', name: '101 · Кабинет', indoorTempC: '20', volumeM3: '48', wallAreaM2: '14', windowAreaM2: '3.2', roofAreaM2: '24', infiltrationAch: '0.3', ventilationAch: '1' },
+  { id: 'hl-102', name: '102 · Коридор', indoorTempC: '18', volumeM3: '30', wallAreaM2: '8', windowAreaM2: '1.5', roofAreaM2: '12', infiltrationAch: '0.3', ventilationAch: '0.5' },
+  { id: 'hl-201', name: '201 · Зал заседаний', indoorTempC: '20', volumeM3: '120', wallAreaM2: '36', windowAreaM2: '9', roofAreaM2: '60', infiltrationAch: '0.3', ventilationAch: '1.5' },
+];
 
 const LAYER_COLORS: Record<MaterialHatchType, { fill: string; patId: string; legend: string }> = {
   plaster: { fill: '#cbd5e1', patId: 'pat-plaster', legend: 'Штукатурка / стяжка / ГКЛ' },
@@ -476,6 +499,25 @@ export function BuildingModulesWorkspace({
   const [chkId, setChkId] = useState(QUALITY_CHECKLISTS[0].id);
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
 
+  // 8. Теплопотери помещений и подбор отопительных приборов
+  const [hlTout, setHlTout] = useState('-25');
+  const [hlRwall, setHlRwall] = useState('3.2');
+  const [hlRwin, setHlRwin] = useState('0.56');
+  const [hlRroof, setHlRroof] = useState('4.6');
+  const [hlSupply, setHlSupply] = useState('95');
+  const [hlReturn, setHlReturn] = useState('85');
+  const [hlReserve, setHlReserve] = useState('15');
+  const [hlHeater, setHlHeater] = useState<HeaterKind>('bi-metal');
+  const [hlRooms, setHlRooms] = useState<HeatLossRoomRow[]>(DEFAULT_HEAT_LOSS_ROOMS);
+  const patchHlRoom = (id: string, patch: Partial<HeatLossRoomRow>) =>
+    setHlRooms(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
+  const addHlRoom = () =>
+    setHlRooms(rows => [...rows, {
+      id: crypto.randomUUID(), name: 'Новое помещение', indoorTempC: '20', volumeM3: '40',
+      wallAreaM2: '12', windowAreaM2: '3', roofAreaM2: '20', infiltrationAch: '0.3', ventilationAch: '1',
+    }]);
+  const removeHlRoom = (id: string) => setHlRooms(rows => rows.filter(r => r.id !== id));
+
   const computed = useMemo(() => {
     try {
       if (sub === 'thermal-sp50') {
@@ -512,11 +554,38 @@ export function BuildingModulesWorkspace({
       if (sub === 'electric') {
         return { ok: true as const, kind: sub, res: calculateElectricalLineModule({ powerKW: parseNum(elP), phases: elPhases, lengthM: parseNum(elLen), crossSectionMm2: parseNum(elS), conductor: elCond }) };
       }
+      if (sub === 'heat-loss') {
+        return {
+          ok: true as const,
+          kind: sub,
+          res: calculateRoomHeatLossAndRadiators({
+            outdoorTempC: parseNum(hlTout),
+            wallResistanceM2KPerW: parseNum(hlRwall),
+            windowResistanceM2KPerW: parseNum(hlRwin),
+            roofResistanceM2KPerW: parseNum(hlRroof),
+            supplyTempC: parseNum(hlSupply),
+            returnTempC: parseNum(hlReturn),
+            heaterKind: hlHeater,
+            reservePercent: parseNum(hlReserve || '15'),
+            rooms: hlRooms.map(r => ({
+              id: r.id,
+              name: r.name,
+              indoorTempC: parseNum(r.indoorTempC),
+              volumeM3: parseNum(r.volumeM3 || '0'),
+              wallAreaM2: parseNum(r.wallAreaM2 || '0'),
+              windowAreaM2: parseNum(r.windowAreaM2 || '0'),
+              roofAreaM2: parseNum(r.roofAreaM2 || '0'),
+              infiltrationAch: parseNum(r.infiltrationAch || '0'),
+              ventilationAch: parseNum(r.ventilationAch || '0'),
+            })),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'checklist' as const };
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
     }
-  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond]);
+  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms]);
 
   const buildSnapshotRecord = async (projId: string) => {
     if (!computed.ok || computed.kind === 'checklist') return null;
@@ -529,6 +598,7 @@ export function BuildingModulesWorkspace({
       finish: `Отделка PRO (${finArea} м²)`,
       mep: `Сети (${mMedium === 'water' ? 'вода' : 'воздух'} Ø${mDia})`,
       electric: `Электрика (${elP} кВт, ${elS} мм²)`,
+      'heat-loss': `Теплопотери помещений и радиаторы (${hlRooms.length} пом.)`,
     };
     const encLabels: Record<ThermalEnclosureType, string> = {
       wall: 'Наружная стена',
@@ -565,7 +635,23 @@ export function BuildingModulesWorkspace({
           { key: 'moistureClimate', label: 'Климат разд. 8 (z0 / t_н,отр / e_н,отр / e_н)', value: `${activeMoistureClimate.z0Days} сут / ${activeMoistureClimate.tNegAvgC.toFixed(1)} °C / ${Math.round(activeMoistureClimate.eNegAvgPa)} Па / ${Math.round(activeMoistureClimate.eYearAvgPa)} Па` },
           { key: 'layers', label: 'Слои конструкции', value: layers.map((l, i) => `${i + 1}) ${l.name} (${l.thicknessMm} мм, λ=${l.lambdaWMK}, μ=${l.muMgMhPa ?? 0.12})`).join('; ') },
         ]
-      : [];
+      : computed.kind === 'heat-loss'
+        ? [
+            { key: 'tOut', label: 'Расчётная температура наружного воздуха t_н, °C', value: parseNum(hlTout) },
+            { key: 'rWall', label: 'Сопротивление теплопередаче стен R_ст, м²·°C/Вт', value: parseNum(hlRwall) },
+            { key: 'rWin', label: 'Сопротивление теплопередаче окон R_ок, м²·°C/Вт', value: parseNum(hlRwin) },
+            { key: 'rRoof', label: 'Сопротивление теплопередаче покрытия R_покр, м²·°C/Вт', value: parseNum(hlRroof) },
+            { key: 'tSupply', label: 'Температура подачи t_п, °C', value: parseNum(hlSupply) },
+            { key: 'tReturn', label: 'Температура обратки t_о, °C', value: parseNum(hlReturn) },
+            { key: 'reserve', label: 'Запас на подбор приборов, %', value: parseNum(hlReserve || '15') },
+            { key: 'heater', label: 'Отопительный прибор', value: HEATER_PRESETS[hlHeater].label },
+            ...hlRooms.map(r => ({
+              key: `room-${r.id}`,
+              label: `Помещение «${r.name}»: t_в / V / стены / окна / покрытие / инф. / вент.`,
+              value: `${r.indoorTempC} °C / ${r.volumeM3} м³ / ${r.wallAreaM2} м² / ${r.windowAreaM2} м² / ${r.roofAreaM2} м² / ${r.infiltrationAch} 1/ч / ${r.ventilationAch} 1/ч`,
+            })),
+          ]
+        : [];
     const results = computed.kind === 'thermal-sp50'
       ? [
           { key: 'rTotal', label: 'Приведённое сопротивление R0', value: `${computed.res.rTotal.toFixed(2)} м²·°C/Вт (норма ${effectiveRReq.toFixed(2)})` },
@@ -579,7 +665,16 @@ export function BuildingModulesWorkspace({
           }] : []),
           ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
         ]
-      : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
+      : computed.kind === 'heat-loss'
+        ? [
+            ...computed.res.rooms.map(r => ({
+              key: `room-${r.id}`,
+              label: `${r.name}: теплопотери / приборов / расход`,
+              value: `${r.totalLossW.toFixed(0)} Вт / ${r.deviceCount} ${HEATER_PRESETS[hlHeater].unitLabel} / ${r.flowKgPerHour.toFixed(0)} кг/ч`,
+            })),
+            ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+          ]
+        : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
@@ -588,6 +683,7 @@ export function BuildingModulesWorkspace({
       inputs,
       results,
       steps,
+      warnings: computed.kind === 'heat-loss' ? computed.res.warnings : undefined,
     });
   };
 
@@ -1096,6 +1192,7 @@ export function BuildingModulesWorkspace({
         <button className={`field-tab-btn ${sub === 'finish' ? 'active' : ''}`} onClick={() => setSub('finish')}><PaintBucket size={15} /> Отделка</button>
         <button className={`field-tab-btn ${sub === 'mep' ? 'active' : ''}`} onClick={() => setSub('mep')}><Wind size={15} /> Сети</button>
         <button className={`field-tab-btn ${sub === 'electric' ? 'active' : ''}`} onClick={() => setSub('electric')}><Zap size={15} /> Электрика</button>
+        <button className={`field-tab-btn ${sub === 'heat-loss' ? 'active' : ''}`} onClick={() => setSub('heat-loss')}>Теплопотери и радиаторы</button>
         <button className={`field-tab-btn ${sub === 'checklist' ? 'active' : ''}`} onClick={() => setSub('checklist')}><CheckSquare size={15} /> Чек-листы</button>
       </div>
 
@@ -1449,6 +1546,53 @@ export function BuildingModulesWorkspace({
         </div>
       )}
 
+      {sub === 'heat-loss' && (
+        <>
+          <div className="form-grid">
+            <label>Расчётная температура наружного воздуха t_н, °C<input inputMode="decimal" value={hlTout} onChange={e => setHlTout(e.target.value)} /></label>
+            <label>R теплопередаче стен, м²·°C/Вт<input inputMode="decimal" value={hlRwall} onChange={e => setHlRwall(e.target.value)} /></label>
+            <label>R теплопередаче окон, м²·°C/Вт<input inputMode="decimal" value={hlRwin} onChange={e => setHlRwin(e.target.value)} /></label>
+            <label>R теплопередаче покрытия, м²·°C/Вт<input inputMode="decimal" value={hlRroof} onChange={e => setHlRroof(e.target.value)} /></label>
+            <label>Температура подачи t_п, °C<input inputMode="decimal" value={hlSupply} onChange={e => setHlSupply(e.target.value)} /></label>
+            <label>Температура обратки t_о, °C<input inputMode="decimal" value={hlReturn} onChange={e => setHlReturn(e.target.value)} /></label>
+            <label>Запас на подбор приборов, %<input inputMode="decimal" value={hlReserve} onChange={e => setHlReserve(e.target.value)} /></label>
+            <label className="form-wide">Отопительный прибор
+              <select value={hlHeater} onChange={e => setHlHeater(e.target.value as HeaterKind)}>
+                {(Object.keys(HEATER_PRESETS) as HeaterKind[]).map(k => <option key={k} value={k}>{HEATER_PRESETS[k].label}</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Площади вводятся по помещениям: наружные стены без окон, окна, покрытие (перекрытие над холодным); кратности — инфильтрация и вентиляция, 1/ч.
+          </p>
+          <div className="table-wrap" style={{ marginTop: 8 }}>
+            <table className="data-table">
+              <thead>
+                <tr><th>Помещение</th><th>t_в, °C</th><th>V, м³</th><th>Стены, м²</th><th>Окна, м²</th><th>Покрытие, м²</th><th>Инфильтр., 1/ч</th><th>Вентил., 1/ч</th><th /></tr>
+              </thead>
+              <tbody>
+                {hlRooms.map((row, index) => (
+                  <tr key={row.id}>
+                    <td><input style={{ minWidth: 130 }} aria-label={`Помещение ${index + 1}: наименование`} value={row.name} onChange={e => patchHlRoom(row.id, { name: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 62 }} aria-label={`Помещение ${index + 1}: t_в, °C`} value={row.indoorTempC} onChange={e => patchHlRoom(row.id, { indoorTempC: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: объём, м³`} value={row.volumeM3} onChange={e => patchHlRoom(row.id, { volumeM3: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: стены, м²`} value={row.wallAreaM2} onChange={e => patchHlRoom(row.id, { wallAreaM2: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: окна, м²`} value={row.windowAreaM2} onChange={e => patchHlRoom(row.id, { windowAreaM2: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: покрытие, м²`} value={row.roofAreaM2} onChange={e => patchHlRoom(row.id, { roofAreaM2: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: инфильтрация, 1/ч`} value={row.infiltrationAch} onChange={e => patchHlRoom(row.id, { infiltrationAch: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: вентиляция, 1/ч`} value={row.ventilationAch} onChange={e => patchHlRoom(row.id, { ventilationAch: e.target.value })} /></td>
+                    <td><button type="button" className="secondary-button compact-button" onClick={() => removeHlRoom(row.id)} aria-label={`Удалить помещение ${row.name}`}><Trash2 size={14} /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-actions" style={{ marginTop: 8 }}>
+            <button type="button" className="secondary-button" onClick={addHlRoom}><Plus size={15} /> Добавить помещение</button>
+          </div>
+        </>
+      )}
+
       {sub === 'checklist' ? (
         <div style={{ marginTop: 12 }}>
           <label className="field-label">Карта приёмки
@@ -1675,6 +1819,58 @@ export function BuildingModulesWorkspace({
                   </div>
                 );
               })()}
+            </>
+          )}
+
+          {computed.kind === 'heat-loss' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Суммарные теплопотери</span><b>{fmt(computed.res.totalLossW / 1000, 2)} кВт</b><small>{fmt(computed.res.totalLossW, 0)} Вт · ограждения {fmt(computed.res.totalEnvelopeW / 1000, 2)} кВт</small></div>
+                <div className="metric-card"><span>С запасом {fmt(computed.res.reservePercent, 0)} %</span><b>{fmt(computed.res.totalRequiredW / 1000, 2)} кВт</b><small>Инфильтрация + вентиляция: {fmt((computed.res.totalInfiltrationW + computed.res.totalVentilationW) / 1000, 2)} кВт</small></div>
+                <div className="metric-card"><span>Отопительные приборы</span><b>{computed.res.totalDevices} {computed.res.heaterUnitLabel}</b><small>{HEATER_PRESETS[computed.res.heaterKind].shortLabel} · уст. мощность {fmt(computed.res.totalInstalledOutputW / 1000, 2)} кВт</small></div>
+                <div className="metric-card"><span>Расход теплоносителя</span><b>{fmt(computed.res.totalFlowM3PerHour, 2)} м³/ч</b><small>{fmt(computed.res.totalFlowKgPerHour, 0)} кг/ч · t_п/t_о = {hlSupply}/{hlReturn} °C</small></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Помещение</th><th>t_в, °C</th><th>Стены, Вт</th><th>Окна, Вт</th><th>Покрытие, Вт</th><th>Инфильтр., Вт</th><th>Вентил., Вт</th><th>Теплопотери, Вт</th><th>Q_тр, Вт</th><th>Приборов</th><th>Уст. Вт</th><th>Расход, кг/ч</th></tr>
+                  </thead>
+                  <tbody>
+                    {computed.res.rooms.map(r => (
+                      <tr key={r.id}>
+                        <td><b>{r.name}</b></td>
+                        <td>{fmt(r.indoorTempC, 0)}</td>
+                        <td>{fmt(r.wallsW, 0)}</td>
+                        <td>{fmt(r.windowsW, 0)}</td>
+                        <td>{fmt(r.roofW, 0)}</td>
+                        <td>{fmt(r.infiltrationW, 0)}</td>
+                        <td>{fmt(r.ventilationW, 0)}</td>
+                        <td><b>{fmt(r.totalLossW, 0)}</b></td>
+                        <td>{fmt(r.requiredOutputW, 0)}</td>
+                        <td><b>{r.deviceCount}</b> {computed.res.heaterUnitLabel}</td>
+                        <td>{fmt(r.installedOutputW, 0)}</td>
+                        <td>{fmt(r.flowKgPerHour, 0)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td colSpan={2}><b>Итого</b></td>
+                      <td><b>{fmt(computed.res.rooms.reduce((s, r) => s + r.wallsW, 0), 0)}</b></td>
+                      <td><b>{fmt(computed.res.rooms.reduce((s, r) => s + r.windowsW, 0), 0)}</b></td>
+                      <td><b>{fmt(computed.res.rooms.reduce((s, r) => s + r.roofW, 0), 0)}</b></td>
+                      <td><b>{fmt(computed.res.totalInfiltrationW, 0)}</b></td>
+                      <td><b>{fmt(computed.res.totalVentilationW, 0)}</b></td>
+                      <td><b>{fmt(computed.res.totalLossW, 0)}</b></td>
+                      <td><b>{fmt(computed.res.totalRequiredW, 0)}</b></td>
+                      <td><b>{computed.res.totalDevices}</b> {computed.res.heaterUnitLabel}</td>
+                      <td><b>{fmt(computed.res.totalInstalledOutputW, 0)}</b></td>
+                      <td><b>{fmt(computed.res.totalFlowKgPerHour, 0)}</b></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
             </>
           )}
 

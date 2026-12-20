@@ -499,7 +499,7 @@ export function FieldCalculatorsWorkspace({
             { id: 'rigging', title: 'Строповка и кран', detail: 'Усилия в ветвях и аутригер', Icon: Weight },
             { id: 'survey', title: 'Уклоны и допуски', detail: 'Пересчёт уклонов и проверка допуска', Icon: Compass },
             { id: 'sheet-nesting', title: '2D-раскрой листов', detail: 'Фанера, профлист, ГКЛ — КИМ и карта', Icon: Grid },
-            { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, термовкладыши', Icon: Boxes },
+            { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, теплопотери и радиаторы', Icon: Boxes },
             { id: 'site-eng-pro', title: 'Шпунт, откос и металл', detail: 'Шпунт и водоотлив, устойчивость откоса, марши, ОВ, массы → ВОР', Icon: Weight, sub: 'metal-mass' },
             { id: 'site-plan', title: 'Стройгенплан', detail: 'Электро- и водоснабжение площадки · ПОС / ППР', Icon: Zap },
             { id: 'norm-checks', title: 'Проверки СП 63/16/22', detail: 'Колонны, плиты, фундаменты и пакетный режим', Icon: Shield },
