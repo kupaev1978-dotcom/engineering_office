@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar, FileSpreadsheet, FileText, Plus, Send, Timer, Trash2 } from 'lucide-react';
+import { Calendar, ClipboardList, FileSpreadsheet, FileText, Plus, Send, Timer, Trash2 } from 'lucide-react';
 import type { ConstructionElement, ProjectRegistry } from '../../core/projects/model';
 import type { ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { FieldInspectionRecord, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
@@ -20,6 +20,12 @@ import {
   calculateVorLaborAndDuration,
   type VorWorkKindId,
 } from '../../core/pto/laborAndDuration';
+import {
+  ENIR_STAGES,
+  ENIR_WORKS,
+  calculateEnirSchedule,
+  type EnirStage,
+} from '../../core/pto/enirWorks';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { exportCalculationReport } from '../calculations/reportExport';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
@@ -93,6 +99,20 @@ export function PtoScheduleAndKsPanel({
   const [laborFilling, setLaborFilling] = useState(false);
   const [laborReporting, setLaborReporting] = useState(false);
 
+  // Detailed ENiR work schedule (54 operations)
+  const [enirQuantities, setEnirQuantities] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const w of ENIR_WORKS) initial[w.id] = String(w.defaultQuantity);
+    return initial;
+  });
+  const [enirSelected, setEnirSelected] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const w of ENIR_WORKS) initial[w.id] = true;
+    return initial;
+  });
+  const [enirStage, setEnirStage] = useState<EnirStage | 'all'>('all');
+  const [enirSaving, setEnirSaving] = useState(false);
+
   const refreshSchedule = async () => {
     if (!projectId) { setScheduleTasks([]); return; }
     const rows = await ptoRepository.listSchedule(projectId);
@@ -146,6 +166,85 @@ export function PtoScheduleAndKsPanel({
       };
     }
   }, [workItems, scheduleTasks, laborKindOverride, laborWorkers, laborShiftHours, laborShiftsPerDay, laborStart]);
+
+  const enirComputed = useMemo(() => {
+    try {
+      const items = ENIR_WORKS
+        .filter(w => enirSelected[w.id] !== false)
+        .map(w => ({ workId: w.id, quantity: Number((enirQuantities[w.id] ?? '').replace(',', '.')) }))
+        .filter(it => Number.isFinite(it.quantity) && it.quantity > 0);
+      return {
+        ok: true as const,
+        res: calculateEnirSchedule({
+          items,
+          workersOverride: Math.max(0, Number(laborWorkers.replace(',', '.')) || 0),
+          shiftHours: Number(laborShiftHours.replace(',', '.')) || 8,
+          shiftsPerDay: Math.max(1, Math.round(Number(laborShiftsPerDay) || 1)),
+          startDate: laborStart,
+        }),
+      };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? error.message : 'Проверьте параметры подробного графика.',
+      };
+    }
+  }, [enirQuantities, enirSelected, laborWorkers, laborShiftHours, laborShiftsPerDay, laborStart]);
+
+  const filteredEnirWorks = useMemo(
+    () => (enirStage === 'all' ? ENIR_WORKS : ENIR_WORKS.filter(w => w.stage === enirStage)),
+    [enirStage],
+  );
+
+  const enirRowsById = useMemo(() => {
+    const map = new Map<string, { laborManHours: number; machineHours: number; durationShifts: number; durationDays: number; startDate: string; endDate: string }>();
+    if (enirComputed.ok) {
+      for (const row of enirComputed.res.rows) map.set(row.workId, row);
+    }
+    return map;
+  }, [enirComputed]);
+
+  const addEnirToSchedule = async () => {
+    if (!projectId) { onNotify('Сначала выберите проект.'); return; }
+    if (!enirComputed.ok) { onNotify(enirComputed.error); return; }
+    if (enirComputed.res.rows.length === 0) { onNotify('Отметьте хотя бы одну работу ЕНиР с объёмом.'); return; }
+    setEnirSaving(true);
+    try {
+      const existing = await ptoRepository.listSchedule(projectId);
+      const now = new Date().toISOString();
+      let created = 0;
+      let updated = 0;
+      for (const row of enirComputed.res.rows) {
+        const taskTitle = `${row.paragraph} · ${row.title}`;
+        const prev = existing.find(t => t.title === taskTitle);
+        const task: WorkScheduleTask = {
+          id: prev?.id ?? crypto.randomUUID(),
+          projectId,
+          workItemId: prev?.workItemId ?? null,
+          elementId: prev?.elementId ?? null,
+          title: taskTitle,
+          startDate: row.startDate,
+          endDate: row.endDate,
+          progressPercent: prev?.progressPercent ?? 0,
+          laborManHours: Number(row.laborManHours.toFixed(1)),
+          machineHours: Number(row.machineHours.toFixed(1)),
+          assignedCrew: `${row.crew} (${row.workers} чел.)`,
+          createdAt: prev?.createdAt ?? now,
+          updatedAt: now,
+          revision: prev ? prev.revision + 1 : 1,
+        };
+        await ptoRepository.saveSchedule(task);
+        if (prev) updated += 1;
+        else created += 1;
+      }
+      await refreshSchedule();
+      onNotify(`Подробный график ЕНиР добавлен: создано ${created}, обновлено ${updated} работ (${enirComputed.res.totalDurationDays} дн., ${enirComputed.res.totalLaborManHours.toFixed(1)} чел.-ч).`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Не удалось добавить работы ЕНиР в график.');
+    } finally {
+      setEnirSaving(false);
+    }
+  };
 
   const fillScheduleFromVor = async () => {
     if (!projectId) { onNotify('Сначала выберите проект.'); return; }
@@ -585,6 +684,154 @@ export function PtoScheduleAndKsPanel({
                 </tbody>
               </table>
             </div>
+          </>
+        )}
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ПОДРОБНЫЙ ГРАФИК ПРОИЗВОДСТВА РАБОТ · ЕНиР · {ENIR_WORKS.length} ОПЕРАЦИЙ</span>
+            <h3>Пооперационный график по сборникам ЕНиР</h3>
+            <p className="muted-copy">Нормы времени рабочих и машин, состав звена по ЕНиР, объёмы и сроки по операциям. Число рабочих, смена, сменность и дата начала — из блока «Трудоёмкость и длительность по ВОР» выше. Кнопка «Добавить выбранные в график» переносит операции в календарный график последовательно, с итогами по этапам.</p>
+          </div>
+          <ClipboardList size={19} />
+        </div>
+        <div className="form-grid">
+          <label>Этап работ
+            <select value={enirStage} onChange={e => setEnirStage(e.target.value as EnirStage | 'all')}>
+              <option value="all">Все этапы ({ENIR_WORKS.length})</option>
+              {ENIR_STAGES.map(stage => (
+                <option key={stage} value={stage}>{stage} ({ENIR_WORKS.filter(w => w.stage === stage).length})</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="section-actions" style={{ marginTop: 10 }}>
+          <button
+            className="secondary-button"
+            onClick={() => {
+              const next: Record<string, boolean> = {};
+              for (const w of ENIR_WORKS) next[w.id] = true;
+              setEnirSelected(next);
+            }}
+          >
+            Отметить все
+          </button>
+          <button
+            className="secondary-button"
+            onClick={() => {
+              const next: Record<string, boolean> = {};
+              for (const w of ENIR_WORKS) next[w.id] = false;
+              setEnirSelected(next);
+            }}
+          >
+            Снять все
+          </button>
+          <button
+            className="secondary-button"
+            onClick={() => {
+              const next: Record<string, string> = {};
+              for (const w of ENIR_WORKS) next[w.id] = String(w.defaultQuantity);
+              setEnirQuantities(next);
+            }}
+          >
+            Типовые объёмы
+          </button>
+          {enirComputed.ok && (
+            <button className="primary-button" disabled={enirComputed.res.rows.length === 0 || enirSaving} onClick={() => void addEnirToSchedule()}>
+              <Calendar size={15} /> {enirSaving ? 'Добавление…' : `Добавить выбранные в график (${enirComputed.res.rows.length})`}
+            </button>
+          )}
+        </div>
+        {!enirComputed.ok ? (
+          <div className="project-form-errors" role="alert" style={{ marginTop: 10 }}><p>{enirComputed.error}</p></div>
+        ) : (
+          <>
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              <div className="metric-card"><span>Операций в графике</span><b>{enirComputed.res.rows.length} из {ENIR_WORKS.length}</b><small>этапов: {enirComputed.res.stageTotals.length}</small></div>
+              <div className="metric-card"><span>Трудозатраты ЕНиР</span><b>{fmt(enirComputed.res.totalLaborManHours, 1)} чел.-ч</b><small>Маш.-ч: {fmt(enirComputed.res.totalMachineHours, 1)}</small></div>
+              <div className="metric-card"><span>Длительность подробного графика</span><b>{enirComputed.res.totalDurationDays} дн.</b><small>Смен: {enirComputed.res.totalDurationShifts} · старт {enirComputed.res.startDate}</small></div>
+            </div>
+            {filteredEnirWorks.length > 0 && (
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th></th><th>§ ЕНиР / операция</th><th>Ед.</th><th>Объём</th><th>Норма чел.-ч / маш.-ч</th><th>Т_чел / Т_маш, ч</th><th>Состав звена</th><th>Длит., дн.</th><th>Сроки</th></tr></thead>
+                  <tbody>
+                    {filteredEnirWorks.map(w => {
+                      const row = enirRowsById.get(w.id);
+                      const checked = enirSelected[w.id] !== false;
+                      return (
+                        <tr key={w.id}>
+                          <td><input type="checkbox" aria-label={`Выбрать ${w.title}`} checked={checked} onChange={e => setEnirSelected(old => ({ ...old, [w.id]: e.target.checked }))} /></td>
+                          <td style={{ minWidth: 200 }}>
+                            <b>{w.paragraph}</b> <small className="muted-copy">({w.enir})</small>
+                            <small className="muted-copy" style={{ display: 'block' }}>{w.title}</small>
+                            <small className="muted-copy" style={{ display: 'block' }}>{w.stage}</small>
+                          </td>
+                          <td>{w.unit}</td>
+                          <td>
+                            <input
+                              aria-label={`Объём ${w.title}`}
+                              inputMode="decimal"
+                              style={{ width: 72 }}
+                              value={enirQuantities[w.id] ?? ''}
+                              onChange={e => setEnirQuantities(old => ({ ...old, [w.id]: e.target.value }))}
+                            />
+                          </td>
+                          <td>{fmt(w.laborNorm, 2)} / {fmt(w.machineNorm, 2)}</td>
+                          <td>{row ? `${fmt(row.laborManHours, 1)} / ${fmt(row.machineHours, 1)}` : '—'}</td>
+                          <td>{w.crew}<small className="muted-copy" style={{ display: 'block' }}>{w.crewSize} чел.</small></td>
+                          <td>{row ? `${row.durationDays} дн.` : '—'}<small className="muted-copy" style={{ display: 'block' }}>{row ? `${row.durationShifts} см.` : ''}</small></td>
+                          <td>{row ? `${row.startDate} → ${row.endDate}` : '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {enirComputed.res.stageTotals.length > 0 && (
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th>Этап</th><th>Операций</th><th>Т_чел, чел.-ч</th><th>Т_маш, маш.-ч</th><th>Длит., дн.</th></tr></thead>
+                  <tbody>
+                    {enirComputed.res.stageTotals.map(t => (
+                      <tr key={t.stage}>
+                        <td><b>{t.stage}</b></td>
+                        <td>{t.count}</td>
+                        <td>{fmt(t.laborManHours, 1)}</td>
+                        <td>{fmt(t.machineHours, 1)}</td>
+                        <td>{t.durationDays}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="data-table">
+                <thead><tr><th>Шаг расчёта</th><th>Формула</th><th>Результат</th><th>Норма</th></tr></thead>
+                <tbody>
+                  {enirComputed.res.steps.map((s, idx) => (
+                    <tr key={idx}>
+                      <td>{s.stepTitle}</td>
+                      <td><code>{s.formula}</code>{s.substitution && <small className="muted-copy" style={{ display: 'block' }}>{s.substitution}</small>}</td>
+                      <td><b>{s.result}</b></td>
+                      <td>{s.clauseRef ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {enirComputed.res.warnings.length > 0 && (
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                <b>Допущения и предупреждения:</b>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {enirComputed.res.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              </div>
+            )}
           </>
         )}
       </section>
