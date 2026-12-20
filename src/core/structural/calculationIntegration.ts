@@ -1,8 +1,162 @@
-import type { CalculationMessage, CalculationResult, CalculationRevision, CalculationTask, CalculationValue } from '../calculations/model';
+import type { CalculationMessage, CalculationResult, CalculationRevision, CalculationStep, CalculationTask, CalculationValue } from '../calculations/model';
 import { applyCalculationSnapshot, captureCalculationSnapshot, createCalculationTask } from '../calculations/operations';
 import type { AxialAnalysisResult } from './axialAnalysis';
 import type { FrameAnalysis2DResult } from './frameSolver2d';
 import type { StructuralModel } from './model';
+
+const stepNum = (value: number, digits = 2) => (
+  Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
+);
+
+/** Шаги осевого МКЭ-расчёта для отчётной записки: перемещения, N, σ = N/A, реакции и невязка. */
+export function buildAxialSteps(args: {
+  model: StructuralModel;
+  result: AxialAnalysisResult;
+  dimension: '2d' | '3d';
+}): CalculationStep[] {
+  const { model, result, dimension } = args;
+  const steps: CalculationStep[] = [];
+
+  let maxDispMm = 0;
+  let maxDispNodeId = '';
+  for (const d of result.displacements) {
+    const magnitude = Math.hypot(d.uxMm, d.uyMm, d.uzMm ?? 0);
+    if (magnitude > maxDispMm) {
+      maxDispMm = magnitude;
+      maxDispNodeId = d.nodeId;
+    }
+  }
+  const dispNodeName = model.nodes.find(n => n.id === maxDispNodeId)?.name ?? maxDispNodeId;
+  steps.push({
+    stepTitle: 'Перемещения узлов (МКЭ)',
+    formula: 'K·U = F;  U = K⁻¹·F',
+    substitution: `max полное перемещение по ${result.displacements.length} узлам: узел ${dispNodeName} — ${stepNum(maxDispMm, 4)} мм`,
+    result: `${stepNum(maxDispMm, 4)} мм`,
+  });
+
+  let maxTensionN = 0;
+  let maxCompressionN = 0;
+  let maxAbsStressMPa = 0;
+  for (const m of result.memberForces) {
+    maxTensionN = Math.max(maxTensionN, m.axialForceStartN, m.axialForceEndN);
+    maxCompressionN = Math.min(maxCompressionN, m.axialForceStartN, m.axialForceEndN);
+    maxAbsStressMPa = Math.max(maxAbsStressMPa, Math.abs(m.stressStartMPa), Math.abs(m.stressEndMPa));
+  }
+  steps.push({
+    stepTitle: 'Продольные усилия в стержнях',
+    formula: 'N = E·A·Δl/l ± q·l/2',
+    substitution: `max N+ = ${stepNum(maxTensionN / 1000, 3)} кН; max N− = ${stepNum(maxCompressionN / 1000, 3)} кН по ${result.memberForces.length} стержням`,
+    result: `N+ = ${stepNum(maxTensionN / 1000, 3)} кН; N− = ${stepNum(maxCompressionN / 1000, 3)} кН`,
+  });
+
+  steps.push({
+    stepTitle: 'Осевые напряжения в стержнях',
+    formula: 'σ = N / A',
+    substitution: `max|σ| = ${stepNum(maxAbsStressMPa, 3)} МПа по ${result.memberForces.length} стержням`,
+    result: `${stepNum(maxAbsStressMPa, 3)} МПа`,
+  });
+
+  const maxReactionN = result.reactions.reduce((max, r) => Math.max(max, r.resultantN), 0);
+  steps.push({
+    stepTitle: 'Реакции опор',
+    formula: 'R = K·u − F (по направлению связи)',
+    substitution: `${result.reactions.length} опор(ы) в схеме; max|R| = ${stepNum(maxReactionN / 1000, 3)} кН`,
+    result: `${stepNum(maxReactionN / 1000, 3)} кН`,
+  });
+
+  const axes = dimension === '3d' ? 'x; y; z' : 'x; y';
+  steps.push({
+    stepTitle: 'Невязка равновесия системы',
+    formula: 'ΣF = F_прилож + R_опор → 0',
+    substitution: `F = [${result.equilibrium.appliedForceN.map(v => stepNum(v, 1)).join('; ')}] Н; `
+      + `R = [${result.equilibrium.supportReactionN.map(v => stepNum(v, 1)).join('; ')}] Н (${axes})`,
+    result: `${stepNum(result.equilibrium.imbalanceNormN, 6)} Н`,
+  });
+
+  return steps;
+}
+
+/** Шаги МКЭ-расчёта 2D рамы для отчётной записки: перемещения, эпюры M/Q/N, σ = N/A, невязка. */
+export function buildFrame2DSteps(args: {
+  model: StructuralModel;
+  result: FrameAnalysis2DResult;
+}): CalculationStep[] {
+  const { model, result } = args;
+  const steps: CalculationStep[] = [];
+  const memberName = (id: string) => model.members.find(m => m.id === id)?.name ?? id;
+
+  let maxDispMm = 0;
+  let maxDispNodeId = '';
+  for (const d of result.displacements) {
+    const magnitude = Math.hypot(d.uxMm, d.uyMm);
+    if (magnitude > maxDispMm) {
+      maxDispMm = magnitude;
+      maxDispNodeId = d.nodeId;
+    }
+  }
+  const dispNodeName = model.nodes.find(n => n.id === maxDispNodeId)?.name ?? maxDispNodeId;
+  steps.push({
+    stepTitle: 'Перемещения узлов (МКЭ)',
+    formula: 'K·U = F;  U = K⁻¹·F',
+    substitution: `max √(u_x² + u_y²) по ${result.displacements.length} узлам: узел ${dispNodeName} — ${stepNum(maxDispMm, 3)} мм`,
+    result: `${stepNum(maxDispMm, 3)} мм`,
+  });
+
+  let maxMomentDiag = result.memberDiagrams[0] ?? null;
+  let maxShearDiag = result.memberDiagrams[0] ?? null;
+  let maxAxialDiag = result.memberDiagrams[0] ?? null;
+  let maxStressDiag = result.memberDiagrams[0] ?? null;
+  for (const diag of result.memberDiagrams) {
+    if (maxMomentDiag === null || diag.maxAbsMomentKNM > maxMomentDiag.maxAbsMomentKNM) maxMomentDiag = diag;
+    if (maxShearDiag === null || diag.maxAbsShearKN > maxShearDiag.maxAbsShearKN) maxShearDiag = diag;
+    if (maxAxialDiag === null || diag.maxAbsAxialKN > maxAxialDiag.maxAbsAxialKN) maxAxialDiag = diag;
+    if (maxStressDiag === null || diag.maxStressMPa > maxStressDiag.maxStressMPa) maxStressDiag = diag;
+  }
+
+  if (maxMomentDiag) {
+    steps.push({
+      stepTitle: 'Изгибающий момент в стержнях',
+      formula: 'M(x) = −M₁ + Q₁·x + q_y·x²/2 + Σ P_y·(x − a)',
+      substitution: `max|M| по ${result.memberDiagrams.length} стержням: «${memberName(maxMomentDiag.memberId)}» — ${stepNum(maxMomentDiag.maxAbsMomentKNM, 3)} кН·м`,
+      result: `${stepNum(maxMomentDiag.maxAbsMomentKNM, 3)} кН·м`,
+    });
+  }
+  if (maxShearDiag) {
+    steps.push({
+      stepTitle: 'Поперечная сила в стержнях',
+      formula: 'Q(x) = Q₁ + q_y·x + Σ P_y (при x > a)',
+      substitution: `max|Q| по ${result.memberDiagrams.length} стержням: «${memberName(maxShearDiag.memberId)}» — ${stepNum(maxShearDiag.maxAbsShearKN, 3)} кН`,
+      result: `${stepNum(maxShearDiag.maxAbsShearKN, 3)} кН`,
+    });
+  }
+  if (maxAxialDiag) {
+    steps.push({
+      stepTitle: 'Продольная сила в стержнях',
+      formula: 'N(x) = −N₁ − q_x·x − Σ P_x (при x > a)',
+      substitution: `max|N| по ${result.memberDiagrams.length} стержням: «${memberName(maxAxialDiag.memberId)}» — ${stepNum(maxAxialDiag.maxAbsAxialKN, 3)} кН`,
+      result: `${stepNum(maxAxialDiag.maxAbsAxialKN, 3)} кН`,
+    });
+  }
+  if (maxStressDiag) {
+    const stressMember = model.members.find(m => m.id === maxStressDiag.memberId);
+    steps.push({
+      stepTitle: 'Нормальное напряжение от продольной силы',
+      formula: 'σ = |N| / A',
+      substitution: `«${memberName(maxStressDiag.memberId)}»: σ = ${stepNum(maxStressDiag.maxAbsAxialKN * 1000, 0)} Н / ${stepNum(stressMember?.areaMm2 ?? 0, 0)} мм² = ${stepNum(maxStressDiag.maxStressMPa, 3)} МПа`,
+      result: `${stepNum(maxStressDiag.maxStressMPa, 3)} МПа`,
+    });
+  }
+
+  steps.push({
+    stepTitle: 'Невязка равновесия системы',
+    formula: '‖ΣF‖ = √(ΣF_x² + ΣF_y² + ΣM_z²) → 0',
+    substitution: `ΣF_x = ${stepNum(result.equilibrium.sumFxKN, 5)} кН; ΣF_y = ${stepNum(result.equilibrium.sumFyKN, 5)} кН; `
+      + `ΣM_z = ${stepNum(result.equilibrium.sumMzKNM, 5)} кН·м`,
+    result: `${stepNum(result.equilibrium.imbalanceNorm, 6)}`,
+  });
+
+  return steps;
+}
 
 export async function createAxialCalculationRecord(args: {
   model: StructuralModel;
@@ -99,6 +253,7 @@ export async function createAxialCalculationRecord(args: {
     task,
     inputs,
     results,
+    steps: buildAxialSteps({ model, result, dimension }),
     messages,
   });
 
@@ -164,6 +319,12 @@ export async function createFrame2DCalculationRecord(args: {
     inputs,
   });
 
-  const snapshot = await captureCalculationSnapshot({ task, inputs, results, messages });
+  const snapshot = await captureCalculationSnapshot({
+    task,
+    inputs,
+    results,
+    steps: buildFrame2DSteps({ model, result }),
+    messages,
+  });
   return applyCalculationSnapshot(task, snapshot);
 }

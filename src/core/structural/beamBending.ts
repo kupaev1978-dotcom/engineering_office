@@ -1,5 +1,6 @@
 import type { ConcreteClassId, RebarGradeId } from '../field/rebar';
 import { REBAR_DIAMETERS_MM, REBAR_GRADE_PARAMS, getRebarSectionSpec } from '../field/rebar';
+import type { CalculationStep } from '../calculations/model';
 
 export type BeamSupportKind = 'pinned-pinned' | 'cantilever' | 'fixed-pinned' | 'fixed-fixed';
 
@@ -430,4 +431,256 @@ export function calculateRcFlexuralRebar(args: {
     suggestions,
     warnings,
   };
+}
+
+const stepNum = (value: number, digits = 2) => (
+  Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
+);
+
+/** Формулы шагов отчёта для каждой схемы опирания. */
+const BEAM_STEP_SCHEMES: Record<BeamSupportKind, {
+  reactions: string;
+  moment: string;
+  momentWhere: string;
+  momentDenom: number;
+  deflection: string;
+}> = {
+  'pinned-pinned': {
+    reactions: 'R_A = q·L/2 + Σ P_i·b_i/L;  R_B = q·L/2 + Σ P_i·a_i/L',
+    moment: 'M_q = q·L²/8',
+    momentWhere: 'в середине пролёта',
+    momentDenom: 8,
+    deflection: 'w_q = 5·q·L⁴/(384·E·I)',
+  },
+  cantilever: {
+    reactions: 'R_A = q·L + Σ P_i;  M_A = −q·L²/2 − Σ P_i·a_i;  R_B = 0',
+    moment: 'M_q = q·L²/2',
+    momentWhere: 'в заделке',
+    momentDenom: 2,
+    deflection: 'w_q = q·L⁴/(8·E·I)',
+  },
+  'fixed-pinned': {
+    reactions: 'M_A = −(3/L)·α_A;  R_A = R_A(q) − M_A/L;  R_B = R_B(q) + M_A/L',
+    moment: 'M_q = q·L²/8',
+    momentWhere: 'опорный момент у заделки',
+    momentDenom: 8,
+    deflection: 'w_q ≈ q·L⁴/(185·E·I)',
+  },
+  'fixed-fixed': {
+    reactions: 'M_A = (2/L)·(−2·α_A + α_B);  M_B = (2/L)·(α_A − 2·α_B);  R_A = R_A(q) + (M_B − M_A)/L',
+    moment: 'M_q = q·L²/12',
+    momentWhere: 'на опоре',
+    momentDenom: 12,
+    deflection: 'w_q = q·L⁴/(384·E·I)',
+  },
+};
+
+/** Угловая податливость шарнирной схемы α_A, α_B (множитель EI·θ при q и P_i). */
+function beamPrimarySlopes(args: { spanM: number; uniformLoadKNM: number; pointLoads: readonly BeamPointLoad[] }) {
+  const { spanM: L, uniformLoadKNM: q, pointLoads } = args;
+  let alphaA = (q * L ** 3) / 24;
+  let alphaB = (q * L ** 3) / 24;
+  for (const pl of pointLoads) {
+    const a = pl.positionM;
+    const b = L - a;
+    alphaA += (pl.forceKN * b * (L * L - b * b)) / (6 * L);
+    alphaB += (pl.forceKN * a * (L * L - a * a)) / (6 * L);
+  }
+  return { alphaA, alphaB };
+}
+
+/**
+ * Шаги расчёта балки для отчётной записки: полная нагрузка, реакции, эпюры M/Q,
+ * нормальное напряжение σ = M/W, прогиб и подбор рабочей арматуры ЖБ по СП 63.13330.
+ */
+export function buildBeamBendingSteps(args: {
+  beam: BeamBendingResult;
+  uniformLoadKNM: number;
+  pointLoads?: readonly BeamPointLoad[];
+  elasticModulusMPa: number;
+  inertiaCm4: number;
+  sectionModulusCm3?: number;
+  ryMPa?: number;
+  rc?: RcFlexuralResult;
+  rcSection?: { widthMm: number; heightMm: number; coverMm: number };
+  rebarGrade?: RebarGradeId;
+}): CalculationStep[] {
+  const { beam } = args;
+  const L = beam.spanM;
+  const q = args.uniformLoadKNM;
+  const pointLoads = args.pointLoads ?? [];
+  const totalPointKN = pointLoads.reduce((sum, pl) => sum + pl.forceKN, 0);
+  const totalLoadKN = q * L + totalPointKN;
+  const scheme = BEAM_STEP_SCHEMES[beam.supportKind];
+  const steps: CalculationStep[] = [];
+
+  steps.push({
+    stepTitle: 'Полная нагрузка на балку',
+    formula: 'Q_Σ = q·L + Σ P_i',
+    substitution: `Q_Σ = ${stepNum(q)}·${stepNum(L)} + ${stepNum(totalPointKN)} = ${stepNum(totalLoadKN)} кН`,
+    result: `${stepNum(totalLoadKN)} кН`,
+  });
+
+  steps.push({
+    stepTitle: 'Опорные реакции',
+    formula: scheme.reactions,
+    substitution: `R_A = ${stepNum(beam.reactionLeftKN)} кН; R_B = ${stepNum(beam.reactionRightKN)} кН; `
+      + `M_A = ${stepNum(beam.momentLeftKNM)} кН·м; ΣR = ${stepNum(beam.reactionLeftKN + beam.reactionRightKN)} кН = Q_Σ`,
+    result: `R_A = ${stepNum(beam.reactionLeftKN)} кН; R_B = ${stepNum(beam.reactionRightKN)} кН`,
+  });
+
+  if (beam.supportKind === 'fixed-pinned' || beam.supportKind === 'fixed-fixed') {
+    const { alphaA, alphaB } = beamPrimarySlopes({ spanM: L, uniformLoadKNM: q, pointLoads });
+    steps.push({
+      stepTitle: 'Угловые податливости основной шарнирной схемы',
+      formula: 'α_A = q·L³/24 + Σ P_i·b_i·(L² − b_i²)/(6L);  α_B = q·L³/24 + Σ P_i·a_i·(L² − a_i²)/(6L)',
+      substitution: `α_A = ${stepNum(alphaA, 1)} кН·м²; α_B = ${stepNum(alphaB, 1)} кН·м²`,
+      result: `α_A = ${stepNum(alphaA, 1)}; α_B = ${stepNum(alphaB, 1)}`,
+    });
+  }
+
+  if (q > 0) {
+    const uniformMoment = (q * L * L) / scheme.momentDenom;
+    steps.push({
+      stepTitle: 'Изгибающий момент от равномерной нагрузки',
+      formula: scheme.moment,
+      substitution: `${scheme.moment} = ${stepNum(q)}·${stepNum(L)}²/${scheme.momentDenom} = ${stepNum(uniformMoment)} кН·м (${scheme.momentWhere})`,
+      result: `${stepNum(uniformMoment)} кН·м`,
+    });
+  }
+
+  steps.push({
+    stepTitle: 'Максимальный изгибающий момент по эпюре M(x)',
+    formula: 'M(x) = R_A·x + M_A − q·x²/2 − Σ P_i·(x − a_i)',
+    substitution: `max|M(x)| при R_A = ${stepNum(beam.reactionLeftKN)} кН; M_A = ${stepNum(beam.momentLeftKNM)} кН·м; `
+      + `q = ${stepNum(q)} кН/м; L = ${stepNum(L)} м${totalPointKN !== 0 ? `; ΣP = ${stepNum(totalPointKN)} кН` : ''}`,
+    result: `${stepNum(beam.maxAbsMomentKNM)} кН·м`,
+  });
+
+  steps.push({
+    stepTitle: 'Максимальная поперечная сила по эпюре Q(x)',
+    formula: 'Q(x) = R_A − q·x − Σ P_i (при x > a_i)',
+    substitution: `max|Q(x)| при R_A = ${stepNum(beam.reactionLeftKN)} кН; q = ${stepNum(q)} кН/м; L = ${stepNum(L)} м`,
+    result: `${stepNum(beam.maxAbsShearKN)} кН`,
+  });
+
+  if (beam.maxStressMPa !== null && args.sectionModulusCm3 && args.sectionModulusCm3 > 0) {
+    steps.push({
+      stepTitle: 'Нормальное напряжение в сечении',
+      formula: 'σ = M_max / W_x',
+      substitution: `σ = ${stepNum(beam.maxAbsMomentKNM)} кН·м / ${stepNum(args.sectionModulusCm3)} см³ = ${stepNum(beam.maxStressMPa)} МПа`,
+      result: `${stepNum(beam.maxStressMPa)} МПа`,
+    });
+    if (args.ryMPa && args.ryMPa > 0) {
+      const ratio = beam.maxStressMPa / args.ryMPa;
+      steps.push({
+        stepTitle: 'Проверка прочности по нормальным напряжениям',
+        formula: 'σ = M_max / W_x ≤ R_y',
+        substitution: `${stepNum(beam.maxStressMPa)} МПа ${ratio <= 1 ? '≤' : '>'} ${stepNum(args.ryMPa)} МПа (использование ${stepNum(ratio * 100, 0)} %)`,
+        result: ratio <= 1 ? 'выполняется' : 'не выполняется',
+      });
+    }
+  }
+
+  steps.push({
+    stepTitle: 'Максимальный прогиб балки',
+    formula: totalPointKN !== 0 ? `${scheme.deflection};  w = w_q + Σ w_P` : scheme.deflection,
+    substitution: `q = ${stepNum(q)} кН/м; L = ${stepNum(L)} м; E = ${stepNum(args.elasticModulusMPa, 0)} МПа; I = ${stepNum(args.inertiaCm4)} см⁴`,
+    result: `${stepNum(beam.maxAbsDeflectionMm)} мм${beam.deflectionRatio ? ` (L/${Math.round(beam.deflectionRatio)})` : ''}`,
+  });
+
+  if (args.rc && args.rcSection) {
+    steps.push(...buildRcFlexuralSteps({
+      rc: args.rc,
+      momentKNM: beam.maxAbsMomentKNM,
+      ...args.rcSection,
+      rebarGrade: args.rebarGrade,
+    }));
+  }
+
+  return steps;
+}
+
+/** Шаги подбора рабочей арматуры ЖБ балки по СП 63.13330 п. 8.1.8. */
+export function buildRcFlexuralSteps(args: {
+  rc: RcFlexuralResult;
+  momentKNM: number;
+  widthMm: number;
+  heightMm: number;
+  coverMm: number;
+  rebarGrade?: RebarGradeId;
+}): CalculationStep[] {
+  const { rc } = args;
+  const h0 = rc.effectiveDepthMm;
+  const epsS = rc.rsMPa / 200000;
+  const alphaR = rc.xiR * (1 - 0.5 * rc.xiR);
+  const steps: CalculationStep[] = [];
+
+  steps.push({
+    stepTitle: 'Рабочая высота сечения h₀',
+    formula: 'h₀ = h − a',
+    substitution: `h₀ = ${stepNum(args.heightMm, 0)} − ${stepNum(args.coverMm, 0)} = ${stepNum(h0, 1)} мм`,
+    result: `${stepNum(h0, 1)} мм`,
+  });
+
+  steps.push({
+    stepTitle: 'Граничная высота сжатой зоны ξ_R',
+    formula: 'ξ_R = 0,8 / (1 + ε_s / ε_b2);  ε_s = R_s / E_s;  ε_b2 = 0,0035',
+    substitution: `ε_s = ${stepNum(rc.rsMPa, 0)} / 200000 = ${stepNum(epsS, 5)}; `
+      + `ξ_R = 0,8 / (1 + ${stepNum(epsS, 5)} / 0,0035) = ${stepNum(rc.xiR, 3)}`,
+    result: `ξ_R = ${stepNum(rc.xiR, 3)}`,
+    clauseRef: 'СП 63.13330 п. 8.1.8',
+  });
+
+  steps.push({
+    stepTitle: 'Относительный момент α_m',
+    formula: 'α_m = M / (R_b·b·h₀²)',
+    substitution: `α_m = ${stepNum(args.momentKNM)}·10⁶ / (${stepNum(rc.rbMPa, 1)}·${stepNum(args.widthMm, 0)}·${stepNum(h0, 1)}²) = ${stepNum(rc.alphaM, 3)}`,
+    result: `α_m = ${stepNum(rc.alphaM, 3)}`,
+    clauseRef: 'СП 63.13330 п. 8.1.8',
+  });
+
+  steps.push({
+    stepTitle: 'Относительная высота сжатой зоны ξ',
+    formula: 'ξ = 1 − √(1 − 2·α_m);  при α_m > α_R принимается ξ = ξ_R',
+    substitution: rc.overReinforced
+      ? `α_m = ${stepNum(rc.alphaM, 3)} > α_R = ${stepNum(alphaR, 3)} → ξ = ξ_R = ${stepNum(rc.xiR, 3)}`
+      : `ξ = 1 − √(1 − 2·${stepNum(rc.alphaM, 3)}) = ${stepNum(rc.xi, 3)}`,
+    result: `ξ = ${stepNum(rc.xi, 3)}`,
+    clauseRef: 'СП 63.13330 п. 8.1.8',
+  });
+
+  steps.push({
+    stepTitle: 'Требуемая площадь растянутой арматуры',
+    formula: 'A_s = ξ·b·h₀·R_b / R_s',
+    substitution: `A_s = ${stepNum(rc.xi, 3)}·${stepNum(args.widthMm, 0)}·${stepNum(h0, 1)}·${stepNum(rc.rbMPa, 1)} / ${stepNum(rc.rsMPa, 0)} = ${stepNum(rc.requiredAreaMm2, 0)} мм²`,
+    result: `${stepNum(rc.requiredAreaMm2, 0)} мм²`,
+    clauseRef: 'СП 63.13330 п. 8.1.8',
+  });
+
+  steps.push({
+    stepTitle: 'Конструктивный минимум армирования',
+    formula: 'A_s,min = μ_min·b·h₀;  μ_min = 0,1 %',
+    substitution: `A_s,min = 0,001·${stepNum(args.widthMm, 0)}·${stepNum(h0, 1)} = ${stepNum(rc.minAreaMm2, 0)} мм²`,
+    result: `${stepNum(rc.minAreaMm2, 0)} мм²`,
+  });
+
+  steps.push({
+    stepTitle: 'Принятая площадь арматуры',
+    formula: 'A_s = max(A_s,треб; A_s,min)',
+    substitution: `max(${stepNum(rc.requiredAreaMm2, 0)}; ${stepNum(rc.minAreaMm2, 0)}) = ${stepNum(rc.adoptedAreaMm2, 0)} мм²`,
+    result: `${stepNum(rc.adoptedAreaMm2, 0)} мм²`,
+  });
+
+  const pick = rc.suggestions[0];
+  if (pick) {
+    steps.push({
+      stepTitle: 'Подбор по сортаменту',
+      formula: 'n = A_s / A_1(d), округление вверх',
+      substitution: `${pick.count}Ø${pick.diameterMm} → ${stepNum(pick.areaMm2, 0)} мм² ≥ ${stepNum(rc.adoptedAreaMm2, 0)} мм²`,
+      result: `${pick.count}Ø${pick.diameterMm}${args.rebarGrade ? ` ${args.rebarGrade}` : ''} (${stepNum(pick.areaMm2, 0)} мм²)`,
+    });
+  }
+
+  return steps;
 }

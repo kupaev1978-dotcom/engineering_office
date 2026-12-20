@@ -6,6 +6,7 @@ import { calculateSectionSecondMoments } from '../../core/geometry/sections/oper
 import type { ConcreteClassId } from '../../core/field/rebar';
 import {
   ALL_STEEL_PROFILES_CATALOG,
+  buildBeamBendingSteps,
   calculateRcFlexuralRebar,
   evaluateSteelIBeamCatalog,
   solveBeamBending,
@@ -185,6 +186,22 @@ export function BeamBendingWorkspace({
         { key: 'stress', label: 'Макс. нормальное напряжение', value: b.maxStressMPa, unitId: 'MPa', precision: 2 },
         { key: 'rcAs', label: 'Требуемая арматура ЖБ (для Mmax)', value: analysis.rc.adoptedAreaMm2, unitId: 'mm2', precision: 0 },
       ],
+      steps: buildBeamBendingSteps({
+        beam: b,
+        uniformLoadKNM: parseNum(uniformLoad),
+        pointLoads,
+        elasticModulusMPa: sectionParams.eMPa,
+        inertiaCm4: sectionParams.inertiaM4 * 1e8,
+        sectionModulusCm3: sectionParams.wxM3 * 1e6,
+        ryMPa: parseNum(steelRyMPa),
+        rc: analysis.rc,
+        rcSection: {
+          widthMm: parseNum(rcWidthMm),
+          heightMm: parseNum(rcHeightMm),
+          coverMm: parseNum(rcCoverMm),
+        },
+        rebarGrade: rcGrade,
+      }),
       warnings: [...b.warnings, ...analysis.rc.warnings],
     });
   };
