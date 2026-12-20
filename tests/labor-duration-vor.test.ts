@@ -123,25 +123,33 @@ describe('Трудоёмкость и длительность по ВОР', () 
     expect(res.steps[1].result).toContain('ΣТ_дн = 2 дн');
   });
 
-  it('длительность при заданном числе рабочих и смен: 1000 м³ бетона — 10 смен, 8 рабочих — 5 смен, 2 смены в сутки — 3 дня', () => {
-    const big = [makeItem({ id: 'w1', code: 'В-1', name: 'Бетонирование плиты', unitLabel: 'м³', plannedQuantity: 1000 })];
+  it('длительность при заданном числе рабочих и смен: опалубка 1000 м² — 50 смен, 8 рабочих — 19 смен, 2 смены в сутки — 25 дней', () => {
+    const big = [makeItem({ id: 'w1', code: 'О-1', name: 'Опалубка перекрытия', unitLabel: 'м²', plannedQuantity: 1000 })];
 
     const base = calculateVorLaborAndDuration({ workItems: big, startDate: '2026-12-21' });
-    expect(base.totalLaborManHours).toBeCloseTo(320, 6);
-    expect(base.totalDurationShifts).toBe(10);
-    expect(base.totalDurationDays).toBe(10);
-    expect(base.rows[0].plannedEndDate).toBe('2026-12-30');
+    expect(base.totalLaborManHours).toBeCloseTo(1200, 6);
+    expect(base.totalMachineHours).toBeCloseTo(150, 6);
+    expect(base.totalDurationShifts).toBe(50);
+    expect(base.totalDurationDays).toBe(50);
+    expect(base.rows[0].plannedEndDate).toBe('2027-02-08');
 
     const eight = calculateVorLaborAndDuration({ workItems: big, workersOverride: 8, startDate: '2026-12-21' });
     expect(eight.rows[0].workers).toBe(8);
-    expect(eight.rows[0].durationShifts).toBe(5);
-    expect(eight.rows[0].durationDays).toBe(5);
+    // 8 рабочих: 1200/(8·8) = 18,75 → 19 смен; машина (150 маш.-ч / 8 ч) — тоже 19 смен.
+    expect(eight.rows[0].durationShifts).toBe(19);
+    expect(eight.rows[0].durationDays).toBe(19);
     expect(eight.steps[1].substitution).toContain('8 чел. (задано)');
 
     const twoShifts = calculateVorLaborAndDuration({ workItems: big, shiftsPerDay: 2, startDate: '2026-12-21' });
-    expect(twoShifts.rows[0].durationShifts).toBe(10);
-    expect(twoShifts.rows[0].durationDays).toBe(5);
+    expect(twoShifts.rows[0].durationShifts).toBe(50);
+    expect(twoShifts.rows[0].durationDays).toBe(25);
     expect(twoShifts.warnings.some(w => w.includes('2 смены в сутки'))).toBe(true);
+
+    // Для бетона темп задаёт бетононасос (0,08 маш.-ч/м³): 1000 м³ — 80 маш.-ч = 10 смен даже при 8 рабочих.
+    const concrete = [makeItem({ id: 'w2', code: 'В-1', name: 'Бетонирование плиты', unitLabel: 'м³', plannedQuantity: 1000 })];
+    const concreteMoreWorkers = calculateVorLaborAndDuration({ workItems: concrete, workersOverride: 8, startDate: '2026-12-21' });
+    expect(concreteMoreWorkers.rows[0].durationShifts).toBe(10);
+    expect(concreteMoreWorkers.rows[0].durationDays).toBe(10);
   });
 
   it('сверка с календарным графиком: обеспечено, дефицит дней и трудозатрат, задачи без привязки', () => {

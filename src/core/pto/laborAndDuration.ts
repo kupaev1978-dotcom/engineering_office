@@ -171,9 +171,12 @@ export const VOR_LABOR_NORMS: Record<VorWorkKindId, VorLaborNorm> = {
 /** Автоматический подбор вида работ по наименованию позиции ВОР. */
 export function detectVorWorkKind(name: string): VorWorkKindId {
   const lower = name.toLowerCase();
+  // «Прокладка» содержит «кладк» — исключаем ложное срабатывание нормы кладки.
+  const withoutLaying = lower.replace(/прокладк/g, '');
   for (const norm of Object.values(VOR_LABOR_NORMS)) {
     if (norm.id === 'generic') continue;
-    if (norm.keywords.some(k => lower.includes(k))) return norm.id;
+    const haystack = norm.id === 'masonry' ? withoutLaying : lower;
+    if (norm.keywords.some(k => haystack.includes(k))) return norm.id;
   }
   return 'generic';
 }
