@@ -7,6 +7,7 @@ import {
   calculateRectangularTubeMassPerM,
   calculateRoundPipeMassPerM,
   calculateSheetPileAndDewatering,
+  calculateSlopeStability,
   calculateSolidRoundBarMassPerM,
   calculateStaircaseAndRamp,
   calculateWeldedMeshMassPerM2,
@@ -24,8 +25,17 @@ import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculati
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { buildXlsx, deliverExportFile } from '../../infrastructure/export/ooxml';
+import { exportCalculationReport } from '../calculations/reportExport';
 
-type SubTool = 'sheet-pile' | 'stairs-ramps' | 'pipe-insulation' | 'metal-mass';
+type SubTool = 'sheet-pile' | 'slope-stability' | 'stairs-ramps' | 'pipe-insulation' | 'metal-mass';
+
+interface SlopeLayerRow {
+  id: string;
+  thicknessM: string;
+  phiDeg: string;
+  cohesionKPa: string;
+  unitWeightKNM3: string;
+}
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
@@ -108,6 +118,23 @@ export function SiteEngineeringProWorkspace({
     { id: 'mm-2', kind: 'rebar', name: 'Арматура Ø16 мм', unitWeightKgPerUnit: 1.578, surfaceM2PerUnit: 0.0503, quantityOrLength: 180, barLengthM: 11.7 },
   ]);
 
+  // 5. Устойчивость откоса и дна котлована
+  const [slHeight, setSlHeight] = useState('4');
+  const [slAngle, setSlAngle] = useState('30');
+  const [slQ, setSlQ] = useState('10');
+  const [slGw, setSlGw] = useState('0');
+  const [slEmbed, setSlEmbed] = useState('2.5');
+  const [slNorm, setSlNorm] = useState('1.3');
+  const [slLayers, setSlLayers] = useState<SlopeLayerRow[]>([
+    { id: 'sl-1', thicknessM: '2.5', phiDeg: '22', cohesionKPa: '12', unitWeightKNM3: '18.5' },
+    { id: 'sl-2', thicknessM: '6', phiDeg: '30', cohesionKPa: '2', unitWeightKNM3: '19' },
+  ]);
+  const patchSlopeLayer = (id: string, patch: Partial<SlopeLayerRow>) =>
+    setSlLayers(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
+  const addSlopeLayer = () =>
+    setSlLayers(rows => [...rows, { id: crypto.randomUUID(), thicknessM: '2', phiDeg: '20', cohesionKPa: '10', unitWeightKNM3: '18.5' }]);
+  const removeSlopeLayer = (id: string) => setSlLayers(rows => rows.filter(r => r.id !== id));
+
   const computed = useMemo(() => {
     try {
       if (sub === 'sheet-pile') {
@@ -130,6 +157,26 @@ export function SiteEngineeringProWorkspace({
             soilPermeabilityMPerDay: parseNum(spKf || '0'),
             rainIntensityMmPerHour: parseNum(spRain || '0'),
             singlePumpCapacityM3PerHour: parseNum(spPumpCap),
+          }),
+        };
+      }
+      if (sub === 'slope-stability') {
+        return {
+          ok: true as const,
+          kind: 'slope-stability' as const,
+          res: calculateSlopeStability({
+            slopeHeightM: parseNum(slHeight),
+            slopeAngleDeg: parseNum(slAngle),
+            layers: slLayers.map(r => ({
+              thicknessM: parseNum(r.thicknessM),
+              frictionPhiDeg: parseNum(r.phiDeg),
+              cohesionKPa: parseNum(r.cohesionKPa),
+              unitWeightKNM3: parseNum(r.unitWeightKNM3),
+            })),
+            surchargeQKPa: parseNum(slQ || '0'),
+            groundwaterLevelAboveBottomM: parseNum(slGw || '0'),
+            sheetPileEmbedmentBelowBottomM: parseNum(slEmbed || '2.5'),
+            normativeFactor: parseNum(slNorm || '1.3'),
           }),
         };
       }
@@ -180,6 +227,7 @@ export function SiteEngineeringProWorkspace({
     }
   }, [
     sub, spScheme, spDepth, spStrutDepth, spPhi, spGamma, spQ, spSpacing, spWx, spRy, spPitArea, spPitPerim, spWaterHead, spKf, spRain, spPumpCap,
+    slHeight, slAngle, slQ, slGw, slEmbed, slNorm, slLayers,
     stFloorH, stTargetH, stTreadB, stWidth, stSlabT, stRebarRate, rmpHeight, rmpSlope, rmpWidth,
     piDia, piMedT, piAmbT, piAmbRh, piLambda, piLen, piElbows, piTees, piHangerStep,
     mmItems, mmPricePerTon, mmPaintPricePerM2,
@@ -263,15 +311,31 @@ export function SiteEngineeringProWorkspace({
     if (!computed.ok || computed.kind === 'metal-mass') return null;
     const titleMap: Record<Exclude<SubTool, 'metal-mass'>, string> = {
       'sheet-pile': `Шпунт и водоотлив котлована H=${spDepth} м`,
+      'slope-stability': `Устойчивость откоса H=${slHeight} м (β=${slAngle}°)`,
       'stairs-ramps': `Лестничный марш ΔH=${stFloorH} мм и пандус`,
       'pipe-insulation': `Изоляция трубы Ø${piDia} от конденсата (L=${piLen} м)`,
     };
+    const inputs = computed.kind === 'slope-stability'
+      ? [
+        { key: 'h', label: 'Высота откоса H', value: parseNum(slHeight), unitId: 'm' },
+        { key: 'beta', label: 'Угол откоса к горизонту β', value: parseNum(slAngle), unitId: 'deg' },
+        { key: 'q', label: 'Нагрузка на бровке q', value: parseNum(slQ || '0'), unitId: 'kPa' },
+        { key: 'gw', label: 'Уровень грунтовых вод над дном', value: parseNum(slGw || '0'), unitId: 'm' },
+        { key: 'embed', label: 'Заделка шпунта ниже дна t', value: parseNum(slEmbed || '2.5'), unitId: 'm' },
+        { key: 'norm', label: 'Нормативный коэффициент K_н', value: parseNum(slNorm || '1.3') },
+        ...slLayers.map((r, i) => ({
+          key: `layer${i + 1}`,
+          label: `Слой ${i + 1}: мощность / φ / c / γ`,
+          value: `${r.thicknessM} м / ${r.phiDeg}° / ${r.cohesionKPa} кПа / ${r.unitWeightKNM3} кН/м³`,
+        })),
+      ]
+      : [];
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
       moduleId: `site-pro-${computed.kind}`,
       title: titleMap[computed.kind],
-      inputs: [],
+      inputs,
       results: computed.res.steps.map((s, idx) => ({ key: `r${idx}`, label: s.stepTitle, value: s.result })),
       steps: computed.res.steps,
       warnings: computed.res.warnings,
@@ -302,17 +366,48 @@ export function SiteEngineeringProWorkspace({
     else if (res === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
   };
 
+  const exportReport = async (format: 'docx' | 'pdf') => {
+    const rec = await buildSnapshot(projectId || 'standalone');
+    if (!rec) return;
+    await exportCalculationReport({
+      format,
+      task: rec.task,
+      revisions: [rec.revision],
+      context: { projectName: 'Полевая инженерия PRO' },
+      onNotify,
+    });
+  };
+
+  const stepsBlock = (steps: Array<{ stepTitle: string; formula: string; substitution?: string; result: string; clauseRef?: string }>) => (
+    <div className="table-wrap" style={{ marginTop: 12 }}>
+      <table className="data-table">
+        <thead><tr><th>Шаг расчёта</th><th>Формула</th><th>Результат</th><th>Норма</th></tr></thead>
+        <tbody>
+          {steps.map((s, idx) => (
+            <tr key={idx}>
+              <td>{s.stepTitle}</td>
+              <td><code>{s.formula}</code>{s.substitution && <small className="muted-copy" style={{ display: 'block' }}>{s.substitution}</small>}</td>
+              <td><b>{s.result}</b></td>
+              <td>{s.clauseRef ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <section className="surface-card settings-section">
       <div className="card-title">
         <div>
           <span className="kicker">ПОЛЕВАЯ ИНЖЕНЕРИЯ PRO · 2.8.0</span>
-          <h3>Шпунт и водоотлив · Лестницы и пандусы · Изоляция ОВ/ВК · Сортамент проката</h3>
+          <h3>Шпунт и водоотлив · Устойчивость откоса · Лестницы и пандусы · Изоляция ОВ/ВК · Сортамент проката</h3>
         </div>
       </div>
 
       <div className="field-tab-bar" style={{ marginTop: 10 }}>
         <button className={`field-tab-btn ${sub === 'sheet-pile' ? 'active' : ''}`} onClick={() => setSub('sheet-pile')}><Shield size={15} /> Шпунт и водоотлив</button>
+        <button className={`field-tab-btn ${sub === 'slope-stability' ? 'active' : ''}`} onClick={() => setSub('slope-stability')}>Устойчивость откоса</button>
         <button className={`field-tab-btn ${sub === 'stairs-ramps' ? 'active' : ''}`} onClick={() => setSub('stairs-ramps')}><ArrowUpRight size={15} /> Лестницы и пандусы → ВОР</button>
         <button className={`field-tab-btn ${sub === 'pipe-insulation' ? 'active' : ''}`} onClick={() => setSub('pipe-insulation')}><Droplets size={15} /> Изоляция труб (точка росы) → ВОР</button>
         <button className={`field-tab-btn ${sub === 'metal-mass' ? 'active' : ''}`} onClick={() => setSub('metal-mass')}><Weight size={15} /> Справочник масс МК / арматуры → ВОР</button>
@@ -343,6 +438,42 @@ export function SiteEngineeringProWorkspace({
           <label>Дождевой сток, мм/ч<input inputMode="decimal" value={spRain} onChange={e => setSpRain(e.target.value)} /></label>
           <label>Подача 1 насоса, м³/ч<input inputMode="decimal" value={spPumpCap} onChange={e => setSpPumpCap(e.target.value)} /></label>
         </div>
+      )}
+
+      {sub === 'slope-stability' && (
+        <>
+          <div className="form-grid">
+            <label>Высота откоса H, м<input inputMode="decimal" value={slHeight} onChange={e => setSlHeight(e.target.value)} /></label>
+            <label>Угол откоса к горизонту β, °<input inputMode="decimal" value={slAngle} onChange={e => setSlAngle(e.target.value)} /></label>
+            <label>Нагрузка на бровке q, кПа<input inputMode="decimal" value={slQ} onChange={e => setSlQ(e.target.value)} /></label>
+            <label>Уровень грунтовых вод над дном H_гв, м<input inputMode="decimal" value={slGw} onChange={e => setSlGw(e.target.value)} /></label>
+            <label>Заделка шпунта ниже дна t, м<input inputMode="decimal" value={slEmbed} onChange={e => setSlEmbed(e.target.value)} /></label>
+            <label>Нормативный коэффициент K_н<input inputMode="decimal" value={slNorm} onChange={e => setSlNorm(e.target.value)} /></label>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Слои грунта задаются горизонтальными пластами от поверхности (бровки) вниз; последний слой продолжается до дна и ниже.
+          </p>
+          <div className="table-wrap" style={{ marginTop: 8 }}>
+            <table className="data-table">
+              <thead><tr><th>Слой</th><th>Мощность, м</th><th>φ, °</th><th>c, кПа</th><th>γ, кН/м³</th><th /></tr></thead>
+              <tbody>
+                {slLayers.map((row, index) => (
+                  <tr key={row.id}>
+                    <td><b>Слой {index + 1}</b></td>
+                    <td><input inputMode="decimal" style={{ width: 78 }} aria-label={`Слой ${index + 1}: мощность, м`} value={row.thicknessM} onChange={e => patchSlopeLayer(row.id, { thicknessM: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Слой ${index + 1}: угол внутреннего трения φ, °`} value={row.phiDeg} onChange={e => patchSlopeLayer(row.id, { phiDeg: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 72 }} aria-label={`Слой ${index + 1}: сцепление c, кПа`} value={row.cohesionKPa} onChange={e => patchSlopeLayer(row.id, { cohesionKPa: e.target.value })} /></td>
+                    <td><input inputMode="decimal" style={{ width: 72 }} aria-label={`Слой ${index + 1}: удельный вес γ, кН/м³`} value={row.unitWeightKNM3} onChange={e => patchSlopeLayer(row.id, { unitWeightKNM3: e.target.value })} /></td>
+                    <td><button type="button" className="secondary-button compact-button" onClick={() => removeSlopeLayer(row.id)} aria-label={`Удалить слой ${index + 1}`}><Trash2 size={14} /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-actions" style={{ marginTop: 8 }}>
+            <button type="button" className="secondary-button" onClick={addSlopeLayer}><Plus size={15} /> Добавить слой</button>
+          </div>
+        </>
       )}
 
       {sub === 'stairs-ramps' && (
@@ -486,6 +617,18 @@ export function SiteEngineeringProWorkspace({
             </>
           )}
 
+          {computed.kind === 'slope-stability' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Минимальный коэффициент устойчивости K_min</span><b>{fmt(computed.res.minStabilityFactor, 2)}</b><small>Норматив K_н = {fmt(computed.res.normativeFactor, 2)} · поверхностей {computed.res.circlesChecked}</small></div>
+                <div className="metric-card"><span>Проверка устойчивости откоса</span><b>{computed.res.passesStability ? 'УСТОЙЧИВ' : 'НЕУСТОЙЧИВ'}</b><small>{computed.res.passesStability ? `Запас ${fmt((computed.res.minStabilityFactor / computed.res.normativeFactor - 1) * 100, 0)}%` : 'Выположите откос или усильте'}</small></div>
+                <div className="metric-card"><span>Критическая поверхность скольжения</span><b>R = {fmt(computed.res.criticalRadiusM, 2)} м</b><small>Центр x = {fmt(computed.res.criticalCenterXM, 2)} м · y = {fmt(computed.res.criticalCenterYM, 2)} м</small></div>
+                <div className="metric-card"><span>Допустимая крутизна откоса</span><b>{computed.res.allowableAngleDeg !== null ? `β ≤ ${computed.res.allowableAngleDeg}°` : '—'}</b><small>{computed.res.allowableSlopeRatioM !== null ? `Заложение m ≥ ${fmt(computed.res.allowableSlopeRatioM, 2)} · факт m = ${fmt(computed.res.actualSlopeRatioM, 2)} (${computed.res.steepnessPasses ? 'OK' : 'КРУЧЕ'})` : 'Посмотрите нагрузку на бровке'}</small></div>
+                <div className="metric-card"><span>Выпор дна котлована</span><b>{computed.res.bottomHeaveFos !== null ? `K_вып = ${fmt(computed.res.bottomHeaveFos, 2)}` : 'Не требуется'}</b><small>{computed.res.bottomHeaveFos !== null ? `УГВ ${slGw} м · заделка шпунта ${slEmbed} м · ${computed.res.bottomHeavePasses ? 'OK' : 'ВЫПОР ДНА'}` : 'УГВ на уровне дна'}</small></div>
+              </div>
+            </>
+          )}
+
           {computed.kind === 'stairs-ramps' && (
             <>
               <div className="metric-grid" style={{ marginTop: 12 }}>
@@ -592,6 +735,7 @@ export function SiteEngineeringProWorkspace({
 
           {computed.kind !== 'metal-mass' && (
             <>
+              {stepsBlock(computed.res.steps)}
               {computed.res.warnings.length > 0 && (
                 <div className="info-banner" style={{ marginTop: 10 }}>
                   {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
@@ -600,6 +744,8 @@ export function SiteEngineeringProWorkspace({
               <div className="section-actions" style={{ marginTop: 12 }}>
                 <button className="secondary-button" onClick={() => void exportCalc('docx', false)}><FileText size={15} /> Word (.docx)</button>
                 <button className="secondary-button" onClick={() => void exportCalc('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+                <button className="secondary-button" onClick={() => void exportReport('docx')}><FileText size={15} /> Отчёт</button>
+                <button className="secondary-button" onClick={() => void exportReport('pdf')}><FileText size={15} /> Отчёт PDF</button>
                 <button className="secondary-button" onClick={() => void exportCalc('docx', true)}><Send size={15} /> На ноутбук</button>
                 <button className="primary-button" disabled={saving || !projectId} onClick={() => void saveCalc()}>
                   <Save size={15} /> {saving ? 'Сохранение…' : 'Сохранить в «Расчёты»'}

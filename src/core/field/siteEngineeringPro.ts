@@ -517,4 +517,368 @@ export function lookupRebarMassSpec(diameterMm: number): { name: string; massKgP
   };
 }
 
+// =========================================================================
+// 5. УСТОЙЧИВОСТЬ ОТКОСА И ДНА КОТЛОВАНА (КРУГЛОЦИЛИНДРИЧЕСКИЕ ПОВЕРХНОСТИ)
+// =========================================================================
+
+export interface SlopeStabilityLayer {
+  /** Мощность слоя от поверхности, м (последний слой продолжается вниз). */
+  thicknessM: number;
+  /** Угол внутреннего трения φ, °. */
+  frictionPhiDeg: number;
+  /** Удельное сцепление c, кПа. */
+  cohesionKPa: number;
+  /** Удельный вес грунта γ, кН/м³. */
+  unitWeightKNM3: number;
+}
+
+export interface SlopeStabilityResult {
+  minStabilityFactor: number;
+  normativeFactor: number;
+  passesStability: boolean;
+  criticalCenterXM: number;
+  criticalCenterYM: number;
+  criticalRadiusM: number;
+  circlesChecked: number;
+  actualSlopeRatioM: number;
+  allowableAngleDeg: number | null;
+  allowableSlopeRatioM: number | null;
+  steepnessPasses: boolean;
+  bottomHeaveFos: number | null;
+  bottomHeavePasses: boolean;
+  requiredEmbedmentBelowBottomM: number | null;
+  groundwaterLevelAboveBottomM: number;
+  steps: CalculationStep[];
+  warnings: string[];
+}
+
+const SLOPE_WATER_UNIT_WEIGHT_KNM3 = 10;
+
+interface SlopeLayerProfile {
+  top: number;
+  bottom: number;
+  phiRad: number;
+  cohesionKPa: number;
+  unitWeightKNM3: number;
+}
+
+interface SlopeSearchOptions {
+  gridN: number;
+  radiusFactors: readonly number[];
+  scanSamples: number;
+  slices: number;
+}
+
+interface SlopeSearchResult {
+  fos: number;
+  centerX: number;
+  centerY: number;
+  radiusM: number;
+  circles: number;
+}
+
+function buildSlopeProfile(heightM: number, layers: readonly SlopeStabilityLayer[]): SlopeLayerProfile[] {
+  const profile: SlopeLayerProfile[] = [];
+  let top = heightM;
+  layers.forEach((layer, index) => {
+    const bottom = index === layers.length - 1 ? -1e9 : top - layer.thicknessM;
+    profile.push({
+      top,
+      bottom,
+      phiRad: (layer.frictionPhiDeg * Math.PI) / 180,
+      cohesionKPa: layer.cohesionKPa,
+      unitWeightKNM3: layer.unitWeightKNM3,
+    });
+    top = bottom;
+  });
+  return profile;
+}
+
+/** Перебор круглоцилиндрических поверхностей по сетке центров (метод горизонтальных сил, слоистый грунт). */
+function searchCircularSlip(args: {
+  heightM: number;
+  angleDeg: number;
+  profile: readonly SlopeLayerProfile[];
+  surchargeKPa: number;
+  groundwaterLevelM: number;
+}, opts: SlopeSearchOptions): SlopeSearchResult | null {
+  const tanBeta = Math.tan((args.angleDeg * Math.PI) / 180);
+  const slopeRunM = args.heightM / tanBeta;
+  const surfaceY = (x: number) => {
+    if (x <= 0) return args.heightM;
+    if (x >= slopeRunM) return 0;
+    return args.heightM * (1 - x / slopeRunM);
+  };
+  const grid = Math.max(2, opts.gridN);
+  const xStart = slopeRunM * 0.2;
+  const xEnd = slopeRunM + args.heightM;
+  const yStart = args.heightM * 0.6;
+  const yEnd = args.heightM * 2.6;
+
+  let best: SlopeSearchResult | null = null;
+  let circles = 0;
+
+  for (let ix = 0; ix < grid; ix += 1) {
+    const cx = xStart + ((xEnd - xStart) * ix) / (grid - 1);
+    for (let iy = 0; iy < grid; iy += 1) {
+      const cy = yStart + ((yEnd - yStart) * iy) / (grid - 1);
+      const toeRadius = Math.hypot(slopeRunM - cx, cy);
+      for (const factor of opts.radiusFactors) {
+        const radius = toeRadius * factor;
+        if (!(radius > 0.2)) continue;
+        circles += 1;
+
+        const xMin = cx - radius + 1e-5;
+        const xMax = cx + radius - 1e-5;
+        const step = (xMax - xMin) / opts.scanSamples;
+        let bestStart = -1;
+        let bestEnd = -1;
+        let bestCount = 0;
+        let curStart = -1;
+        for (let i = 0; i <= opts.scanSamples; i += 1) {
+          const x = xMin + i * step;
+          const dx = x - cx;
+          const arcY = cy - Math.sqrt(Math.max(0, radius * radius - dx * dx));
+          const inside = arcY < surfaceY(x) - 1e-4;
+          if (inside) {
+            if (curStart < 0) curStart = i;
+          } else if (curStart >= 0) {
+            if (i - curStart > bestCount) {
+              bestCount = i - curStart;
+              bestStart = curStart;
+              bestEnd = i - 1;
+            }
+            curStart = -1;
+          }
+        }
+        if (curStart >= 0 && opts.scanSamples + 1 - curStart > bestCount) {
+          bestCount = opts.scanSamples + 1 - curStart;
+          bestStart = curStart;
+          bestEnd = opts.scanSamples;
+        }
+        if (bestCount < 5) continue;
+
+        const xLeft = xMin + bestStart * step;
+        const xRight = xMin + bestEnd * step;
+        if (xRight - xLeft < Math.min(0.5, 0.25 * args.heightM)) continue;
+        const overlap = Math.min(xRight, slopeRunM) - Math.max(xLeft, 0);
+        if (overlap < 0.25 * slopeRunM) continue;
+
+        const sliceWidth = (xRight - xLeft) / opts.slices;
+        let numerator = 0;
+        let denominator = 0;
+        for (let i = 0; i < opts.slices; i += 1) {
+          const xm = xLeft + (i + 0.5) * sliceWidth;
+          const dx = xm - cx;
+          const arcY = cy - Math.sqrt(Math.max(0, radius * radius - dx * dx));
+          const groundY = surfaceY(xm);
+          if (groundY - arcY <= 1e-5) continue;
+
+          let sliceWeight = 0;
+          for (const layer of args.profile) {
+            const segTop = Math.min(groundY, layer.top);
+            const segBottom = Math.max(arcY, layer.bottom);
+            if (segTop > segBottom) sliceWeight += (segTop - segBottom) * layer.unitWeightKNM3 * sliceWidth;
+          }
+          if (xm <= 0) sliceWeight += args.surchargeKPa * sliceWidth;
+
+          const sinAlpha = -dx / radius;
+          const cosAlpha = Math.sqrt(Math.max(0.01, 1 - sinAlpha * sinAlpha));
+          const sliceLength = sliceWidth / cosAlpha;
+          const baseLayer = args.profile.find(layer => arcY <= layer.top + 1e-9 && arcY > layer.bottom)
+            ?? args.profile[args.profile.length - 1];
+          const porePressure = args.groundwaterLevelM > arcY
+            ? SLOPE_WATER_UNIT_WEIGHT_KNM3 * (args.groundwaterLevelM - arcY)
+            : 0;
+          const effectiveNormal = Math.max(0, sliceWeight * cosAlpha - porePressure * sliceLength);
+          numerator += baseLayer.cohesionKPa * sliceLength + effectiveNormal * Math.tan(baseLayer.phiRad);
+          denominator += sliceWeight * sinAlpha;
+        }
+        if (denominator <= 1e-6) continue;
+        const fos = numerator / denominator;
+        if (best === null || fos < best.fos) {
+          best = { fos, centerX: cx, centerY: cy, radiusM: radius, circles };
+        }
+      }
+    }
+  }
+
+  if (best) best.circles = circles;
+  return best;
+}
+
+/**
+ * Устойчивость откоса и дна котлована: минимум коэффициента устойчивости по круглоцилиндрическим
+ * поверхностям скольжения (сетка центров, слоистый грунт, нагрузка на бровке и УГВ), допустимая
+ * крутизна откоса по глубине и нагрузке, выпор дна при шпунтовом ограждении и высоком УГВ.
+ */
+export function calculateSlopeStability(args: {
+  slopeHeightM: number;
+  slopeAngleDeg: number;
+  layers: readonly SlopeStabilityLayer[];
+  surchargeQKPa: number;
+  groundwaterLevelAboveBottomM: number;
+  sheetPileEmbedmentBelowBottomM?: number;
+  normativeFactor?: number;
+}): SlopeStabilityResult {
+  pos(args.slopeHeightM, 'Высота откоса H, м');
+  if (!Number.isFinite(args.slopeAngleDeg) || args.slopeAngleDeg < 10 || args.slopeAngleDeg > 80) {
+    throw new RangeError('Угол откоса к горизонту β должен быть в диапазоне 10…80°.');
+  }
+  if (args.layers.length === 0) {
+    throw new RangeError('Добавьте хотя бы один слой грунта (φ, c, γ).');
+  }
+  args.layers.forEach((layer, index) => {
+    pos(layer.thicknessM, `Слой ${index + 1}: мощность, м`);
+    if (!Number.isFinite(layer.frictionPhiDeg) || layer.frictionPhiDeg < 0 || layer.frictionPhiDeg > 45) {
+      throw new RangeError(`Слой ${index + 1}: угол внутреннего трения φ должен быть в диапазоне 0…45°.`);
+    }
+    nonNeg(layer.cohesionKPa, `Слой ${index + 1}: сцепление c, кПа`);
+    pos(layer.unitWeightKNM3, `Слой ${index + 1}: удельный вес γ, кН/м³`);
+  });
+  nonNeg(args.surchargeQKPa, 'Нагрузка на бровке q, кПа');
+  nonNeg(args.groundwaterLevelAboveBottomM, 'Уровень грунтовых вод над дном, м');
+  const embedmentM = args.sheetPileEmbedmentBelowBottomM ?? 2.5;
+  pos(embedmentM, 'Заделка шпунта ниже дна t, м');
+  const normative = args.normativeFactor ?? 1.3;
+  if (!Number.isFinite(normative) || normative < 1) {
+    throw new RangeError('Нормативный коэффициент устойчивости должен быть не меньше 1,0.');
+  }
+
+  const H = args.slopeHeightM;
+  const betaRad = (args.slopeAngleDeg * Math.PI) / 180;
+  const slopeRunM = H / Math.tan(betaRad);
+  const profile = buildSlopeProfile(H, args.layers);
+  const groundwaterLevelM = args.groundwaterLevelAboveBottomM;
+
+  const searchOptions: SlopeSearchOptions = { gridN: 6, radiusFactors: [0.9, 1.0, 1.15, 1.3], scanSamples: 110, slices: 24 };
+  const main = searchCircularSlip({
+    heightM: H,
+    angleDeg: args.slopeAngleDeg,
+    profile,
+    surchargeKPa: args.surchargeQKPa,
+    groundwaterLevelM,
+  }, searchOptions);
+  if (!main) {
+    throw new RangeError('Не удалось построить поверхность скольжения для заданной геометрии откоса — проверьте высоту и угол.');
+  }
+
+  let allowableAngleDeg: number | null = null;
+  for (let angle = 5; angle <= 80; angle += 1) {
+    const probe = searchCircularSlip({
+      heightM: H,
+      angleDeg: angle,
+      profile,
+      surchargeKPa: args.surchargeQKPa,
+      groundwaterLevelM,
+    }, searchOptions);
+    if (probe && probe.fos >= normative - 1e-9) allowableAngleDeg = angle;
+  }
+  const allowableSlopeRatioM = allowableAngleDeg !== null
+    ? 1 / Math.tan((allowableAngleDeg * Math.PI) / 180)
+    : null;
+  const steepnessPasses = allowableAngleDeg !== null && args.slopeAngleDeg <= allowableAngleDeg + 1.0;
+  const actualSlopeRatioM = slopeRunM / H;
+
+  const bottomSampleY = -Math.min(0.1, embedmentM * 0.5);
+  const bottomLayer = profile.find(layer => bottomSampleY <= layer.top + 1e-9 && bottomSampleY > layer.bottom)
+    ?? profile[profile.length - 1];
+  const gammaPrime = Math.max(0.5, bottomLayer.unitWeightKNM3 - SLOPE_WATER_UNIT_WEIGHT_KNM3);
+  let bottomHeaveFos: number | null = null;
+  let bottomHeavePasses = true;
+  let requiredEmbedmentBelowBottomM: number | null = null;
+  if (groundwaterLevelM > 1e-9) {
+    bottomHeaveFos = (gammaPrime * embedmentM) / (SLOPE_WATER_UNIT_WEIGHT_KNM3 * groundwaterLevelM);
+    bottomHeavePasses = bottomHeaveFos >= normative - 1e-9;
+    requiredEmbedmentBelowBottomM = (normative * SLOPE_WATER_UNIT_WEIGHT_KNM3 * groundwaterLevelM) / gammaPrime;
+  }
+
+  const passesStability = main.fos >= normative - 1e-9;
+  const warnings: string[] = [
+    'Расчёт оценочный: устойчивость проверена упрощённым методом круглоцилиндрических поверхностей (сетка центров, метод горизонтальных сил); нагрузка на бровке принята равномерно распределённой по поверхности за бровкой в пределах призмы скольжения. Для ответственных откосов уточните расчёт по СП 22.13330 и СП 45.13330 с учётом изысканий.',
+  ];
+  if (!passesStability) {
+    warnings.push(`ОТКОС НЕУСТОЙЧИВ: K_min = ${main.fos.toFixed(2)} < K_н = ${normative.toFixed(2)} при β = ${args.slopeAngleDeg}° и H = ${H.toFixed(1)} м. ${allowableAngleDeg !== null ? `Выположите откос до β ≤ ${allowableAngleDeg}° (заложение m ≥ ${allowableSlopeRatioM!.toFixed(2)}) ` : 'Увеличьте заложение откоса '}или предусмотрите подпорные конструкции.`);
+  } else if (main.fos < normative * 1.1) {
+    warnings.push(`Запас устойчивости менее 10 % (K_min = ${main.fos.toFixed(2)} при нормативе ${normative.toFixed(2)}) — проверьте водонасыщение грунта и фактические нагрузки на бровке.`);
+  }
+  if (!steepnessPasses && passesStability) {
+    if (allowableAngleDeg !== null && allowableSlopeRatioM !== null) {
+      warnings.push(`КРУТИЗНА: угол откоса ${args.slopeAngleDeg}° больше допустимого ${allowableAngleDeg}° при H = ${H.toFixed(1)} м и q = ${args.surchargeQKPa.toFixed(1)} кПа — увеличьте заложение m до ≥ ${allowableSlopeRatioM.toFixed(2)}.`);
+    } else {
+      warnings.push('КРУТИЗНА: при заданных H, q и грунтах откос неустойчив даже при β = 5° — уменьшите нагрузку на бровке или выположите откос.');
+    }
+  }
+  if (groundwaterLevelM > 1e-9) {
+    if (!bottomHeavePasses) {
+      warnings.push(`ВЫПОР ДНА: K_вып = γ′·t/(γ_w·h) = ${bottomHeaveFos!.toFixed(2)} < ${normative.toFixed(2)} при УГВ ${groundwaterLevelM.toFixed(1)} м над дном и заделке шпунта ${embedmentM.toFixed(1)} м — увеличьте заделку ниже дна до ≥ ${requiredEmbedmentBelowBottomM!.toFixed(2)} м или понизьте УГВ.`);
+    } else {
+      warnings.push(`УГВ учтён поровым давлением u = γ_w·(h_гв − y) в основании среза; выпор дна при заделке шпунта t = ${embedmentM.toFixed(1)} м обеспечен (K_вып = ${bottomHeaveFos!.toFixed(2)}).`);
+    }
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Коэффициент устойчивости по круглоцилиндрическим поверхностям',
+      formula: 'K = Σ [c_i·l_i + (W_i·cosα_i − u_i·l_i)·tgφ_i] / Σ W_i·sinα_i',
+      substitution: `Сетка центров: ${main.circles} поверхностей; минимум K_min = ${main.fos.toFixed(2)} при R = ${main.radiusM.toFixed(2)} м, центре (x = ${main.centerX.toFixed(2)}; y = ${main.centerY.toFixed(2)} м), β = ${args.slopeAngleDeg}°`,
+      result: `K_min = ${main.fos.toFixed(2)}`,
+      clauseRef: 'СП 22.13330',
+    },
+    {
+      stepTitle: 'Проверка устойчивости откоса',
+      formula: 'K_min ≥ K_н',
+      substitution: `K_min = ${main.fos.toFixed(2)} ≥ K_н = ${normative.toFixed(2)} при H = ${H.toFixed(1)} м и q = ${args.surchargeQKPa.toFixed(1)} кПа`,
+      result: passesStability ? 'УСТОЙЧИВ' : 'НЕУСТОЙЧИВ',
+      clauseRef: 'СП 22.13330 / СП 45.13330',
+    },
+    {
+      stepTitle: 'Допустимая крутизна откоса по глубине и нагрузке на бровке',
+      formula: 'β_доп = max β при K_min(β, H, q) ≥ K_н;  m_доп = ctg β_доп',
+      substitution: allowableAngleDeg !== null && allowableSlopeRatioM !== null
+        ? `H = ${H.toFixed(1)} м, q = ${args.surchargeQKPa.toFixed(1)} кПа: β_доп = ${allowableAngleDeg}°, m_доп = ${allowableSlopeRatioM.toFixed(2)}; фактически β = ${args.slopeAngleDeg}° (m = ${actualSlopeRatioM.toFixed(2)})`
+        : `H = ${H.toFixed(1)} м, q = ${args.surchargeQKPa.toFixed(1)} кПа: устойчивого откоса не найдено при β ≤ 80°`,
+      result: allowableAngleDeg !== null
+        ? `β ≤ ${allowableAngleDeg}° · ${steepnessPasses ? 'OK' : 'КРУЧЕ'}`
+        : 'НЕТ РЕШЕНИЯ',
+      clauseRef: 'СП 22.13330 / СП 45.13330',
+    },
+    bottomHeaveFos !== null
+      ? {
+        stepTitle: 'Выпор дна котлована при шпунтовом ограждении и УГВ',
+        formula: 'K_вып = γ′·t / (γ_w·h_гв)',
+        substitution: `K_вып = ${gammaPrime.toFixed(1)}·${embedmentM.toFixed(2)} / (${SLOPE_WATER_UNIT_WEIGHT_KNM3}·${groundwaterLevelM.toFixed(2)}) = ${bottomHeaveFos.toFixed(2)}`,
+        result: `${bottomHeaveFos.toFixed(2)} — ${bottomHeavePasses ? 'OK' : 'ВЫПОР ДНА'}`,
+        clauseRef: 'СП 22.13330 / СП 45.13330',
+      }
+      : {
+        stepTitle: 'Выпор дна котлована при шпунтовом ограждении и УГВ',
+        formula: 'K_вып = γ′·t / (γ_w·h_гв)',
+        substitution: 'УГВ на уровне дна (h_гв = 0) — выпор дна не проверяется',
+        result: 'не требуется',
+        clauseRef: 'СП 45.13330',
+      },
+  ];
+
+  return {
+    minStabilityFactor: main.fos,
+    normativeFactor: normative,
+    passesStability,
+    criticalCenterXM: main.centerX,
+    criticalCenterYM: main.centerY,
+    criticalRadiusM: main.radiusM,
+    circlesChecked: main.circles,
+    actualSlopeRatioM,
+    allowableAngleDeg,
+    allowableSlopeRatioM,
+    steepnessPasses,
+    bottomHeaveFos,
+    bottomHeavePasses,
+    requiredEmbedmentBelowBottomM,
+    groundwaterLevelAboveBottomM: groundwaterLevelM,
+    steps,
+    warnings,
+  };
+}
+
 export type VorTransferUnit = WorkUnitLabel;
