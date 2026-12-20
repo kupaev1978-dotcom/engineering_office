@@ -433,9 +433,11 @@ export function calculateRcFlexuralRebar(args: {
   };
 }
 
-const stepNum = (value: number, digits = 2) => (
-  Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—'
-);
+const stepNum = (value: number, digits = 2) => {
+  if (!Number.isFinite(value)) return '—';
+  const safe = Math.abs(value) < 1e-9 ? 0 : value;
+  return safe.toLocaleString('ru-RU', { maximumFractionDigits: digits });
+};
 
 /** Формулы шагов отчёта для каждой схемы опирания. */
 const BEAM_STEP_SCHEMES: Record<BeamSupportKind, {
