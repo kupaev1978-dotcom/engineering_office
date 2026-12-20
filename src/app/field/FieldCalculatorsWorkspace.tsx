@@ -19,8 +19,6 @@ import {
   type ConcreteElementShape,
 } from '../../core/field/concreteEarth';
 import {
-  calculateCraneOutriggerSupport,
-  calculateSlingTension,
   calculateSlopeConversion,
   checkGeodeticTolerance,
   type SlopeInputMode,
@@ -32,6 +30,7 @@ import { MaterialNormsWorkspace } from './MaterialNormsWorkspace';
 import { SheetNesting2dWorkspace } from './SheetNesting2dWorkspace';
 import { SiteEngineeringProWorkspace } from './SiteEngineeringProWorkspace';
 import { SitePlanWorkspace } from './SitePlanWorkspace';
+import { RiggingCraneWorkspace } from './RiggingCraneWorkspace';
 import { ToleranceQuickCard } from './ToleranceQuickCard';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
@@ -142,18 +141,7 @@ export function FieldCalculatorsWorkspace({
   const [excSub, setExcSub] = useState('80');
   const [excComp, setExcComp] = useState('1.1');
 
-  // 6. Rigging + Crane outrigger
-  const [slingMass, setSlingMass] = useState('4.5');
-  const [slingBranches, setSlingBranches] = useState<'1' | '2' | '3' | '4'>('4');
-  const [slingAngle, setSlingAngle] = useState('30');
-  const [slingDyn, setSlingDyn] = useState('1.1');
-  const [slingEqual4, setSlingEqual4] = useState(false);
-  const [craneOutLoad, setCraneOutLoad] = useState('28');
-  const [craneGroundR, setCraneGroundR] = useState('180');
-  const [cranePadL, setCranePadL] = useState('1.5');
-  const [cranePadW, setCranePadW] = useState('1.5');
-
-  // 7. Geodetic slope & tolerance
+  // 6. Geodetic slope & tolerance
   const [slopeMode, setSlopeMode] = useState<SlopeInputMode>('percent');
   const [slopeVal, setSlopeVal] = useState('2.0');
   const [slopeRun, setSlopeRun] = useState('6.0');
@@ -231,23 +219,7 @@ export function FieldCalculatorsWorkspace({
         });
         return { ok: true as const, kind: 'earth' as const, res };
       }
-      if (tab === 'rigging') {
-        const res = calculateSlingTension({
-          massTons: parseNum(slingMass),
-          branchCount: Number(slingBranches) as 1 | 2 | 3 | 4,
-          angleFromVerticalDeg: parseNum(slingAngle),
-          dynamicFactor: parseNum(slingDyn),
-          assumeEqualFourBranches: slingEqual4,
-        });
-        const outrigger = calculateCraneOutriggerSupport({
-          outriggerLoadTons: parseNum(craneOutLoad),
-          groundBearingKPa: parseNum(craneGroundR),
-          padLengthM: parseNum(cranePadL),
-          padWidthM: parseNum(cranePadW),
-        });
-        return { ok: true as const, kind: 'rigging' as const, res, outrigger };
-      }
-      if (tab === 'norm-checks' || tab === 'rebar-pro' || tab === 'building-modules' || tab === 'norms-field' || tab === 'sheet-nesting' || tab === 'site-plan') {
+      if (tab === 'norm-checks' || tab === 'rebar-pro' || tab === 'building-modules' || tab === 'norms-field' || tab === 'sheet-nesting' || tab === 'site-plan' || tab === 'rigging') {
         return { ok: true as const, kind: 'norm-checks' as const };
       }
       const slope = calculateSlopeConversion({
@@ -269,9 +241,7 @@ export function FieldCalculatorsWorkspace({
     concShape, concL, concW, concH, concDia, concCount, concVoid, concWaste, mixerCap,
     fwHeight, fwRate, fwTemp, fwSelfCompact,
     excL, excW, excH, excSlope, excLoosen, excTruck, excSub, excComp,
-    slingMass, slingBranches, slingAngle, slingDyn, slingEqual4,
     fwShieldMax, fwTieSx, fwTieSy, fwTieCap,
-    craneOutLoad, craneGroundR, cranePadL, cranePadW,
     slopeMode, slopeVal, slopeRun, tolMeasured, tolAllowed,
   ]);
 
@@ -362,19 +332,6 @@ export function FieldCalculatorsWorkspace({
         { key: 'loose', label: 'В рыхлом теле (вывоз)', value: computed.res.looseVolumeM3, unitId: 'm3', precision: 2 },
         { key: 'trips', label: 'Рейсов самосвала', value: computed.res.dumpTruckTrips, precision: 0 },
         { key: 'backfill', label: 'Обратная засыпка (рыхл.)', value: computed.res.backfillCompactedInputM3, unitId: 'm3', precision: 2 },
-      ];
-      warnings = computed.res.warnings;
-    } else if (computed.kind === 'rigging') {
-      title = `Строповка ${slingMass} т (${slingBranches} ветви, α=${slingAngle}°)`;
-      inputs = [
-        { key: 'mass', label: 'Масса груза', value: parseNum(slingMass), unitId: 't' },
-        { key: 'branches', label: 'Ветвей стропа', value: Number(slingBranches) },
-        { key: 'angle', label: 'Угол от вертикали °', value: parseNum(slingAngle), unitId: 'deg' },
-      ];
-      results = [
-        { key: 'tension', label: 'Усилие на 1 ветвь', value: computed.res.tensionPerBranchKN, unitId: 'kN', precision: 2 },
-        { key: 'cap', label: 'Треб. г/п на 1 ветвь', value: computed.res.requiredCapacityTonsPerBranch, unitId: 't', precision: 2 },
-        { key: 'factor', label: 'Коэф. перегрузки 1/cos α', value: computed.res.overloadFactor, precision: 3 },
       ];
       warnings = computed.res.warnings;
     } else {
@@ -499,7 +456,7 @@ export function FieldCalculatorsWorkspace({
         </div>
       )}
 
-      {tab && tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && tab !== 'site-plan' && exportActionBar}
+      {tab && tab !== 'norm-checks' && tab !== 'rebar-pro' && tab !== 'building-modules' && tab !== 'norms-field' && tab !== 'sheet-nesting' && tab !== 'site-eng-pro' && tab !== 'site-plan' && tab !== 'rigging' && exportActionBar}
 
       {tab && projects.length > 0 && (
         <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
@@ -650,6 +607,14 @@ export function FieldCalculatorsWorkspace({
           onNotify={onNotify}
           onCalculationSaved={onCalculationSaved}
         />
+      ) : tab === 'rigging' ? (
+        <RiggingCraneWorkspace
+          projectId={effectiveProjectId}
+          elementId={elementId}
+          projectName={projects.find(p => p.id === effectiveProjectId)?.name}
+          onNotify={onNotify}
+          onCalculationSaved={onCalculationSaved}
+        />
       ) : tab ? (
       <section className="surface-card settings-section">
         {tab === 'rebar-sub' && (
@@ -726,25 +691,6 @@ export function FieldCalculatorsWorkspace({
               <label>Кузов самосвала, м³<input inputMode="decimal" value={excTruck} onChange={e => setExcTruck(e.target.value)} /></label>
               <label>Объём подземной конструкции, м³<input inputMode="decimal" value={excSub} onChange={e => setExcSub(e.target.value)} /></label>
               <label>Коэф. уплотнения засыпки<input inputMode="decimal" value={excComp} onChange={e => setExcComp(e.target.value)} /></label>
-            </div>
-          </>
-        )}
-
-        {tab === 'rigging' && (
-          <>
-            <div className="card-title"><div><span className="kicker">ГРУЗОПОДЪЁМНЫЕ РАБОТЫ И КРАНОВАЯ ЗОНА</span><h3>Строповка груза и давление под аутригером крана</h3></div></div>
-            <div className="form-grid">
-              <label>Масса груза, т<input inputMode="decimal" value={slingMass} onChange={e => setSlingMass(e.target.value)} /></label>
-              <label>Количество ветвей<select value={slingBranches} onChange={e => setSlingBranches(e.target.value as '1' | '2' | '3' | '4')}><option value="1">1 ветвь</option><option value="2">2 ветви</option><option value="3">3 ветви</option><option value="4">4 ветви</option></select></label>
-              <label>Угол ветви от вертикали α, °<input inputMode="decimal" value={slingAngle} onChange={e => setSlingAngle(e.target.value)} /></label>
-              <label>Коэффициент динамичности<input inputMode="decimal" value={slingDyn} onChange={e => setSlingDyn(e.target.value)} /></label>
-              <label>Реакция на 1 аутригер крана, т<input inputMode="decimal" value={craneOutLoad} onChange={e => setCraneOutLoad(e.target.value)} /></label>
-              <label>Расч. сопротивление грунта R_гр, кПа<input inputMode="decimal" value={craneGroundR} onChange={e => setCraneGroundR(e.target.value)} /></label>
-              <label>Длина инвентарной подкладки, м<input inputMode="decimal" value={cranePadL} onChange={e => setCranePadL(e.target.value)} /></label>
-              <label>Ширина инвентарной подкладки, м<input inputMode="decimal" value={cranePadW} onChange={e => setCranePadW(e.target.value)} /></label>
-              {slingBranches === '4' && (
-                <label className="form-wide snap-toggle"><input type="checkbox" checked={slingEqual4} onChange={e => setSlingEqual4(e.target.checked)} /> Равномерная загрузка всех 4 ветвей (балансирная траверса)</label>
-              )}
             </div>
           </>
         )}
@@ -836,18 +782,6 @@ export function FieldCalculatorsWorkspace({
                     <div className="metric-card"><span>Завоз грунта засыпки</span><b>{fmt(computed.res.backfillCompactedInputM3, 2)} м³</b><small>С коэф. уплотнения</small></div>
                   </div>
                   {computed.res.warnings.length > 0 && <div className="info-banner">{computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}</div>}
-                </>
-              )}
-
-              {computed.kind === 'rigging' && (
-                <>
-                  <div className="metric-grid">
-                    <div className="metric-card"><span>Усилие на 1 ветвь</span><b>{fmt(computed.res.tensionPerBranchKN, 2)} кН</b><small>Треб. г/п ветви: {fmt(computed.res.requiredCapacityTonsPerBranch, 2)} тс</small></div>
-                    <div className="metric-card"><span>Коэф. 1 / cos α ({computed.res.effectiveBranches} в.)</span><b>{fmt(computed.res.overloadFactor, 3)}</b><small>Вес груза: {fmt(computed.res.loadWeightKN, 1)} кН · 2α={fmt(computed.res.includedAngleDeg, 0)}°</small></div>
-                    <div className="metric-card"><span>Давление под аутригером</span><b>{fmt(computed.outrigger.actualGroundPressureKPa, 0)} кПа</b><small>Загрузка грунта {fmt(computed.outrigger.groundUtilizationPct, 0)}% ({computed.outrigger.passesGround ? 'OK' : 'МАЛА ПЛОЩАДЬ'})</small></div>
-                    <div className="metric-card"><span>Мин. подкладка крана</span><b>{fmt(computed.outrigger.padAreaRequiredM2, 2)} м²</b><small>Квадрат ≥ {fmt(computed.outrigger.minSquarePadSideM, 2)}×{fmt(computed.outrigger.minSquarePadSideM, 2)} м</small></div>
-                  </div>
-                  <div className="info-banner">{[...computed.res.warnings, ...computed.outrigger.warnings].map((w, i) => <div key={i}>• {w}</div>)}</div>
                 </>
               )}
 
