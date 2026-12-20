@@ -24,6 +24,13 @@ export function BlankFormsPanel({ project, onNotify }: { project?: Project; onNo
   const forms = useMemo(() => blankFormsByCategory(category), [category]);
   const form = useMemo(() => getBlankForm(formId), [formId]);
 
+  // При смене вида работ переключаем бланк на первый из этого вида, если текущий в него не входит.
+  const pickCategory = (id: BlankCategory | 'all') => {
+    setCategory(id);
+    const next = blankFormsByCategory(id);
+    if (next.length > 0 && !next.some(f => f.id === formId)) setFormId(next[0].id);
+  };
+
   const fill = (key: string) => values[key] ?? '';
   const setField = (key: string, value: string) => setValues(old => ({ ...old, [key]: value }));
 
@@ -70,7 +77,7 @@ export function BlankFormsPanel({ project, onNotify }: { project?: Project; onNo
               type="button"
               className="quick-chip"
               style={category === id ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined}
-              onClick={() => setCategory(id)}
+              onClick={() => pickCategory(id)}
             >
               {id === 'all' ? 'Все виды работ' : BLANK_CATEGORY_LABELS[id]}
             </button>

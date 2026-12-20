@@ -29,6 +29,7 @@ import {
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { exportCalculationReport } from '../calculations/reportExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -600,6 +601,18 @@ export function BuildingModulesWorkspace({
       onCalculationSaved?.();
       onNotify('Расчёт строймодуля сохранён в «Расчёты».');
     } finally { setSaving(false); }
+  };
+
+  const exportReport = async (format: 'docx' | 'pdf') => {
+    const rec = await buildSnapshotRecord(projectId || 'standalone');
+    if (!rec) return;
+    await exportCalculationReport({
+      format,
+      task: rec.task,
+      revisions: [rec.revision],
+      context: { projectName: 'Теплотехнический и строительный расчёт' },
+      onNotify,
+    });
   };
 
   const exportCalc = async (format: 'docx' | 'xlsx', share: boolean) => {
@@ -1681,6 +1694,8 @@ export function BuildingModulesWorkspace({
             )}
             <button className="secondary-button" onClick={() => void exportCalc('docx', false)}><FileText size={15} /> Word (.docx с чертежом)</button>
             <button className="secondary-button" onClick={() => void exportCalc('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+            <button className="secondary-button" onClick={() => void exportReport('docx')}><FileText size={15} /> Отчёт</button>
+            <button className="secondary-button" onClick={() => void exportReport('pdf')}><FileText size={15} /> Отчёт PDF</button>
             <button className="secondary-button" onClick={() => void exportCalc('docx', true)}><Send size={15} /> На ноутбук</button>
             <button className="primary-button" disabled={saving || !projectId} onClick={() => void saveCalc()}>
               <Save size={15} /> {saving ? 'Сохранение…' : 'Сохранить в «Расчёты»'}

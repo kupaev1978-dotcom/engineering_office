@@ -63,6 +63,7 @@ import {
 } from '../../core/structural/batchChecks';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { exportCalculationReport } from '../calculations/reportExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 
@@ -617,6 +618,22 @@ export function DesignerChecksWorkspace({
     const res = await deliverExportFile(blob, fileName, share, rec.task.title);
     if (res === 'shared') onNotify(`Файл ${fileName} отправлен.`);
     else if (res === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
+  };
+
+  const exportReport = async (format: 'docx' | 'pdf') => {
+    const rec = await buildSnapshot(effectiveProjId || 'standalone');
+    if (!rec) return;
+    const project = projects.find(p => p.id === effectiveProjId);
+    await exportCalculationReport({
+      format,
+      task: rec.task,
+      revisions: [rec.revision],
+      context: {
+        projectName: project?.name ?? 'Проверки конструктора',
+        objectName: project ? `${project.code} · ${project.name}` : undefined,
+      },
+      onNotify,
+    });
   };
 
   const saveCalc = async () => {
@@ -1486,6 +1503,8 @@ export function DesignerChecksWorkspace({
           <div className="section-actions" style={{ marginTop: 12 }}>
             <button className="secondary-button" onClick={() => void exportModule('docx', false)}><FileText size={15} /> Word (.docx)</button>
             <button className="secondary-button" onClick={() => void exportModule('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+            <button className="secondary-button" onClick={() => void exportReport('docx')}><FileText size={15} /> Отчёт</button>
+            <button className="secondary-button" onClick={() => void exportReport('pdf')}><FileText size={15} /> Отчёт PDF</button>
             <button className="secondary-button" onClick={() => void exportModule('docx', true)}><Send size={15} /> На ноутбук</button>
             <button className="primary-button" disabled={saving || !effectiveProjId} onClick={() => void saveCalc()}>
               <Save size={16} /> {saving ? 'Сохранение…' : 'Сохранить в «Расчёты»'}

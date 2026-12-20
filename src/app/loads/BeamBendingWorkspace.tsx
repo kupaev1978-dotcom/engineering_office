@@ -19,6 +19,7 @@ import {
 } from '../../core/structural/beamBending';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { exportCalculationReport } from '../calculations/reportExport';
 import { sectionRepository } from '../../infrastructure/database/sectionRepository';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -221,6 +222,22 @@ export function BeamBendingWorkspace({
     else if (outcome === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
   };
 
+  const exportReport = async (format: 'docx' | 'pdf') => {
+    const rec = await buildBeamRecord(effectiveProjectId || 'standalone');
+    if (!rec) return;
+    const project = projects.find(p => p.id === effectiveProjectId);
+    await exportCalculationReport({
+      format,
+      task: rec.task,
+      revisions: [rec.revision],
+      context: {
+        projectName: project?.name ?? 'Расчёт балки',
+        objectName: project ? `${project.code} · ${project.name}` : undefined,
+      },
+      onNotify,
+    });
+  };
+
   const renderSvgDiagrams = () => {
     if (!analysis.ok) return null;
     const { samples, spanM: L, maxAbsMomentKNM, maxAbsShearKN, maxAbsDeflectionMm } = analysis.beam;
@@ -347,6 +364,8 @@ export function BeamBendingWorkspace({
           <div className="section-actions" style={{ marginTop: 14 }}>
             <button className="secondary-button" onClick={() => void exportBeam('docx', false)}><FileText size={15} /> Word (.docx)</button>
             <button className="secondary-button" onClick={() => void exportBeam('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+            <button className="secondary-button" onClick={() => void exportReport('docx')}><FileText size={15} /> Отчёт</button>
+            <button className="secondary-button" onClick={() => void exportReport('pdf')}><FileText size={15} /> Отчёт PDF</button>
             <button className="secondary-button" onClick={() => void exportBeam('docx', true)}><Send size={15} /> На ноутбук</button>
             <button
               className="secondary-button"

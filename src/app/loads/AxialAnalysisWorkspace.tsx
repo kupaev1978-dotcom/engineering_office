@@ -19,6 +19,7 @@ import {
 } from '../../core/structural/frameSolver2d';
 import { createAxialCalculationRecord, createFrame2DCalculationRecord } from '../../core/structural/calculationIntegration';
 import { buildCalculationDocx, buildCalculationXlsx, buildFrameAnalysisXlsx } from '../../core/calculations/calculationExport';
+import { exportCalculationReport } from '../calculations/reportExport';
 import { structuralRepository } from '../../infrastructure/database/structuralRepository';
 import { loadRepository } from '../../infrastructure/database/loadRepository';
 import { loadCombinationRepository } from '../../infrastructure/database/loadCombinationRepository';
@@ -311,6 +312,22 @@ export function AxialAnalysisWorkspace({
     } finally {
       setSaving(false);
     }
+  };
+
+  const exportReport = async (format: 'docx' | 'pdf') => {
+    const record = await buildRecord();
+    if (!record) return;
+    const project = projects.find(p => p.id === projectId);
+    await exportCalculationReport({
+      format,
+      task: record.task,
+      revisions: [record.revision],
+      context: {
+        projectName: project?.name ?? 'Проект',
+        objectName: project ? `${project.code} · ${project.name}` : undefined,
+      },
+      onNotify,
+    });
   };
 
   const exportFea = async (format: 'docx' | 'xlsx', share: boolean) => {
@@ -648,6 +665,8 @@ export function AxialAnalysisWorkspace({
               <>
                 <button className="secondary-button" onClick={() => void exportFea('docx', false)}><FileText size={15} /> Word (со схемой)</button>
                 <button className="secondary-button" onClick={() => void exportFea('xlsx', false)}><FileSpreadsheet size={15} /> Excel (.xlsx)</button>
+                <button className="secondary-button" onClick={() => void exportReport('docx')}><FileText size={15} /> Отчёт</button>
+                <button className="secondary-button" onClick={() => void exportReport('pdf')}><FileText size={15} /> Отчёт PDF</button>
                 <button className="secondary-button" onClick={() => void exportFea('docx', true)}><Send size={15} /> На ноутбук</button>
                 <button className="secondary-button" disabled={saving} onClick={() => void saveSnapshot()}>
                   <Save size={16} /> {saving ? 'Сохранение…' : 'Сохранить снимок в журнал'}
