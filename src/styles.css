@@ -368,3 +368,38 @@
 
 
 
+
+
+/* 3.1.0 Готовность объекта: шахматка «оси и этажи × виды работ» и сводка для планёрки */
+.readiness-matrix th { font-size: 11px; }
+.readiness-matrix td { padding: 4px 5px; }
+.readiness-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform .12s ease, border-color .12s ease;
+}
+.readiness-cell:active { transform: scale(0.94); }
+.readiness-cell.readiness-done, .readiness-swatch.readiness-done { background: #86efac; color: #064e3b; }
+.readiness-cell.readiness-partial, .readiness-swatch.readiness-partial { background: #fde68a; color: #78350f; }
+.readiness-cell.readiness-blocked, .readiness-swatch.readiness-blocked { background: #fca5a5; color: #7f1d1d; }
+.readiness-cell.readiness-empty, .readiness-swatch.readiness-empty { background: #1c2837; color: #6f8399; border-color: #2b3f56; }
+.readiness-cell.active { outline: 2px solid #60a5fa; outline-offset: 1px; }
+.readiness-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid transparent; }
+.readiness-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--text-secondary, #9ba7b7); }
+.readiness-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.readiness-card { display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border, #2c4058); background: var(--surface-2, #111b29); }
+.readiness-card > div { min-width: 0; }
+.readiness-card b { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.readiness-card small { display: block; margin-top: 2px; }
+
+[data-theme="site-light"] .readiness-cell.readiness-empty, [data-theme="site-light"] .readiness-swatch.readiness-empty { background: #f1f5f9; color: #94a3b8; border-color: #cbd5e1; }
+[data-theme="site-light"] .readiness-card { background: #f8fafc; border-color: #cbd5e1; }

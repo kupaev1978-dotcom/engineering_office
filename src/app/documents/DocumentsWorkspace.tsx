@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, LayoutGrid, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
 import {
@@ -68,11 +68,13 @@ import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 import { BlankFormsPanel } from './BlankFormsPanel';
+import { ObjectReadinessPanel } from './ObjectReadinessPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
   acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
   blanks: { title: 'Бланки актов', hint: 'Пустые бланки по видам работ: заполнить в приложении или отправить на ноутбук', Icon: ClipboardList },
   'ttk-kokk': { title: 'ТТК и КОКК', hint: 'Технологические карты и карты операционного контроля по захватам', Icon: ClipboardList },
@@ -700,6 +702,7 @@ export function DocumentsWorkspace({
   );
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
     { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
     { id: 'blanks', title: 'Бланки актов', detail: 'Пустые бланки по видам работ · Word / Excel', Icon: ClipboardList },
     { id: 'ttk-kokk', title: 'ТТК и КОКК', detail: `${kokkList.length} КОКК · карты и схемы`, Icon: ClipboardList },
@@ -770,11 +773,48 @@ export function DocumentsWorkspace({
             onChanged={refresh}
           />
           )}
+          {tab === 'readiness' && (
+            <ObjectReadinessPanel
+              projectName="Проект не выбран"
+              elements={[]}
+              levels={[]}
+              kokkList={[]}
+              acts={[]}
+              inspections={[]}
+              geodeticPoints={[]}
+              pourLogs={[]}
+              weldingLogs={[]}
+              batches={[]}
+              workItems={[]}
+              acceptances={[]}
+              customTemplates={[]}
+              onNotify={onNotify}
+            />
+          )}
           {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
         </>
       ) : (
         <>
           {screenMeta && projectStrip}
+
+          {tab === 'readiness' && (
+            <ObjectReadinessPanel
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              elements={projectElements}
+              levels={(registry?.levels ?? []).filter(l => l.projectId === projectId)}
+              kokkList={kokkList}
+              acts={executiveActsList}
+              inspections={inspections}
+              geodeticPoints={geodeticPoints}
+              pourLogs={pourLogs}
+              weldingLogs={weldingLogs}
+              batches={batches}
+              workItems={workItems}
+              acceptances={acceptances}
+              customTemplates={customTtkTemplates}
+              onNotify={onNotify}
+            />
+          )}
 
           {tab === 'blanks' && (
             <BlankFormsPanel project={projects.find(p => p.id === projectId)} onNotify={onNotify} />
