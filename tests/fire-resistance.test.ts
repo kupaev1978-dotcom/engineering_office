@@ -79,10 +79,12 @@ describe('fire resistance check (SP 2.13130)', () => {
 
     const heavy = checkFireResistance({
       memberKind: 'rc-slab', buildingDegree: 'I', loadUtilization: 1.0,
-      thicknessMm: 120, axisDistanceMm: 25,
+      thicknessMm: 100, axisDistanceMm: 20,
     });
-    // R_табл = 120 мин, k_н = 0,640 → 76,8 мин < R120
-    expect(heavy.actualResistanceMin).toBeCloseTo(120 * expectedFactor, 6);
+    // степень I для перекрытия: REI60; R_табл = 90 мин, k_н = 0,640 → 57,6 мин < 60
+    expect(heavy.requiredRatingMin).toBe(60);
+    expect(heavy.requiredRatingLabel).toBe('REI60');
+    expect(heavy.actualResistanceMin).toBeCloseTo(90 * expectedFactor, 6);
     expect(heavy.passes).toBe(false);
     expect(heavy.warnings.some(w => w.includes('НЕ ПРОХОДИТ'))).toBe(true);
   });
