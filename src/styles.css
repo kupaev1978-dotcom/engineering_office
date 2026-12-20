@@ -84,6 +84,11 @@
 .metric-card > small { font-size: 11px; }
 .quick-action b { font-size: 13px; }
 .quick-action small { font-size: 11.5px; }
+/* Длинные названия карточек быстрых расчётов не должны выходить за рамку */
+.quick-grid > .quick-action { min-width: 0; }
+.quick-action > span:last-of-type { min-width: 0; }
+.quick-action b,
+.quick-action small { overflow-wrap: anywhere; word-break: break-word; hyphens: auto; }
 .status-line { font-size: 12.5px; }
 .status-note, .backup-description, .backup-footnote, .setting-row span { font-size: 12px; }
 .setting-row b { font-size: 13px; }

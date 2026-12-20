@@ -64,7 +64,8 @@ function TtkSchematicSvg({ kind }: { kind: TtkSchematicKind }) {
           <rect x="60" y="90" width="240" height="25" fill="#334155" stroke="#94a3b8" />
           <rect x="155" y="18" width="50" height="72" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
           <line x1="180" y1="10" x2="180" y2="115" stroke="#facc15" strokeDasharray="4 4" />
-          <text x="180" y="58" textAnchor="middle" fill="#f8fafc" fontSize="11">Вертикаль ≤ h/1000</text>
+          <text x="148" y="46" textAnchor="end" fill="#38bdf8" fontSize="10.5">Вертикаль</text>
+          <text x="148" y="60" textAnchor="end" fill="#38bdf8" fontSize="10.5">≤ h/1000</text>
           <text x="220" y="84" fill="#4ade80" fontSize="10">База/оголовок ±5…20 мм</text>
         </>
       )}

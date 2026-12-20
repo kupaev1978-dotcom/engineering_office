@@ -486,7 +486,7 @@ export function FieldCalculatorsWorkspace({
             { id: 'survey', title: 'Уклоны и допуски', detail: 'Пересчёт уклонов и проверка допуска', Icon: Compass },
             { id: 'sheet-nesting', title: '2D-раскрой листов', detail: 'Фанера, профлист, ГКЛ — КИМ и карта', Icon: Grid },
             { id: 'building-modules', title: 'ТеплоРасчёт СП 50', detail: 'Стены, перекрытия, кровли, термовкладыши', Icon: Boxes },
-            { id: 'site-eng-pro', title: 'Металлокалькулятор PRO', detail: 'Массы проката/арматуры, раскрой, цены → ВОР', Icon: Weight, sub: 'metal-mass' },
+            { id: 'site-eng-pro', title: 'Калькулятор металла', detail: 'Массы проката/арматуры, раскрой, цены → ВОР', Icon: Weight, sub: 'metal-mass' },
           ] as const).map(({ id, title, detail, Icon, ...rest }) => (
             <button
               key={id}
