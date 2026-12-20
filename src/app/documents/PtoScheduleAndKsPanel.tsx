@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar, FileSpreadsheet, Plus, Send, Trash2 } from 'lucide-react';
+import { Calendar, FileSpreadsheet, FileText, Plus, Send, Timer, Trash2 } from 'lucide-react';
 import type { ConstructionElement, ProjectRegistry } from '../../core/projects/model';
 import type { ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { FieldInspectionRecord, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
@@ -15,6 +15,13 @@ import {
   calculatePtoEnvelopeQuantities,
   evaluateGanttSchedule,
 } from '../../core/pto/formsKsAndSchedule';
+import {
+  VOR_LABOR_NORMS,
+  calculateVorLaborAndDuration,
+  type VorWorkKindId,
+} from '../../core/pto/laborAndDuration';
+import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
+import { exportCalculationReport } from '../calculations/reportExport';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 
@@ -77,6 +84,15 @@ export function PtoScheduleAndKsPanel({
   const [gMachHours, setGMachHours] = useState('24');
   const [gCrew, setGCrew] = useState('Звено бетонщиков (4 чел.)');
 
+  // Labour intensity & duration by VOR (ЕНиР / ГЭСН — укрупнённо)
+  const [laborKindOverride, setLaborKindOverride] = useState<Record<string, VorWorkKindId>>({});
+  const [laborWorkers, setLaborWorkers] = useState('0');
+  const [laborShiftHours, setLaborShiftHours] = useState('8');
+  const [laborShiftsPerDay, setLaborShiftsPerDay] = useState('1');
+  const [laborStart, setLaborStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [laborFilling, setLaborFilling] = useState(false);
+  const [laborReporting, setLaborReporting] = useState(false);
+
   const refreshSchedule = async () => {
     if (!projectId) { setScheduleTasks([]); return; }
     const rows = await ptoRepository.listSchedule(projectId);
@@ -108,6 +124,130 @@ export function PtoScheduleAndKsPanel({
   const gantt = useMemo(() => evaluateGanttSchedule(scheduleTasks), [scheduleTasks]);
   const levelRows = useMemo(() => buildVorByLevelSummary(workItems, registry), [workItems, registry]);
   const requisitionRows = useMemo(() => buildMaterialRequisitionRows(workItems, batches), [workItems, batches]);
+
+  const laborComputed = useMemo(() => {
+    try {
+      return {
+        ok: true as const,
+        res: calculateVorLaborAndDuration({
+          workItems,
+          scheduleTasks,
+          kindOverrides: laborKindOverride,
+          workersOverride: Math.max(0, Number(laborWorkers.replace(',', '.')) || 0),
+          shiftHours: Number(laborShiftHours.replace(',', '.')) || 8,
+          shiftsPerDay: Math.max(1, Math.round(Number(laborShiftsPerDay) || 1)),
+          startDate: laborStart,
+        }),
+      };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? error.message : 'Проверьте параметры расчёта трудоёмкости.',
+      };
+    }
+  }, [workItems, scheduleTasks, laborKindOverride, laborWorkers, laborShiftHours, laborShiftsPerDay, laborStart]);
+
+  const fillScheduleFromVor = async () => {
+    if (!projectId) { onNotify('Сначала выберите проект.'); return; }
+    if (!laborComputed.ok) { onNotify(laborComputed.error); return; }
+    const rowsToSchedule = laborComputed.res.rows;
+    if (rowsToSchedule.length === 0) { onNotify('В ВОР нет позиций с объёмом для заполнения графика.'); return; }
+    setLaborFilling(true);
+    try {
+      const existing = await ptoRepository.listSchedule(projectId);
+      const now = new Date().toISOString();
+      let created = 0;
+      let updated = 0;
+      for (const row of rowsToSchedule) {
+        const prev = existing.find(t => t.workItemId === row.workItemId);
+        const item = workItems.find(w => w.id === row.workItemId);
+        const progress = item && item.plannedQuantity > 0
+          ? Math.min(100, Math.max(0, (item.completedQuantity / item.plannedQuantity) * 100))
+          : 0;
+        const task: WorkScheduleTask = {
+          id: prev?.id ?? crypto.randomUUID(),
+          projectId,
+          workItemId: row.workItemId,
+          elementId: item?.elementId ?? prev?.elementId ?? null,
+          title: prev?.title ?? `${row.code} · ${row.name}`,
+          startDate: row.plannedStartDate,
+          endDate: row.plannedEndDate,
+          progressPercent: prev?.progressPercent ?? Number(progress.toFixed(0)),
+          laborManHours: Number(row.laborManHours.toFixed(1)),
+          machineHours: Number(row.machineHours.toFixed(1)),
+          assignedCrew: `${row.crewTrade} (${row.workers} чел.)`,
+          createdAt: prev?.createdAt ?? now,
+          updatedAt: now,
+          revision: prev ? prev.revision + 1 : 1,
+        };
+        await ptoRepository.saveSchedule(task);
+        if (prev) updated += 1;
+        else created += 1;
+      }
+      await refreshSchedule();
+      onNotify(`График заполнен по ВОР: создано ${created}, обновлено ${updated} задач — длительности, трудозатраты и объёмы (прогресс) перенесены.`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Не удалось заполнить график по ВОР.');
+    } finally {
+      setLaborFilling(false);
+    }
+  };
+
+  const exportLaborReport = async (format: 'docx' | 'pdf', share = false) => {
+    if (!laborComputed.ok) { onNotify(laborComputed.error); return; }
+    const res = laborComputed.res;
+    setLaborReporting(true);
+    try {
+      const record = await createFieldCalculationRecord({
+        projectId: projectId || 'pto-standalone',
+        moduleId: 'pto-labor-duration-vor',
+        title: `Трудоёмкость и длительность по ВОР (${res.rows.length} поз., ${res.totalDurationDays} дн.)`,
+        workspace: 'pto',
+        inputs: [
+          { key: 'items', label: 'Позиций ВОР с объёмом', value: res.rows.length },
+          { key: 'shiftHours', label: 'Продолжительность смены t_см, ч', value: res.shiftHours, unitId: 'h' },
+          { key: 'shiftsPerDay', label: 'Смен в сутки k_см', value: res.shiftsPerDay },
+          { key: 'workers', label: 'Число рабочих (0 — по составу звена)', value: res.workersOverride },
+          { key: 'startDate', label: 'Начало работ для графика', value: res.startDate },
+        ],
+        results: [
+          { key: 'labor', label: 'Трудозатраты по ВОР, чел.-ч', value: Number(res.totalLaborManHours.toFixed(1)) },
+          { key: 'machine', label: 'Машино-часы, маш.-ч', value: Number(res.totalMachineHours.toFixed(1)) },
+          { key: 'duration', label: 'Длительность при последовательном выполнении, дн.', value: res.totalDurationDays },
+          { key: 'shifts', label: 'Смен всего', value: res.totalDurationShifts },
+          { key: 'maxItem', label: 'Максимальная длительность позиции, дн.', value: res.maxItemDurationDays },
+          { key: 'scheduleDays', label: 'Длительность по календарному графику, дн.', value: res.scheduleTotalDurationDays },
+          { key: 'scheduleLabor', label: 'Трудозатраты по календарному графику, чел.-ч', value: Number(res.scheduleTotalLaborManHours.toFixed(1)) },
+          { key: 'covered', label: 'Позиций обеспечено графиком', value: res.scheduleCoveredCount },
+          { key: 'underprovided', label: 'Позиций не обеспечено графиком', value: res.scheduleUnderprovidedCount },
+          ...res.rows.flatMap(r => [
+            { key: `L-${r.code}`, label: `${r.code} · ${r.name}: трудозатраты, чел.-ч`, value: Number(r.laborManHours.toFixed(1)) },
+            { key: `M-${r.code}`, label: `${r.code} · ${r.name}: маш.-часы, маш.-ч`, value: Number(r.machineHours.toFixed(1)) },
+            { key: `D-${r.code}`, label: `${r.code} · ${r.name}: длительность, дн.`, value: r.durationDays },
+          ]),
+        ],
+        steps: res.steps,
+        warnings: res.warnings,
+      });
+      await exportCalculationReport({
+        format,
+        share,
+        task: record.task,
+        revisions: [record.revision],
+        context: {
+          projectName: projectName || 'ПТО',
+          objectName: projectName || undefined,
+          executor: participants?.repContractor || undefined,
+          checkedBy: participants?.repDeveloper || undefined,
+        },
+        onNotify,
+      });
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Не удалось подготовить отчёт по трудоёмкости.');
+    } finally {
+      setLaborReporting(false);
+    }
+  };
 
   const exportRequisition = async (share: boolean) => {
     const blob = buildMaterialRequisitionXlsx({ projectName, requisitionRows, levelRows });
@@ -328,6 +468,124 @@ export function PtoScheduleAndKsPanel({
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ТРУДОЁМКОСТЬ И ДЛИТЕЛЬНОСТЬ ПО ВОР · ЕНиР / ГЭСН (УКРУПНЁННО) · ППР</span>
+            <h3>Трудозатраты, маш.-часы, сроки и сверка с календарным графиком</h3>
+            <p className="muted-copy">Укрупнённые нормы времени и состав звена по видам работ; длительность при заданном числе рабочих и смен; кнопка «Заполнить график по ВОР» переносит длительности, трудозатраты и объёмы (прогресс) в строки графика.</p>
+          </div>
+          <Timer size={19} />
+        </div>
+        <div className="form-grid">
+          <label>Число рабочих (0 — по составу звена)<input inputMode="numeric" value={laborWorkers} onChange={e => setLaborWorkers(e.target.value)} /></label>
+          <label>Продолжительность смены t_см, ч<input inputMode="decimal" value={laborShiftHours} onChange={e => setLaborShiftHours(e.target.value)} /></label>
+          <label>Смен в сутки k_см
+            <select value={laborShiftsPerDay} onChange={e => setLaborShiftsPerDay(e.target.value)}>
+              <option value="1">1 смена</option>
+              <option value="2">2 смены</option>
+              <option value="3">3 смены</option>
+            </select>
+          </label>
+          <label>Начало работ для графика<input type="date" value={laborStart} onChange={e => setLaborStart(e.target.value)} /></label>
+        </div>
+        {!laborComputed.ok ? (
+          <div className="project-form-errors" role="alert" style={{ marginTop: 10 }}><p>{laborComputed.error}</p></div>
+        ) : (
+          <>
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              <div className="metric-card"><span>Трудозатраты по ВОР</span><b>{fmt(laborComputed.res.totalLaborManHours, 1)} чел.-ч</b><small>Маш.-ч: {fmt(laborComputed.res.totalMachineHours, 1)} · позиций: {laborComputed.res.rows.length}</small></div>
+              <div className="metric-card"><span>Длительность (последовательно)</span><b>{laborComputed.res.totalDurationDays} дн.</b><small>Смен: {laborComputed.res.totalDurationShifts} · макс. позиция {laborComputed.res.maxItemDurationDays} дн.</small></div>
+              <div className="metric-card"><span>Календарный график</span><b>{laborComputed.res.scheduleTotalDurationDays} дн.</b><small>{fmt(laborComputed.res.scheduleTotalLaborManHours, 0)} чел.-ч · задач: {laborComputed.res.scheduleTaskCount}</small></div>
+              <div className="metric-card"><span>Сверка с графиком</span><b>{laborComputed.res.scheduleCoveredCount} из {laborComputed.res.rows.length}</b><small>не обеспечено: {laborComputed.res.scheduleUnderprovidedCount} · без задач: {laborComputed.res.scheduleUnlinkedCount}</small></div>
+            </div>
+            <div className="section-actions" style={{ marginTop: 10 }}>
+              <button className="primary-button" disabled={laborComputed.res.rows.length === 0 || laborFilling} onClick={() => void fillScheduleFromVor()}><Calendar size={15} /> {laborFilling ? 'Заполнение…' : 'Заполнить график по ВОР'}</button>
+              <button className="secondary-button" disabled={laborReporting || laborComputed.res.rows.length === 0} onClick={() => void exportLaborReport('docx')}><FileText size={15} /> Отчёт (Word)</button>
+              <button className="secondary-button" disabled={laborReporting || laborComputed.res.rows.length === 0} onClick={() => void exportLaborReport('pdf')}><FileText size={15} /> Отчёт (PDF)</button>
+            </div>
+            {laborComputed.res.rows.length > 0 && (
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th>Позиция ВОР</th><th>Вид работ (норма)</th><th>Объём</th><th>Норма чел.-ч / маш.-ч на ед.</th><th>Т_чел / Т_маш, ч</th><th>Звено, чел.</th><th>Длит., дн.</th><th>График, дн.</th><th>Сверка</th></tr></thead>
+                  <tbody>
+                    {laborComputed.res.rows.map(r => (
+                      <tr key={r.workItemId}>
+                        <td><b>{r.code}</b><small className="muted-copy" style={{ display: 'block' }}>{r.name}{r.quantitySource === 'completed' ? ' · объём по факту' : ''}</small></td>
+                        <td style={{ minWidth: 150 }}>
+                          <select
+                            aria-label={`Вид работ ${r.code}`}
+                            value={r.kind}
+                            onChange={e => setLaborKindOverride(old => ({ ...old, [r.workItemId]: e.target.value as VorWorkKindId }))}
+                          >
+                            {(Object.keys(VOR_LABOR_NORMS) as VorWorkKindId[]).map(id => (
+                              <option key={id} value={id}>{VOR_LABOR_NORMS[id].label}</option>
+                            ))}
+                          </select>
+                          {!r.unitMatches && <small className="muted-copy" style={{ display: 'block' }}>Ед. нормы: {VOR_LABOR_NORMS[r.kind].unit}</small>}
+                        </td>
+                        <td>{fmt(r.quantity, 2)} {r.unitLabel}</td>
+                        <td>{fmt(r.laborNormPerUnit, 2)} / {fmt(r.machineNormPerUnit, 2)}</td>
+                        <td>{fmt(r.laborManHours, 1)} / {fmt(r.machineHours, 1)}</td>
+                        <td>{r.workers} чел.<small className="muted-copy" style={{ display: 'block' }}>{r.crewTrade}</small></td>
+                        <td>{r.durationDays} дн.<small className="muted-copy" style={{ display: 'block' }}>{r.durationShifts} см. × {r.shiftHours} ч</small></td>
+                        <td>{r.scheduleDurationDays !== null ? `${r.scheduleDurationDays} дн.` : '—'}<small className="muted-copy" style={{ display: 'block' }}>{r.scheduleLaborManHours !== null ? `${fmt(r.scheduleLaborManHours, 0)} чел.-ч` : 'нет задачи'}</small></td>
+                        <td>
+                          {r.scheduleCovered === null
+                            ? <span className="status-pill superseded">Нет в графике</span>
+                            : r.scheduleCovered
+                              ? <span className="status-pill verified">Обеспечено</span>
+                              : <span className="status-pill warning">{r.deficitDays > 0 ? `+${r.deficitDays} дн.` : `+${fmt(r.deficitManHours, 0)} чел.-ч`}</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="data-table">
+                <thead><tr><th>Шаг расчёта</th><th>Формула</th><th>Результат</th><th>Норма</th></tr></thead>
+                <tbody>
+                  {laborComputed.res.steps.map((s, idx) => (
+                    <tr key={idx}>
+                      <td>{s.stepTitle}</td>
+                      <td><code>{s.formula}</code>{s.substitution && <small className="muted-copy" style={{ display: 'block' }}>{s.substitution}</small>}</td>
+                      <td><b>{s.result}</b></td>
+                      <td>{s.clauseRef ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {laborComputed.res.warnings.length > 0 && (
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                <b>Допущения и предупреждения:</b>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {laborComputed.res.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              </div>
+            )}
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="data-table">
+                <thead><tr><th>Вид работ (библиотека норм)</th><th>Ед.</th><th>Норма чел.-ч/ед.</th><th>Маш.-ч/ед.</th><th>Состав звена, чел.</th></tr></thead>
+                <tbody>
+                  {(Object.keys(VOR_LABOR_NORMS) as VorWorkKindId[]).map(id => (
+                    <tr key={id}>
+                      <td>{VOR_LABOR_NORMS[id].label}</td>
+                      <td>{VOR_LABOR_NORMS[id].unit}</td>
+                      <td>{VOR_LABOR_NORMS[id].laborHoursPerUnit}</td>
+                      <td>{VOR_LABOR_NORMS[id].machineHoursPerUnit}</td>
+                      <td>{VOR_LABOR_NORMS[id].crewSize} · {VOR_LABOR_NORMS[id].crewTrade}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </>
