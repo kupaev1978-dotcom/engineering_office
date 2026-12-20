@@ -32,6 +32,11 @@ import {
   type HeaterKind,
 } from '../../core/field/heatLossRadiators';
 import { calculateVentilationAirExchange } from '../../core/field/ventilation';
+import {
+  WATER_INLET_MIN_DIAMETER_MM,
+  WATER_MAX_VELOCITY_MS,
+  calculateWaterSupplyAndInlet,
+} from '../../core/field/waterSupply';
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
@@ -58,7 +63,7 @@ const THERMAL_MATERIAL_CATEGORY_ORDER: readonly ThermalMaterialCategory[] = [
   'membrane',
 ];
 
-type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'ventilation' | 'checklist';
+type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'ventilation' | 'water-supply' | 'checklist';
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
 
@@ -549,6 +554,18 @@ export function BuildingModulesWorkspace({
     }]);
   const removeVnRoom = (id: string) => setVnRooms(rows => rows.filter(r => r.id !== id));
 
+  // 10. Внутреннее водоснабжение, водоотведение и подбор ввода
+  const [wsFixtures, setWsFixtures] = useState('36');
+  const [wsConsumers, setWsConsumers] = useState('40');
+  const [wsHourly, setWsHourly] = useState('5.6');
+  const [wsFixtureFlow, setWsFixtureFlow] = useState('0.2');
+  const [wsGeomHead, setWsGeomHead] = useState('12');
+  const [wsFreeHead, setWsFreeHead] = useState('3');
+  const [wsInletLen, setWsInletLen] = useState('25');
+  const [wsNetLen, setWsNetLen] = useState('30');
+  const [wsOtherWaste, setWsOtherWaste] = useState('0');
+  const [wsGuarHead, setWsGuarHead] = useState('25');
+
   const computed = useMemo(() => {
     try {
       if (sub === 'thermal-sp50') {
@@ -633,11 +650,29 @@ export function BuildingModulesWorkspace({
           }),
         };
       }
+      if (sub === 'water-supply') {
+        return {
+          ok: true as const,
+          kind: sub,
+          res: calculateWaterSupplyAndInlet({
+            fixtureCount: parseNum(wsFixtures),
+            consumerCount: parseNum(wsConsumers),
+            hourlyDemandLPerHour: parseNum(wsHourly),
+            fixtureFlowLPerSec: parseNum(wsFixtureFlow),
+            geometricHeadM: parseNum(wsGeomHead || '0'),
+            freeHeadM: parseNum(wsFreeHead || '0'),
+            inletLengthM: parseNum(wsInletLen || '0'),
+            networkLengthM: parseNum(wsNetLen || '0'),
+            otherWastewaterLPerSec: parseNum(wsOtherWaste || '0'),
+            guaranteedHeadM: parseNum(wsGuarHead || '0'),
+          }),
+        };
+      }
       return { ok: true as const, kind: 'checklist' as const };
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
     }
-  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms]);
+  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms, wsFixtures, wsConsumers, wsHourly, wsFixtureFlow, wsGeomHead, wsFreeHead, wsInletLen, wsNetLen, wsOtherWaste, wsGuarHead]);
 
   const buildSnapshotRecord = async (projId: string) => {
     if (!computed.ok || computed.kind === 'checklist') return null;
@@ -652,6 +687,7 @@ export function BuildingModulesWorkspace({
       electric: `Электрика (${elP} кВт, ${elS} мм²)`,
       'heat-loss': `Теплопотери помещений и радиаторы (${hlRooms.length} пом.)`,
       ventilation: `Вентиляция и воздухообмен (${vnRooms.length} пом.)`,
+      'water-supply': `Водоснабжение и ввод (${wsFixtures} приб., ${wsConsumers} потр.)`,
     };
     const encLabels: Record<ThermalEnclosureType, string> = {
       wall: 'Наружная стена',
@@ -716,7 +752,20 @@ export function BuildingModulesWorkspace({
                 value: `${r.volumeM3} м³ / ${r.supplyAch} 1/ч / ${r.exhaustAch} 1/ч / ${r.heatGainW} Вт / ${r.ductLengthM} м`,
               })),
             ]
-          : [];
+          : computed.kind === 'water-supply'
+            ? [
+                { key: 'n', label: 'Число водоразборных приборов N', value: parseNum(wsFixtures) },
+                { key: 'u', label: 'Число потребителей U', value: parseNum(wsConsumers) },
+                { key: 'qhr', label: 'Норма расхода q_hr,u, л/ч', value: parseNum(wsHourly) },
+                { key: 'q0', label: 'Расход одним прибором q_0, л/с', value: parseNum(wsFixtureFlow) },
+                { key: 'geom', label: 'Геометрическая высота подъёма H_г, м', value: parseNum(wsGeomHead || '0') },
+                { key: 'free', label: 'Свободный напор H_раб, м', value: parseNum(wsFreeHead || '0') },
+                { key: 'lin', label: 'Длина ввода L_вв, м', value: parseNum(wsInletLen || '0') },
+                { key: 'lnet', label: 'Длина внутренней сети L_с, м', value: parseNum(wsNetLen || '0') },
+                { key: 'other', label: 'Дополнительный расход стоков, л/с', value: parseNum(wsOtherWaste || '0') },
+                { key: 'guar', label: 'Гарантированный напор H_гар, м', value: parseNum(wsGuarHead || '0') },
+              ]
+            : [];
     const results = computed.kind === 'thermal-sp50'
       ? [
           { key: 'rTotal', label: 'Приведённое сопротивление R0', value: `${computed.res.rTotal.toFixed(2)} м²·°C/Вт (норма ${effectiveRReq.toFixed(2)})` },
@@ -750,7 +799,22 @@ export function BuildingModulesWorkspace({
               { key: 'fan', label: 'Вентилятор (ориентир)', value: `${computed.res.fanFlowM3PerHour.toFixed(0)} м³/ч × ${computed.res.fanPressurePa.toFixed(0)} Па` },
               ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
             ]
-          : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
+          : computed.kind === 'water-supply'
+            ? [
+                { key: 'prob', label: 'Вероятность действия приборов P', value: computed.res.probability, precision: 5 },
+                { key: 'alpha', label: 'Коэффициент α при N·P', value: computed.res.demandAlpha, precision: 3 },
+                { key: 'q', label: 'Расчётный расход воды q, л/с', value: computed.res.designFlowLPerSec, precision: 3 },
+                { key: 'waste', label: 'Расход сточных вод (водоотведение), л/с', value: computed.res.wastewaterFlowLPerSec, precision: 3 },
+                { key: 'inlet', label: 'Принятый диаметр ввода, мм', value: computed.res.adoptedInletDiameterMm },
+                { key: 'v', label: 'Скорость воды во вводе, м/с', value: computed.res.actualVelocityMS, precision: 3 },
+                { key: 'meter', label: 'Водомер (Ду / q_ном)', value: `Ду${computed.res.meter.du} · ${computed.res.meter.nominalFlowM3PerHour} м³/ч (${computed.res.meter.kind === 'vane' ? 'крыльчатый' : 'турбинный'})` },
+                { key: 'hMeter', label: 'Потери напора в водомере, м', value: computed.res.meterLossM, precision: 2 },
+                { key: 'hInlet', label: 'Потери напора в трубах (ввод + сеть), м', value: computed.res.inletHeadLossM, precision: 3 },
+                { key: 'hReq', label: 'Требуемый напор на вводе H_тр, м', value: computed.res.requiredHeadM, precision: 2 },
+                { key: 'headOk', label: 'Гарантированный напор обеспечен', value: computed.res.headPasses },
+                ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+              ]
+            : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
@@ -763,7 +827,9 @@ export function BuildingModulesWorkspace({
         ? computed.res.warnings
         : computed.kind === 'ventilation'
           ? computed.res.warnings
-          : undefined,
+          : computed.kind === 'water-supply'
+            ? computed.res.warnings
+            : undefined,
     });
   };
 
@@ -1274,6 +1340,7 @@ export function BuildingModulesWorkspace({
         <button className={`field-tab-btn ${sub === 'electric' ? 'active' : ''}`} onClick={() => setSub('electric')}><Zap size={15} /> Электрика</button>
         <button className={`field-tab-btn ${sub === 'heat-loss' ? 'active' : ''}`} onClick={() => setSub('heat-loss')}>Теплопотери и радиаторы</button>
         <button className={`field-tab-btn ${sub === 'ventilation' ? 'active' : ''}`} onClick={() => setSub('ventilation')}>Вентиляция</button>
+        <button className={`field-tab-btn ${sub === 'water-supply' ? 'active' : ''}`} onClick={() => setSub('water-supply')}>Водоснабжение</button>
         <button className={`field-tab-btn ${sub === 'checklist' ? 'active' : ''}`} onClick={() => setSub('checklist')}><CheckSquare size={15} /> Чек-листы</button>
       </div>
 
@@ -1711,6 +1778,26 @@ export function BuildingModulesWorkspace({
         </>
       )}
 
+      {sub === 'water-supply' && (
+        <>
+          <div className="form-grid">
+            <label>Число приборов N<input inputMode="numeric" value={wsFixtures} onChange={e => setWsFixtures(e.target.value)} /></label>
+            <label>Число потребителей U<input inputMode="numeric" value={wsConsumers} onChange={e => setWsConsumers(e.target.value)} /></label>
+            <label>Норма q_hr,u, л/ч<input inputMode="decimal" value={wsHourly} onChange={e => setWsHourly(e.target.value)} /></label>
+            <label>Расход прибора q_0, л/с<input inputMode="decimal" value={wsFixtureFlow} onChange={e => setWsFixtureFlow(e.target.value)} /></label>
+            <label>Геометрическая высота H_г, м<input inputMode="decimal" value={wsGeomHead} onChange={e => setWsGeomHead(e.target.value)} /></label>
+            <label>Свободный напор H_раб, м<input inputMode="decimal" value={wsFreeHead} onChange={e => setWsFreeHead(e.target.value)} /></label>
+            <label>Длина ввода L_вв, м<input inputMode="decimal" value={wsInletLen} onChange={e => setWsInletLen(e.target.value)} /></label>
+            <label>Длина внутренней сети L_с, м<input inputMode="decimal" value={wsNetLen} onChange={e => setWsNetLen(e.target.value)} /></label>
+            <label>Прочие стоки, л/с<input inputMode="decimal" value={wsOtherWaste} onChange={e => setWsOtherWaste(e.target.value)} /></label>
+            <label>Гарантированный напор H_гар, м<input inputMode="decimal" value={wsGuarHead} onChange={e => setWsGuarHead(e.target.value)} /></label>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            P = q_hr,u·U/(q_0·N·3600), расчётный расход q = 5·q_0·α(N·P); ввод — не менее {WATER_INLET_MIN_DIAMETER_MM} мм, скорость воды не более {WATER_MAX_VELOCITY_MS} м/с.
+          </p>
+        </>
+      )}
+
       {sub === 'checklist' ? (
         <div style={{ marginTop: 12 }}>
           <label className="field-label">Карта приёмки
@@ -2027,6 +2114,22 @@ export function BuildingModulesWorkspace({
                     </tr>
                   </tbody>
                 </table>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'water-supply' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Расчётный расход воды q</span><b>{fmt(computed.res.designFlowLPerSec, 3)} л/с</b><small>{fmt(computed.res.designFlowM3PerHour, 2)} м³/ч · P = {fmt(computed.res.probability, 5)} · α = {fmt(computed.res.demandAlpha, 3)}</small></div>
+                <div className="metric-card"><span>Расход стоков (водоотведение)</span><b>{fmt(computed.res.wastewaterFlowLPerSec, 3)} л/с</b><small>Бытовые стоки + производственные</small></div>
+                <div className="metric-card"><span>Ввод водопровода</span><b>Ø{computed.res.adoptedInletDiameterMm} мм</b><small>v = {fmt(computed.res.actualVelocityMS, 3)} м/с (≤ {WATER_MAX_VELOCITY_MS}) · треб. Ø {fmt(computed.res.requiredDiameterMm, 1)} мм</small></div>
+                <div className="metric-card"><span>Водомер и потери напора</span><b>Ду{computed.res.meter.du} · h = {fmt(computed.res.meterLossM, 2)} м</b><small>{computed.res.meter.kind === 'vane' ? 'Крыльчатый' : 'Турбинный'}, q_ном {computed.res.meter.nominalFlowM3PerHour} м³/ч · {computed.res.meterLossPasses ? 'OK' : 'МАЛО СЕЧЕНИЕ'}</small></div>
+                <div className="metric-card"><span>Требуемый напор H_тр</span><b>{fmt(computed.res.requiredHeadM, 2)} м</b><small>H_г + H_раб + h_труб {fmt(computed.res.inletHeadLossM, 3)} + h_вод {fmt(computed.res.meterLossM, 2)}</small></div>
+                <div className="metric-card"><span>Проверка напора</span><b>{computed.res.headPasses ? 'НАПОР ОК' : 'НЕ ХВАТАЕТ'}</b><small>{computed.res.headPasses ? `≤ H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м` : `Дефицит ${fmt(computed.res.pumpHeadDeficitM, 2)} м при H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м`}</small></div>
               </div>
               <div className="info-banner" style={{ marginTop: 10 }}>
                 {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
