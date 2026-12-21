@@ -66,6 +66,13 @@ import {
   type SteelWeldSeamType,
 } from '../../core/structural/steelLocalStability';
 import {
+  MASONRY_ANCHOR_KINDS,
+  MASONRY_ANCHOR_STEELS,
+  checkMasonryAnchor,
+  type MasonryAnchorKind,
+  type MasonryAnchorSteel,
+} from '../../core/structural/masonryAnchors';
+import {
   BUILDING_FIRE_DEGREE_REQUIREMENTS,
   FIRE_MEMBER_KIND_LABELS,
   checkFireResistance,
@@ -210,6 +217,20 @@ export function DesignerChecksWorkspace({
   const [ancHef, setAncHef] = useState('360');
   const [ancN, setAncN] = useState('320'), [ancM, setAncM] = useState('48'), [ancV, setAncV] = useState('45');
   const [ancCracked, setAncCracked] = useState(true);
+
+  // Анкер в кладку (СП 15.13330 / СП 63.13330)
+  const [ancMode, setAncMode] = useState<'concrete' | 'masonry'>('concrete');
+  const [maMat, setMaMat] = useState<MasonryMaterialId>('brick-ceramic');
+  const [maR, setMaR] = useState(String(MASONRY_MATERIALS['brick-ceramic'].defaultRMPa));
+  const [maKind, setMaKind] = useState<MasonryAnchorKind>('chemical');
+  const [maSteel, setMaSteel] = useState<MasonryAnchorSteel>('5.8');
+  const [maD, setMaD] = useState('12'), [maHef, setMaHef] = useState('100');
+  const [maWall, setMaWall] = useState('380');
+  const [maCount, setMaCount] = useState('2');
+  const [maStep, setMaStep] = useState('200'), [maEdge, setMaEdge] = useState('250');
+  const [maN, setMaN] = useState('8'), [maV, setMaV] = useState('4');
+  const [maE, setMaE] = useState('30'), [maWasher, setMaWasher] = useState('40');
+  const [maRatedN, setMaRatedN] = useState('6'), [maRatedV, setMaRatedV] = useState('5');
 
   // 4. Steel joints (Bolts, Weld, Base)
   const [jointKind, setJointKind] = useState<'bolts' | 'weld' | 'base'>('bolts');
@@ -423,6 +444,29 @@ export function DesignerChecksWorkspace({
         };
       }
       if (mod === 'anchors-base') {
+        if (ancMode === 'masonry') {
+          return {
+            ok: true as const, kind: 'masonry-anchor' as const,
+            res: checkMasonryAnchor({
+              material: maMat,
+              resistanceMPa: parseNum(maR),
+              anchorKind: maKind,
+              steel: maSteel,
+              diameterMm: parseNum(maD),
+              embedmentMm: parseNum(maHef),
+              wallThicknessMm: parseNum(maWall),
+              anchorCount: Math.round(parseNum(maCount)),
+              spacingMm: parseNum(maStep),
+              edgeDistanceMm: parseNum(maEdge),
+              tensionKN: parseNum(maN || '0'),
+              shearKN: parseNum(maV || '0'),
+              eccentricityMm: parseNum(maE || '0'),
+              washerDiameterMm: parseNum(maWasher || '0') || undefined,
+              ratedPulloutPerAnchorKN: maRatedN.trim() ? parseNum(maRatedN) : undefined,
+              ratedShearPerAnchorKN: maRatedV.trim() ? parseNum(maRatedV) : undefined,
+            }),
+          };
+        }
         return {
           ok: true as const, kind: 'anchors-base' as const,
           res: checkAnchorGroupAndBaseplate({
@@ -597,6 +641,7 @@ export function DesignerChecksWorkspace({
     colN, colM, colB, colH, colL0, colCov, colAsProv,
     pchPos, pchA, pchB, pchH, pchCov, pchConc, pchF, pchMx, pchMy, pchHole,
     ancClass, ancConc, ancRows, ancPerRow, ancS1, ancS2, ancC1, ancC2, ancHef, ancN, ancM, ancV, ancCracked,
+    ancMode, maMat, maR, maKind, maSteel, maD, maHef, maWall, maCount, maStep, maEdge, maN, maV, maE, maWasher, maRatedN, maRatedV,
     jointKind, bN, bCnt, bDia, bPlanes, bThick, bRbs, bRbp, wForce, wKf, wLen, wRwf, wRwz, bpN, bpM, bpB, bpL, bpT, bpC, bpRb, bpRy,
     geoKind, geoP, geoD, geoB, geoL, e1, h1, e2, h2, stripN, stripM, stripWall, stripB, stripH, stripD, stripR,
     pileSide, pileLen, pileR, pileF, pileCnt, pileN, pileM, pileX, pileSumX2, rwH, rwB, rwG, rwPhi, rwGamma, rwQ, rwMu,
@@ -678,6 +723,20 @@ export function DesignerChecksWorkspace({
         { key: 'cone', label: 'Вырыв бетонного конуса группы', value: computed.res.concreteConeCapacityGroupKN, unitId: 'kN', precision: 1 },
         { key: 'comb', label: 'Комбинированный критерий N–V', value: computed.res.utilizationCombinedPct, precision: 1 },
         { key: 'passes', label: 'Узел проходит', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'masonry-anchor') {
+      title = `СП 15 Анкер в кладку ${maMat} d=${maD} мм, h_ef=${maHef} мм (${maCount} шт.)`;
+      results = [
+        { key: 'pullout', label: 'Несущая способность группы на вырыв', value: computed.res.pulloutCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'steel', label: 'Сталь анкеров на растяжение', value: computed.res.steelTensionCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'shear', label: 'Несущая способность на сдвиг (min сталь/кладка)', value: computed.res.shearCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'bearing', label: 'Смятие кладки под шайбой', value: computed.res.bearingCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'nmax', label: 'Растяжение на крайний анкер', value: computed.res.maxTensionPerAnchorKN, unitId: 'kN', precision: 2 },
+        { key: 'vmax', label: 'Сдвиг на анкер', value: computed.res.maxShearPerAnchorKN, unitId: 'kN', precision: 2 },
+        { key: 'hmin', label: 'Минимальная глубина анкеровки', value: computed.res.minEmbedmentMm, unitId: 'mm', precision: 0 },
+        { key: 'cmin', label: 'Минимальное краевое расстояние', value: computed.res.minEdgeDistanceMm, unitId: 'mm', precision: 0 },
+        { key: 'util', label: 'Использование по худшему условию', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Анкеровка обеспечена', value: computed.res.passes },
       ];
     } else if (computed.kind === 'bolts' || computed.kind === 'weld' || computed.kind === 'base') {
       title = `СП 16 Узел КМ (${computed.kind})`;
@@ -1336,7 +1395,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'nm-column' ? 'active' : ''}`} onClick={() => setMod('nm-column')}>N–M Диаграмма</button>
         <button className={`field-tab-btn ${mod === 'cfrp-strengthening' ? 'active' : ''}`} onClick={() => setMod('cfrp-strengthening')}>Усиление УВМ (CFRP)</button>
         <button className={`field-tab-btn ${mod === 'slab-punching' ? 'active' : ''}`} onClick={() => setMod('slab-punching')}>СП 63 · Продавливание</button>
-        <button className={`field-tab-btn ${mod === 'anchors-base' ? 'active' : ''}`} onClick={() => setMod('anchors-base')}>Анкеры и закладные</button>
+        <button className={`field-tab-btn ${mod === 'anchors-base' ? 'active' : ''}`} onClick={() => setMod('anchors-base')}>Анкеры: бетон и кладка</button>
         <button className={`field-tab-btn ${mod === 'steel-joints' ? 'active' : ''}`} onClick={() => setMod('steel-joints')}>СП 16 · Узлы КМ</button>
         <button className={`field-tab-btn ${mod === 'geotech' ? 'active' : ''}`} onClick={() => setMod('geotech')}>СП 22/24 · Грунты/Сваи</button>
         <button className={`field-tab-btn ${mod === 'retaining-dxf' ? 'active' : ''}`} onClick={() => setMod('retaining-dxf')}>Подпорная L/T-стена + DXF</button>
@@ -1666,6 +1725,11 @@ export function DesignerChecksWorkspace({
 
       {mod === 'anchors-base' && (
         <>
+          <div className="section-actions" style={{ marginBottom: 12 }}>
+            <button className={`secondary-button compact-button ${ancMode === 'concrete' ? 'active' : ''}`} onClick={() => setAncMode('concrete')}>Бетон · СП 63</button>
+            <button className={`secondary-button compact-button ${ancMode === 'masonry' ? 'active' : ''}`} onClick={() => setAncMode('masonry')}>Кладка · СП 15</button>
+          </div>
+          {ancMode === 'concrete' ? (
           <div className="form-grid">
             <label className="form-wide">Тип и класс анкера / болта
               <select value={ancClass} onChange={e => setAncClass(e.target.value as AnchorBoltClass)}>
@@ -1685,6 +1749,89 @@ export function DesignerChecksWorkspace({
             <label>Поперечный сдвиг V, кН<input inputMode="decimal" value={ancV} onChange={e => setAncV(e.target.value)} /></label>
             <label className="checkbox-inline"><input type="checkbox" checked={ancCracked} onChange={e => setAncCracked(e.target.checked)} /> Бетон с трещинами в растянутой зоне</label>
           </div>
+          ) : (
+          <>
+            <div className="form-grid">
+              <label>Материал кладки
+                <select
+                  value={maMat}
+                  onChange={e => {
+                    const next = e.target.value as MasonryMaterialId;
+                    setMaMat(next);
+                    setMaR(String(MASONRY_MATERIALS[next].defaultRMPa));
+                  }}
+                >
+                  {(Object.keys(MASONRY_MATERIALS) as MasonryMaterialId[]).map(id => (
+                    <option key={id} value={id}>{MASONRY_MATERIALS[id].label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Расчётное сопротивление кладки R, МПа<input inputMode="decimal" value={maR} onChange={e => setMaR(e.target.value)} /></label>
+              <label>Тип анкера
+                <select value={maKind} onChange={e => setMaKind(e.target.value as MasonryAnchorKind)}>
+                  {(Object.keys(MASONRY_ANCHOR_KINDS) as MasonryAnchorKind[]).map(id => (
+                    <option key={id} value={id}>{MASONRY_ANCHOR_KINDS[id].label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Класс стали анкера
+                <select value={maSteel} onChange={e => setMaSteel(e.target.value as MasonryAnchorSteel)}>
+                  {(Object.keys(MASONRY_ANCHOR_STEELS) as MasonryAnchorSteel[]).map(id => (
+                    <option key={id} value={id}>{MASONRY_ANCHOR_STEELS[id].label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Диаметр анкера d, мм<input inputMode="decimal" value={maD} onChange={e => setMaD(e.target.value)} /></label>
+              <label>Глубина анкеровки h_ef, мм<input inputMode="decimal" value={maHef} onChange={e => setMaHef(e.target.value)} /></label>
+              <label>Толщина стены, мм<input inputMode="decimal" value={maWall} onChange={e => setMaWall(e.target.value)} /></label>
+              <label>Число анкеров в группе<input inputMode="numeric" value={maCount} onChange={e => setMaCount(e.target.value)} /></label>
+              <label>Шаг анкеров s, мм<input inputMode="decimal" value={maStep} onChange={e => setMaStep(e.target.value)} /></label>
+              <label>Краевое расстояние c, мм<input inputMode="decimal" value={maEdge} onChange={e => setMaEdge(e.target.value)} /></label>
+              <label>Растяжение на узел N, кН<input inputMode="decimal" value={maN} onChange={e => setMaN(e.target.value)} /></label>
+              <label>Сдвиг на узел V, кН<input inputMode="decimal" value={maV} onChange={e => setMaV(e.target.value)} /></label>
+              <label>Эксцентриситет e, мм<input inputMode="decimal" value={maE} onChange={e => setMaE(e.target.value)} /></label>
+              <label>Диаметр шайбы, мм<input inputMode="decimal" value={maWasher} onChange={e => setMaWasher(e.target.value)} /></label>
+              <label>Паспорт N_Rk, кН/анкер (если есть)<input inputMode="decimal" value={maRatedN} onChange={e => setMaRatedN(e.target.value)} placeholder="по ETA / сертификату" /></label>
+              <label>Паспорт V_Rk, кН/анкер (если есть)<input inputMode="decimal" value={maRatedV} onChange={e => setMaRatedV(e.target.value)} placeholder="по ETA / сертификату" /></label>
+            </div>
+            <div className="thermal-zone-note" style={{ marginTop: 8 }}>
+              {MASONRY_ANCHOR_KINDS[maKind].hint}. Минимальные требования: h_ef ≥ {MASONRY_ANCHOR_KINDS[maKind].minEmbedmentDiameters}·d, c ≥ 1,5·h_ef (и не менее 2·d), s ≥ 3·d.
+            </div>
+            {computed.ok && computed.kind === 'masonry-anchor' && (
+              <>
+                <div className="metric-grid" style={{ marginTop: 12 }}>
+                  <div className="metric-card">
+                    <span>Вырыв по конусу кладки</span>
+                    <b>{fmt(computed.res.pulloutCapacityKN, 1)} кН</b>
+                    <small>на анкер {fmt(computed.res.pulloutCapacityKN / Math.max(1, Math.round(parseNum(maCount))), 1)} кН · сталь {fmt(computed.res.steelTensionCapacityKN, 1)} кН · шайба {fmt(computed.res.bearingCapacityKN, 1)} кН</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Сдвиг: сталь / кладка</span>
+                    <b>{fmt(computed.res.shearCapacityKN, 1)} кН</b>
+                    <small>сталь {fmt(computed.res.shearCapacitySteelKN, 1)} кН · кладка {fmt(computed.res.shearCapacityMasonryKN, 1)} кН</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Усилия на крайний анкер</span>
+                    <b>N = {fmt(computed.res.maxTensionPerAnchorKN, 2)} кН</b>
+                    <small>V = {fmt(computed.res.maxShearPerAnchorKN, 2)} кН на анкер</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Минимальные h_ef / c / s</span>
+                    <b>{fmt(computed.res.minEmbedmentMm, 0)} / {fmt(computed.res.minEdgeDistanceMm, 0)} / {fmt(computed.res.minSpacingMm, 0)} мм</b>
+                    <small className={`status-pill ${computed.res.embedmentPasses && computed.res.edgePasses && computed.res.spacingPasses ? 'verified' : 'warning'}`}>
+                      {computed.res.embedmentPasses && computed.res.edgePasses && computed.res.spacingPasses ? 'геометрия соблюдена' : 'геометрия нарушена'}
+                    </small>
+                  </div>
+                </div>
+                <div className="info-banner" style={{ marginTop: 10 }}>
+                  Использование по худшему условию: <b>{fmt(computed.res.utilization * 100, 0)} %</b> · результат:{' '}
+                  <b>{computed.res.passes ? 'АНКЕРОВКА ОБЕСПЕЧЕНА' : 'НЕ ОБЕСПЕЧЕНА'}</b>
+                  {computed.res.edgePasses ? '' : ' · краевое расстояние меньше минимального'}
+                </div>
+              </>
+            )}
+          </>
+          )}
           {computed.ok && computed.kind === 'anchors-base' && (
             <div className="structural-diagram-card" style={{ marginTop: 12 }}>
               <div className="structural-diagram-bar">
