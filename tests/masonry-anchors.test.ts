@@ -38,10 +38,10 @@ describe('СП 15.13330 · анкеровка в кирпичную и газо�
     expect(res.shearCapacityKN).toBe(Math.min(res.shearCapacitySteelKN, res.shearCapacityMasonryKN));
     expect(res.maxTensionPerAnchorKN).toBeCloseTo(6 + 3, 6); // 12/2 + (12·50/1000)·1000/((2−1)·200)
     expect(res.maxShearPerAnchorKN).toBeCloseTo(3, 6);
-    // Минимальные требования: h_ef ≥ 8d = 96 мм; c ≥ 1,5·100 = 150 мм; s ≥ 3d = 36 мм
+    // Минимальные требования: h_ef ≥ 8d = 96 мм; c ≥ 1,5·100 = 150 мм; s ≥ 3d = 36, но не менее 50 мм
     expect(res.minEmbedmentMm).toBe(96);
     expect(res.minEdgeDistanceMm).toBe(150);
-    expect(res.minSpacingMm).toBe(36);
+    expect(res.minSpacingMm).toBe(50);
     expect(res.embedmentPasses).toBe(true);
     expect(res.edgePasses).toBe(true);
     expect(res.spacingPasses).toBe(true);
