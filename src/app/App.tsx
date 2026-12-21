@@ -363,20 +363,25 @@ export function App() {
   }, [theme]);
 
   const refreshCounts = async (projId = activeProjectId) => {
-    const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries] = await Promise.all([
-      calculationRepository.list(),
-      ptoRepository.listWorkItems(),
-      ptoRepository.listInspections(),
-      ptoRepository.listPourLogs(),
-      ptoRepository.listGeodetic(),
-      ptoRepository.listBatches(),
-      solidRepository.list(),
-      geometryRepository.list(),
-    ]);
-    setCalculationCount(calculations.length);
-    setWorkItemCount(workItems.length);
-    setInspectionCount(inspections.length);
-    setAlerts(projId ? buildSiteAlerts({ projectId: projId, inspections, pourLogs, workItems, geodeticPoints, batches, solids, geometries, calculations }) : []);
+    try {
+      const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries] = await Promise.all([
+        calculationRepository.list(),
+        ptoRepository.listWorkItems(),
+        ptoRepository.listInspections(),
+        ptoRepository.listPourLogs(),
+        ptoRepository.listGeodetic(),
+        ptoRepository.listBatches(),
+        solidRepository.list(),
+        geometryRepository.list(),
+      ]);
+      setCalculationCount(calculations.length);
+      setWorkItemCount(workItems.length);
+      setInspectionCount(inspections.length);
+      setAlerts(projId ? buildSiteAlerts({ projectId: projId, inspections, pourLogs, workItems, geodeticPoints, batches, solids, geometries, calculations }) : []);
+    } catch (error) {
+      // Сводка по базе — вспомогательная: её сбой не должен ломать экран и давать необработанный отказ.
+      console.error('Не удалось обновить сводку по локальной базе', error);
+    }
     if (navigator.storage?.estimate) {
       const est = await navigator.storage.estimate().catch(() => null);
       if (est) setStorageEstimate({ usage: est.usage, quota: est.quota });

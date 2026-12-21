@@ -74,5 +74,45 @@ describe('KS-2, KS-3, KS-6 Excel books, PTO envelope takeoff, and Gantt schedule
     expect(evalRes.totalDurationDays).toBe(20);
     expect(evalRes.totalManHours).toBe(400);
     expect(evalRes.delayedCount).toBe(1); // t1 should be 100%, is at 50%
+    expect(evalRes.datesRepaired).toBe(0);
+  });
+
+  it('survives schedule tasks with empty or broken dates instead of crashing the screen', () => {
+    const base = { projectId: 'p1', workItemId: null, elementId: null, assignedCrew: '', createdAt: ts, updatedAt: ts, revision: 1 };
+    const tasks: WorkScheduleTask[] = [
+      { ...base, id: 'ok', title: 'Кладка', startDate: '2026-12-01', endDate: '2026-12-10', progressPercent: 100, laborManHours: 80, machineHours: 8 },
+      { ...base, id: 'no-dates', title: 'Без сроков', startDate: '', endDate: '', progressPercent: 0, laborManHours: 16, machineHours: 0 },
+      { ...base, id: 'no-start', title: 'Без начала', startDate: '', endDate: '2026-12-20', progressPercent: 0, laborManHours: 24, machineHours: 0 },
+      { ...base, id: 'broken-end', title: 'Битое окончание', startDate: '2026-12-05', endDate: 'не дата', progressPercent: 0, laborManHours: 8, machineHours: 0 },
+    ];
+    const res = evaluateGanttSchedule(tasks, '2026-12-15');
+    // Раньше здесь падало RangeError «Invalid time value» и экран графика не открывался вовсе.
+    expect(res.tasks).toHaveLength(4);
+    expect(res.datesRepaired).toBe(3);
+    expect(res.projectStart).toBe('2026-12-01');
+    expect(res.projectEnd).toBe('2026-12-20');
+    expect(res.totalManHours).toBe(128);
+    const noDates = res.tasks.find(t => t.id === 'no-dates')!;
+    expect(noDates.startDate).toBe('2026-12-15');
+    expect(noDates.endDate).toBe('2026-12-15');
+    expect(noDates.durationDays).toBe(1);
+    expect(noDates.datesRepaired).toBe(true);
+    const noStart = res.tasks.find(t => t.id === 'no-start')!;
+    expect(noStart.startDate).toBe('2026-12-20');
+    expect(noStart.endDate).toBe('2026-12-20');
+    const brokenEnd = res.tasks.find(t => t.id === 'broken-end')!;
+    expect(brokenEnd.startDate).toBe('2026-12-05');
+    expect(brokenEnd.endDate).toBe('2026-12-05');
+    expect(res.tasks.find(t => t.id === 'ok')!.datesRepaired).toBe(false);
+  });
+
+  it('ignores non-numeric hours in imported schedule tasks', () => {
+    const ts2 = '2026-12-15T00:00:00.000Z';
+    const tasks = [{ id: 'x', projectId: 'p1', workItemId: null, elementId: null, title: 'Импорт', startDate: '2026-12-01', endDate: '2026-12-02', progressPercent: undefined, laborManHours: undefined, machineHours: NaN, assignedCrew: '', createdAt: ts2, updatedAt: ts2, revision: 1 }] as unknown as WorkScheduleTask[];
+    const res = evaluateGanttSchedule(tasks, '2026-12-15');
+    expect(Number.isFinite(res.totalManHours)).toBe(true);
+    expect(res.totalManHours).toBe(0);
+    expect(Number.isFinite(res.totalMachineHours)).toBe(true);
+    expect(Number.isFinite(res.tasks[0].lagPercent)).toBe(true);
   });
 });

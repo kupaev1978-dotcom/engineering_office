@@ -424,15 +424,18 @@ export function PtoScheduleAndKsPanel({
 
   const addGanttTask = async () => {
     if (!projectId || !gTitle.trim()) { onNotify('Укажите название работы для графика.'); return; }
+    if (!gStart) { onNotify('Укажите дату начала работы — без неё график не построить.'); return; }
     const now = new Date().toISOString();
+    const startDate = gStart;
+    const endDate = !gEnd || gEnd < startDate ? startDate : gEnd;
     const task: WorkScheduleTask = {
       id: crypto.randomUUID(),
       projectId,
       workItemId: gWorkId || null,
       elementId: null,
       title: gTitle.trim(),
-      startDate: gStart,
-      endDate: gEnd < gStart ? gStart : gEnd,
+      startDate,
+      endDate,
       progressPercent: Math.max(0, Math.min(100, Number(gProg) || 0)),
       laborManHours: Math.max(0, Number(gManHours) || 0),
       machineHours: Math.max(0, Number(gMachHours) || 0),
@@ -522,6 +525,11 @@ export function PtoScheduleAndKsPanel({
           <div className="metric-card"><span>Трудоёмкость / техника</span><b>{fmt(gantt.totalManHours, 0)} чел.-ч</b><small>{fmt(gantt.totalMachineHours, 0)} маш.-ч</small></div>
           <div className="metric-card"><span>Отставание от плана</span><b>{gantt.delayedCount}</b><small>Задач с опозданием &gt; 5%</small></div>
         </div>
+        {gantt.datesRepaired > 0 && (
+          <div className="info-banner" style={{ marginTop: 10 }}>
+            <b>Сроки восстановлены у задач: {gantt.datesRepaired}.</b> В графике были пустые или некорректные даты — для расчёта они заменены ближайшей известной датой (или сегодняшней), чтобы график открывался. Удалите такую задачу и добавьте её заново с корректными сроками.
+          </div>
+        )}
         <div className="form-grid">
           <label className="form-wide">Работа в графике<input value={gTitle} onChange={e => setGTitle(e.target.value)} /></label>
           <label>Позиция ВОР (опц.)<select value={gWorkId} onChange={e => setGWorkId(e.target.value)}><option value="">Не привязана</option>{workItems.map(w => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}</select></label>
@@ -542,7 +550,7 @@ export function PtoScheduleAndKsPanel({
                 {gantt.tasks.map(t => (
                   <tr key={t.id}>
                     <td><b>{t.title}</b><small className="muted-copy">{t.assignedCrew || '—'}</small></td>
-                    <td>{t.startDate} → {t.endDate}<small className="muted-copy">{t.durationDays} дн.</small></td>
+                    <td>{t.startDate} → {t.endDate}<small className="muted-copy">{t.durationDays} дн.{t.datesRepaired ? ' · сроки восстановлены' : ''}</small></td>
                     <td style={{ minWidth: 160 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <input

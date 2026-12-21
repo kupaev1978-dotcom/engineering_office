@@ -217,6 +217,8 @@ export function SiteTodayHub({
       onDataChanged();
       onNotify('Замечание и фото со штампом сохранены в журнал ПТО.');
       setPanel('none');
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : 'Не удалось сохранить замечание — проверьте свободное место в памяти устройства.');
     } finally {
       setBusy(false);
     }
@@ -384,6 +386,8 @@ export function SiteTodayHub({
       onNotify(`Создана карта ${tpl.code} для участка «${loc}».`);
       onNavigate('documents');
       window.setTimeout(() => window.dispatchEvent(new CustomEvent('eo-doc-tab', { detail: 'ttk-kokk' })), 60);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : 'Не удалось создать карту КОКК.');
     } finally {
       setBusy(false);
     }

@@ -264,6 +264,26 @@ export interface EvaluatedGanttTask extends WorkScheduleTask {
   lagPercent: number;
   isDelayed: boolean;
   crewsNeeded: number;
+  /** Сроки задачи были пустыми или некорректными и восстановлены, чтобы график не падал. */
+  datesRepaired: boolean;
+}
+
+/** Разбирает дату графика: пустая или битая строка даёт null, а не NaN (иначе падает весь экран). */
+function parseScheduleDate(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const ms = Date.parse(text.length === 10 ? `${text}T00:00:00Z` : text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Числовые поля старых ревизий и импортированных задач могут быть пустыми — считаем их нулём. */
+function safeNumber(value: number | null | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function isoDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
 }
 
 export function evaluateGanttSchedule(
@@ -277,21 +297,29 @@ export function evaluateGanttSchedule(
   totalManHours: number;
   totalMachineHours: number;
   delayedCount: number;
+  /** Сколько задач пришлось исправить из-за пустых или неверных сроков. */
+  datesRepaired: number;
 } {
   if (tasks.length === 0) {
-    return { tasks: [], projectStart: null, projectEnd: null, totalDurationDays: 0, totalManHours: 0, totalMachineHours: 0, delayedCount: 0 };
+    return { tasks: [], projectStart: null, projectEnd: null, totalDurationDays: 0, totalManHours: 0, totalMachineHours: 0, delayedCount: 0, datesRepaired: 0 };
   }
   const dayMs = 86_400_000;
-  const todayMs = Date.parse(todayIso);
+  const todayMs = parseScheduleDate(todayIso) ?? parseScheduleDate(new Date().toISOString().slice(0, 10)) ?? 0;
   let minStart = Infinity;
   let maxEnd = -Infinity;
   let totalManHours = 0;
   let totalMachineHours = 0;
   let delayedCount = 0;
+  let datesRepaired = 0;
 
   const evaluated: EvaluatedGanttTask[] = tasks.map(t => {
-    const sMs = Date.parse(t.startDate);
-    const eMs = Math.max(sMs, Date.parse(t.endDate));
+    const startParsed = parseScheduleDate(t.startDate);
+    const endParsed = parseScheduleDate(t.endDate);
+    const repaired = startParsed === null || endParsed === null;
+    if (repaired) datesRepaired += 1;
+    // Пустой или битый срок не должен ронять экран: берём вторую дату задачи, а если нет и её — сегодня.
+    const sMs = startParsed ?? endParsed ?? todayMs;
+    const eMs = Math.max(sMs, endParsed ?? startParsed ?? todayMs);
     minStart = Math.min(minStart, sMs);
     maxEnd = Math.max(maxEnd, eMs);
     const durationDays = Math.max(1, Math.round((eMs - sMs) / dayMs) + 1);
@@ -300,20 +328,32 @@ export function evaluateGanttSchedule(
       : todayMs >= eMs
         ? 100
         : ((todayMs - sMs) / Math.max(dayMs, eMs - sMs)) * 100;
-    const lagPercent = Number((expected - t.progressPercent).toFixed(1));
-    const isDelayed = lagPercent > 5 && t.progressPercent < 100;
+    const progressPercent = Math.min(100, Math.max(0, safeNumber(t.progressPercent)));
+    const lagPercent = Number((expected - progressPercent).toFixed(1));
+    const isDelayed = lagPercent > 5 && progressPercent < 100;
     if (isDelayed) delayedCount += 1;
-    totalManHours += t.laborManHours;
-    totalMachineHours += t.machineHours;
-    const crewsNeeded = Math.max(1, Math.ceil(t.laborManHours / (durationDays * 8)));
-    return { ...t, durationDays, expectedPercentToday: Number(expected.toFixed(1)), lagPercent, isDelayed, crewsNeeded };
+    const laborManHours = safeNumber(t.laborManHours);
+    totalManHours += laborManHours;
+    totalMachineHours += safeNumber(t.machineHours);
+    const crewsNeeded = Math.max(1, Math.ceil(laborManHours / (durationDays * 8)));
+    return {
+      ...t,
+      startDate: isoDay(sMs),
+      endDate: isoDay(eMs),
+      durationDays,
+      expectedPercentToday: Number(expected.toFixed(1)),
+      lagPercent,
+      isDelayed,
+      crewsNeeded,
+      datesRepaired: repaired,
+    };
   });
 
-  const projectStart = new Date(minStart).toISOString().slice(0, 10);
-  const projectEnd = new Date(maxEnd).toISOString().slice(0, 10);
+  const projectStart = isoDay(minStart);
+  const projectEnd = isoDay(maxEnd);
   const totalDurationDays = Math.max(1, Math.round((maxEnd - minStart) / dayMs) + 1);
 
-  return { tasks: evaluated, projectStart, projectEnd, totalDurationDays, totalManHours, totalMachineHours, delayedCount };
+  return { tasks: evaluated, projectStart, projectEnd, totalDurationDays, totalManHours, totalMachineHours, delayedCount, datesRepaired };
 }
 
 export interface VorByLevelRow {
