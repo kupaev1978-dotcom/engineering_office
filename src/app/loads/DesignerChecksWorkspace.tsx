@@ -59,6 +59,13 @@ import {
   type MasonrySupportMode,
 } from '../../core/structural/masonryChecks';
 import {
+  STEEL_LOCAL_MEMBER_LABELS,
+  STEEL_WELD_SEAM_LABELS,
+  checkSteelLocalStability,
+  type SteelLocalMemberKind,
+  type SteelWeldSeamType,
+} from '../../core/structural/steelLocalStability';
+import {
   BUILDING_FIRE_DEGREE_REQUIREMENTS,
   FIRE_MEMBER_KIND_LABELS,
   checkFireResistance,
@@ -110,6 +117,7 @@ type DesignerModule =
   | 'rc-shear-crack'
   | 'punching-shear'
   | 'steel-buckling'
+  | 'steel-local'
   | 'footing-bearing'
   | 'masonry'
   | 'fire-resistance'
@@ -241,6 +249,16 @@ export function DesignerChecksWorkspace({
 
   const [nsbN, setNsbN] = useState('850'), [nsbLef, setNsbLef] = useState('4.2'), [nsbA, setNsbA] = useState('79.6');
   const [nsbImin, setNsbImin] = useState('2920'), [nsbRy, setNsbRy] = useState('240'), [nsbCurve, setNsbCurve] = useState<SteelBucklingCurve>('b');
+
+  // Местная устойчивость стенки и пояса двутавра (СП 16, п. 8.5.1 / 8.5.9)
+  const [slKind, setSlKind] = useState<SteelLocalMemberKind>('beam');
+  const [slH, setSlH] = useState('500'), [slTw, setSlTw] = useState('8');
+  const [slBf, setSlBf] = useState('200'), [slTf, setSlTf] = useState('12');
+  const [slRy, setSlRy] = useState('240');
+  const [slLambda, setSlLambda] = useState('60');
+  const [slWeld, setSlWeld] = useState<SteelWeldSeamType>('double');
+  const [slLocalStress, setSlLocalStress] = useState(false);
+  const [slSpacing, setSlSpacing] = useState('');
 
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
@@ -494,6 +512,21 @@ export function DesignerChecksWorkspace({
       if (mod === 'steel-buckling') {
         return { ok: true as const, kind: 'steel-buckling' as const, res: checkSteelColumnBuckling({ axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA), inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve }) };
       }
+      if (mod === 'steel-local') {
+        return {
+          ok: true as const, kind: 'steel-local' as const,
+          res: checkSteelLocalStability({
+            memberKind: slKind,
+            heightMm: parseNum(slH), webThicknessMm: parseNum(slTw),
+            flangeWidthMm: parseNum(slBf), flangeThicknessMm: parseNum(slTf),
+            ryMPa: parseNum(slRy),
+            memberSlenderness: slKind === 'column' ? parseNum(slLambda) : undefined,
+            weldType: slWeld,
+            hasLocalStress: slLocalStress,
+            stiffenerSpacingMm: slSpacing.trim() ? parseNum(slSpacing) : null,
+          }),
+        };
+      }
       if (mod === 'masonry') {
         if (masKind === 'pier') {
           return { ok: true as const, kind: 'masonry' as const, res: checkMasonryPier({ material: masMat, resistanceMPa: parseNum(masR), widthMm: parseNum(masB), heightMm: parseNum(masH), wallHeightM: parseNum(masWallH), support: masSupport, axialForceKN: parseNum(masN), momentKNM: parseNum(masM || '0') }) };
@@ -575,6 +608,7 @@ export function DesignerChecksWorkspace({
     nscQ, nscM, nscB, nscH, nscCov, nscClass, nscStirDia, nscStirLegs, nscStirStep, nscMainAs, nscMainDia, nscCrackLim,
     npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
+    slKind, slH, slTw, slBf, slTf, slRy, slLambda, slWeld, slLocalStress, slSpacing,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
@@ -727,6 +761,17 @@ export function DesignerChecksWorkspace({
         { key: 'phi', label: 'Коэффициент устойчивости φ', value: computed.res.phi, precision: 3 },
         { key: 'sigma', label: 'Напряжение σ', value: computed.res.actualStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'steel-local') {
+      title = `СП 16 Местная устойчивость двутавра h=${slH}×${slBf} мм (t_w=${slTw}, t_f=${slTf})`;
+      results = [
+        { key: 'lambdaW', label: 'Условная гибкость стенки λ̄_w', value: computed.res.webSlenderness, precision: 2 },
+        { key: 'limitW', label: 'Предельная условная гибкость стенки λ̄_uw', value: computed.res.webLimit, precision: 2 },
+        { key: 'stiff', label: 'Рёбра жёсткости требуются', value: computed.res.stiffenersRequired },
+        { key: 'spacing', label: 'Максимальный шаг поперечных рёбер, мм', value: computed.res.stiffenerSpacingMaxMm, unitId: 'mm', precision: 0 },
+        { key: 'rib', label: 'Минимальные размеры ребра b_r × t_r, мм', value: `${computed.res.stiffenerWidthMinMm} × ${computed.res.stiffenerThicknessMinMm}` },
+        { key: 'flange', label: 'Свес пояса b_ef/t_f к пределу', value: `${computed.res.flangeSlenderness.toFixed(1)} ≤ ${computed.res.flangeLimit.toFixed(1)}` },
+        { key: 'passes', label: 'Местная устойчивость обеспечена', value: computed.res.passes },
       ];
     } else if (computed.kind === 'masonry') {
       const mr = computed.res;
@@ -1300,6 +1345,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => setMod('rc-shear-crack')}>СП 63 · Срез и трещины</button>
         <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
         <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
+        <button className={`field-tab-btn ${mod === 'steel-local' ? 'active' : ''}`} onClick={() => setMod('steel-local')}>СП 16 · Местная устойчивость</button>
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
         <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
         <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
@@ -1874,6 +1920,74 @@ export function DesignerChecksWorkspace({
           <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={nsbRy} onChange={e => setNsbRy(e.target.value)} /></label>
           <label>Кривая устойчивости<select value={nsbCurve} onChange={e => setNsbCurve(e.target.value as SteelBucklingCurve)}><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></label>
         </div>
+      )}
+
+      {mod === 'steel-local' && (
+        <>
+          <div className="form-grid">
+            <label>Тип элемента
+              <select value={slKind} onChange={e => setSlKind(e.target.value as SteelLocalMemberKind)}>
+                {(Object.keys(STEEL_LOCAL_MEMBER_LABELS) as SteelLocalMemberKind[]).map(id => (
+                  <option key={id} value={id}>{STEEL_LOCAL_MEMBER_LABELS[id]}</option>
+                ))}
+              </select>
+            </label>
+            <label>Высота сечения h, мм<input inputMode="decimal" value={slH} onChange={e => setSlH(e.target.value)} /></label>
+            <label>Толщина стенки t_w, мм<input inputMode="decimal" value={slTw} onChange={e => setSlTw(e.target.value)} /></label>
+            <label>Ширина полки b_f, мм<input inputMode="decimal" value={slBf} onChange={e => setSlBf(e.target.value)} /></label>
+            <label>Толщина полки t_f, мм<input inputMode="decimal" value={slTf} onChange={e => setSlTf(e.target.value)} /></label>
+            <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={slRy} onChange={e => setSlRy(e.target.value)} /></label>
+            {slKind === 'column' && (
+              <label>Гибкость стержня λ = l_ef/i<input inputMode="decimal" value={slLambda} onChange={e => setSlLambda(e.target.value)} /></label>
+            )}
+            {slKind === 'beam' && (
+              <>
+                <label>Поясные швы
+                  <select value={slWeld} onChange={e => setSlWeld(e.target.value as SteelWeldSeamType)}>
+                    {(Object.keys(STEEL_WELD_SEAM_LABELS) as SteelWeldSeamType[]).map(id => (
+                      <option key={id} value={id}>{STEEL_WELD_SEAM_LABELS[id]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="checkbox-inline">
+                  <input type="checkbox" checked={slLocalStress} onChange={e => setSlLocalStress(e.target.checked)} /> Есть местное напряжение σ_loc в стенке
+                </label>
+              </>
+            )}
+            <label>Шаг рёбер по факту, мм (если есть)<input inputMode="decimal" value={slSpacing} onChange={e => setSlSpacing(e.target.value)} placeholder="не задан" /></label>
+          </div>
+          {computed.ok && computed.kind === 'steel-local' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card">
+                  <span>Условная гибкость стенки λ̄_w</span>
+                  <b>{fmt(computed.res.webSlenderness, 2)}</b>
+                  <small className={`status-pill ${computed.res.webPasses ? 'verified' : 'warning'}`}>{computed.res.webPasses ? '≤' : '>'} λ̄_uw = {fmt(computed.res.webLimit, 2)}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Расчётная высота стенки h_ef</span>
+                  <b>{fmt(computed.res.webHeightMm, 0)} мм</b>
+                  <small>h = {slH} мм · t_w = {slTw} мм · λ̄ = {fmt(computed.res.memberReducedSlenderness, 2)}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Свес сжатого пояса b_ef/t_f</span>
+                  <b>{fmt(computed.res.flangeSlenderness, 1)}</b>
+                  <small className={`status-pill ${computed.res.flangePasses ? 'verified' : 'warning'}`}>{computed.res.flangePasses ? '≤' : '>'} {fmt(computed.res.flangeLimit, 1)} · b_ef = {fmt(computed.res.flangeOverhangMm, 0)} мм</small>
+                </div>
+                <div className="metric-card">
+                  <span>Поперечные рёбра жёсткости</span>
+                  <b>{computed.res.stiffenersRequired ? 'Требуются' : 'Не требуются'}</b>
+                  <small>шаг ≤ {fmt(computed.res.stiffenerSpacingMaxMm, 0)} мм · b_r ≥ {fmt(computed.res.stiffenerWidthMinMm, 0)} мм · t_r ≥ {fmt(computed.res.stiffenerThicknessMinMm, 1)} мм</small>
+                </div>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                Использование по худшему из условий: <b>{fmt(computed.res.utilization * 100, 0)} %</b> · предел стенки: {computed.res.webLimitNote} · результат:{' '}
+                <b>{computed.res.passes ? 'МЕСТНАЯ УСТОЙЧИВОСТЬ ОБЕСПЕЧЕНА' : 'НЕ ОБЕСПЕЧЕНА'}</b>
+                {computed.res.stiffenerSpacingOk === false ? ' · фактический шаг рёбер превышает допустимый' : ''}
+              </div>
+            </>
+          )}
+        </>
       )}
 
       {mod === 'footing-bearing' && (
