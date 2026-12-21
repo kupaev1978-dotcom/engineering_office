@@ -45,8 +45,11 @@ describe('СП 16.13330 · местная устойчивость стенки 
     expect(res.stiffenerSpacingMaxMm).toBe(1960);
     // b_r ≥ h_ef/30 + 25 (двустороннее ребро) = 57,7 мм
     expect(res.stiffenerWidthMinMm).toBeCloseTo(57.7, 1);
-    // t_r ≥ 2·b_r·√(Ry/E)
-    expect(res.stiffenerThicknessMinMm).toBeCloseTo(2 * res.stiffenerWidthMinMm * Math.sqrt(240 / 206000), 1);
+    // t_r ≥ 2·b_r·√(Ry/E) = 3,94 мм, округляется вверх до 0,1 мм → 4,0 мм
+    const rawThicknessMm = 2 * res.stiffenerWidthMinMm * Math.sqrt(240 / 206000);
+    expect(rawThicknessMm).toBeCloseTo(3.94, 1);
+    expect(res.stiffenerThicknessMinMm).toBeGreaterThanOrEqual(rawThicknessMm);
+    expect(res.stiffenerThicknessMinMm).toBe(4);
     expect(res.warnings.some(w => w.includes('поперечные рёбра'))).toBe(true);
     expect(res.warnings.some(w => w.includes('увеличить t_w'))).toBe(true);
   });
