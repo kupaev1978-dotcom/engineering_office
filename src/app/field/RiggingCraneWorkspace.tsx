@@ -5,6 +5,15 @@ import {
   calculateSlingTension,
 } from '../../core/field/riggingSurvey';
 import { selectCraneByLoadChart } from '../../core/field/craneSelection';
+import {
+  LOOP_STEEL_GRADES,
+  TRAVERSE_STEELS,
+  TRAVERSE_TUBES,
+  checkLiftingTraverse,
+  checkMountingLoop,
+  type LoopSteelGrade,
+  type TraverseSteel,
+} from '../../core/field/mountingLoopsAndTraverse';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
@@ -15,7 +24,7 @@ const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
 const uid = () => crypto.randomUUID();
 
-type RiggingSub = 'rigging' | 'crane';
+type RiggingSub = 'rigging' | 'crane' | 'loops' | 'traverse';
 
 interface ChartRow {
   id: string;
@@ -76,6 +85,27 @@ export function RiggingCraneWorkspace({
   const [crElementSize, setCrElementSize] = useState('3');
   const [chartRows, setChartRows] = useState<ChartRow[]>(DEFAULT_CHART_ROWS);
 
+  // Монтажные петли ЖБ изделий
+  const [loopMass, setLoopMass] = useState('4.2');
+  const [loopCount, setLoopCount] = useState('4');
+  const [loopWorking, setLoopWorking] = useState('3');
+  const [loopAngle, setLoopAngle] = useState('0');
+  const [loopDyn, setLoopDyn] = useState('1.4');
+  const [loopGrade, setLoopGrade] = useState<LoopSteelGrade>('A240');
+  const [loopDia, setLoopDia] = useState('14');
+  const [loopAnchor, setLoopAnchor] = useState('450');
+
+  // Траверса
+  const [trMass, setTrMass] = useState('6.0');
+  const [trDyn, setTrDyn] = useState('1.1');
+  const [trSpan, setTrSpan] = useState('2.4');
+  const [trAngle, setTrAngle] = useState('20');
+  const [trTubeId, setTrTubeId] = useState('108x5');
+  const [trSteel, setTrSteel] = useState<TraverseSteel>('C245');
+  const [trEye, setTrEye] = useState('160');
+  const [trWeldKf, setTrWeldKf] = useState('6');
+  const [trWeldLen, setTrWeldLen] = useState('240');
+
   const rigging = useMemo(() => {
     try {
       const sling = calculateSlingTension({
@@ -124,6 +154,49 @@ export function RiggingCraneWorkspace({
     }
   }, [crElMass, crRigMass, crMountH, crRigH, crMargin, crAxisToBuilding, crBuildingToElement, crTailRadius, crMinGap, crElementSize, chartRows]);
 
+  const loops = useMemo(() => {
+    try {
+      return {
+        ok: true as const,
+        res: checkMountingLoop({
+          elementMassTons: parseNum(loopMass),
+          loopCount: Math.round(parseNum(loopCount)),
+          workingLoops: Math.round(parseNum(loopWorking)),
+          slingAngleDeg: parseNum(loopAngle || '0'),
+          dynamicFactor: parseNum(loopDyn || '1.4'),
+          steelGrade: loopGrade,
+          providedDiameterMm: parseNum(loopDia),
+          anchorageLengthMm: parseNum(loopAnchor),
+        }),
+      };
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте параметры монтажных петель.' };
+    }
+  }, [loopMass, loopCount, loopWorking, loopAngle, loopDyn, loopGrade, loopDia, loopAnchor]);
+
+  const traverse = useMemo(() => {
+    const tube = TRAVERSE_TUBES.find(t => t.id === trTubeId) ?? TRAVERSE_TUBES[4];
+    try {
+      return {
+        ok: true as const,
+        tube,
+        res: checkLiftingTraverse({
+          loadMassTons: parseNum(trMass),
+          dynamicFactor: parseNum(trDyn || '1.1'),
+          spanM: parseNum(trSpan),
+          branchAngleDeg: parseNum(trAngle),
+          tube,
+          steel: trSteel,
+          eyeHeightMm: parseNum(trEye),
+          weldLegMm: parseNum(trWeldKf),
+          weldLengthMm: parseNum(trWeldLen),
+        }),
+      };
+    } catch (error) {
+      return { ok: false as const, tube, error: error instanceof Error ? error.message : 'Проверьте параметры траверсы.' };
+    }
+  }, [trMass, trDyn, trSpan, trAngle, trTubeId, trSteel, trEye, trWeldKf, trWeldLen]);
+
   const patchChartRow = (id: string, patch: Partial<ChartRow>) =>
     setChartRows(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
   const addChartRow = () => {
@@ -134,6 +207,70 @@ export function RiggingCraneWorkspace({
   const removeChartRow = (id: string) => setChartRows(rows => rows.filter(r => r.id !== id));
 
   const buildRecord = async (projId: string) => {
+    if (sub === 'loops') {
+      if (!loops.ok) return null;
+      const res = loops.res;
+      return createFieldCalculationRecord({
+        projectId: projId,
+        elementId: elementId || null,
+        moduleId: 'field-mounting-loops',
+        title: `Монтажные петли G=${loopMass} т (${loopCount} шт., Ø${loopDia} ${loopGrade})`,
+        inputs: [
+          { key: 'mass', label: 'Масса изделия G', value: parseNum(loopMass), unitId: 't' },
+          { key: 'loops', label: 'Петель по проекту', value: Math.round(parseNum(loopCount)) },
+          { key: 'working', label: 'Рабочих петель в расчёте', value: res.effectiveLoops },
+          { key: 'angle', label: 'Угол ветви от вертикали α', value: parseNum(loopAngle || '0'), unitId: 'deg' },
+          { key: 'dyn', label: 'Коэффициент динамичности', value: parseNum(loopDyn || '1.4') },
+          { key: 'grade', label: 'Класс стали петли', value: loopGrade },
+          { key: 'dia', label: 'Диаметр петли по проекту', value: parseNum(loopDia), unitId: 'mm' },
+          { key: 'anchor', label: 'Длина анкеровки по проекту', value: parseNum(loopAnchor), unitId: 'mm' },
+        ],
+        results: [
+          { key: 'tension', label: 'Растяжение в одной петле', value: res.tensionPerLoopKN, unitId: 'kN', precision: 2 },
+          { key: 'reqArea', label: 'Требуемая площадь петли A_s,тр', value: res.requiredAreaMm2, unitId: 'mm2', precision: 1 },
+          { key: 'selDia', label: 'Требуемый диаметр по сортаменту', value: res.selectedDiameterMm, unitId: 'mm', precision: 0 },
+          { key: 'provArea', label: 'Площадь петли по проекту', value: res.providedAreaMm2, unitId: 'mm2', precision: 1 },
+          { key: 'minAnchor', label: 'Минимальная длина анкеровки', value: res.minAnchorageMm, unitId: 'mm', precision: 0 },
+          { key: 'util', label: 'Использование', value: res.utilization, precision: 3 },
+          { key: 'passes', label: 'Петли проходят', value: res.passes },
+        ],
+        steps: res.steps,
+        warnings: res.warnings,
+      });
+    }
+    if (sub === 'traverse') {
+      if (!traverse.ok) return null;
+      const res = traverse.res;
+      return createFieldCalculationRecord({
+        projectId: projId,
+        elementId: elementId || null,
+        moduleId: 'field-lifting-traverse',
+        title: `Траверса G=${trMass} т, труба ${traverse.tube.outerMm}×${traverse.tube.wallMm} (β=${trAngle}°)`,
+        inputs: [
+          { key: 'mass', label: 'Масса груза G', value: parseNum(trMass), unitId: 't' },
+          { key: 'dyn', label: 'Коэффициент динамичности', value: parseNum(trDyn || '1.1') },
+          { key: 'span', label: 'Длина траверсы (между ветвями)', value: parseNum(trSpan), unitId: 'm' },
+          { key: 'angle', label: 'Угол ветви от вертикали β', value: parseNum(trAngle), unitId: 'deg' },
+          { key: 'tube', label: 'Труба траверсы', value: `${traverse.tube.outerMm}×${traverse.tube.wallMm}` },
+          { key: 'steel', label: 'Сталь траверсы', value: trSteel },
+          { key: 'eye', label: 'Высота проушины над осью трубы', value: parseNum(trEye), unitId: 'mm' },
+          { key: 'kf', label: 'Катет шва проушины k_f', value: parseNum(trWeldKf), unitId: 'mm' },
+          { key: 'lw', label: 'Суммарная длина швов проушины', value: parseNum(trWeldLen), unitId: 'mm' },
+        ],
+        results: [
+          { key: 'branch', label: 'Усилие в ветви N_в', value: res.branchTensionKN, unitId: 'kN', precision: 2 },
+          { key: 'thrust', label: 'Горизонтальный распор H', value: res.horizontalThrustKN, unitId: 'kN', precision: 2 },
+          { key: 'moment', label: 'Момент в траверсе M', value: res.momentKNM, unitId: 'kN_m', precision: 3 },
+          { key: 'sigma', label: 'Напряжение σ = N/A + M/W', value: res.totalStressMPa, unitId: 'MPa', precision: 1 },
+          { key: 'tau', label: 'Срез стенки трубы τ', value: res.shearStressMPa, unitId: 'MPa', precision: 1 },
+          { key: 'weld', label: 'Напряжение в шве проушины τ_w', value: res.weldStressMPa, unitId: 'MPa', precision: 1 },
+          { key: 'reserve', label: 'Запас по прочности Ry/σ', value: res.reserveRatio, precision: 2 },
+          { key: 'passes', label: 'Траверса проходит', value: res.passes },
+        ],
+        steps: res.steps,
+        warnings: res.warnings,
+      });
+    }
     if (sub === 'rigging') {
       if (!rigging.ok) return null;
       const { sling, outrigger } = rigging;
@@ -242,7 +379,13 @@ export function RiggingCraneWorkspace({
     });
   };
 
-  const activeOk = sub === 'rigging' ? rigging.ok : crane.ok;
+  const activeOk = sub === 'rigging'
+    ? rigging.ok
+    : sub === 'crane'
+      ? crane.ok
+      : sub === 'loops'
+        ? loops.ok
+        : traverse.ok;
 
   const stepsBlock = (res: { steps: Array<{ stepTitle: string; formula: string; substitution?: string; result: string; clauseRef?: string }> }) => (
     <div className="table-wrap" style={{ marginTop: 12 }}>
@@ -278,6 +421,8 @@ export function RiggingCraneWorkspace({
         <div className="field-tab-bar" style={{ marginTop: 10 }}>
           <button className={`field-tab-btn ${sub === 'rigging' ? 'active' : ''}`} onClick={() => setSub('rigging')}><Weight size={15} /> Строповка и аутригер</button>
           <button className={`field-tab-btn ${sub === 'crane' ? 'active' : ''}`} onClick={() => setSub('crane')}>Подбор крана</button>
+          <button className={`field-tab-btn ${sub === 'loops' ? 'active' : ''}`} onClick={() => setSub('loops')}>Монтажные петли</button>
+          <button className={`field-tab-btn ${sub === 'traverse' ? 'active' : ''}`} onClick={() => setSub('traverse')}>Траверса</button>
         </div>
 
         {sub === 'rigging' ? (
@@ -308,6 +453,83 @@ export function RiggingCraneWorkspace({
                     <div className="metric-card"><span>Мин. подкладка крана</span><b>{fmt(rigging.outrigger.padAreaRequiredM2, 2)} м²</b><small>Квадрат ≥ {fmt(rigging.outrigger.minSquarePadSideM, 2)}×{fmt(rigging.outrigger.minSquarePadSideM, 2)} м</small></div>
                   </div>
                   <div className="info-banner" style={{ marginTop: 10 }}>{[...rigging.sling.warnings, ...rigging.outrigger.warnings].map((w, i) => <div key={i}>• {w}</div>)}</div>
+                </>
+              )}
+            </div>
+          </>
+        ) : sub === 'loops' ? (
+          <>
+            <div className="form-grid" style={{ marginTop: 10 }}>
+              <label>Масса изделия G, т<input inputMode="decimal" value={loopMass} onChange={e => setLoopMass(e.target.value)} /></label>
+              <label>Петель по проекту<input inputMode="numeric" value={loopCount} onChange={e => setLoopCount(e.target.value)} /></label>
+              <label>Рабочих петель в расчёте<input inputMode="numeric" value={loopWorking} onChange={e => setLoopWorking(e.target.value)} /></label>
+              <label>Угол ветви от вертикали α, °<input inputMode="decimal" value={loopAngle} onChange={e => setLoopAngle(e.target.value)} /></label>
+              <label>Коэффициент динамичности k_д<input inputMode="decimal" value={loopDyn} onChange={e => setLoopDyn(e.target.value)} /></label>
+              <label>Класс стали петли
+                <select value={loopGrade} onChange={e => setLoopGrade(e.target.value as LoopSteelGrade)}>
+                  {(Object.keys(LOOP_STEEL_GRADES) as LoopSteelGrade[]).map(g => (
+                    <option key={g} value={g}>{LOOP_STEEL_GRADES[g].label} · R_s = {LOOP_STEEL_GRADES[g].rsMPa} МПа</option>
+                  ))}
+                </select>
+              </label>
+              <label>Диаметр петли по проекту, мм<input inputMode="decimal" value={loopDia} onChange={e => setLoopDia(e.target.value)} /></label>
+              <label>Длина анкеровки по проекту, мм<input inputMode="decimal" value={loopAnchor} onChange={e => setLoopAnchor(e.target.value)} /></label>
+            </div>
+
+            <div style={{ marginTop: 18 }}>
+              {!loops.ok ? (
+                <div className="project-form-errors" role="alert"><p>{loops.error}</p></div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-card"><span>Растяжение в одной петле</span><b>{fmt(loops.res.tensionPerLoopKN, 2)} кН</b><small>Рабочих петель {loops.res.effectiveLoops} из {loopCount} · вес {fmt(loops.res.loadWeightKN, 1)} кН</small></div>
+                    <div className="metric-card"><span>Требуемая площадь петли</span><b>{fmt(loops.res.requiredAreaMm2, 1)} мм²</b><small>По проекту Ø{loopDia} мм — {fmt(loops.res.providedAreaMm2, 1)} мм²</small></div>
+                    <div className="metric-card"><span>Требуемый диаметр</span><b>Ø{loops.res.selectedDiameterMm} мм</b><small>Из расчёта Ø{fmt(loops.res.requiredDiameterMm, 2)} мм, минимум для класса {LOOP_STEEL_GRADES[loopGrade].minDiameterMm} мм</small></div>
+                    <div className="metric-card"><span>Анкеровка и итог</span><b>{fmt(loops.res.minAnchorageMm, 0)} мм</b><small>{loops.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'} · использование {fmt(loops.res.utilization * 100, 0)} %</small></div>
+                  </div>
+                  {stepsBlock(loops.res)}
+                  <div className="info-banner" style={{ marginTop: 10 }}>{loops.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}</div>
+                </>
+              )}
+            </div>
+          </>
+        ) : sub === 'traverse' ? (
+          <>
+            <div className="form-grid" style={{ marginTop: 10 }}>
+              <label>Масса груза G, т<input inputMode="decimal" value={trMass} onChange={e => setTrMass(e.target.value)} /></label>
+              <label>Коэффициент динамичности k_д<input inputMode="decimal" value={trDyn} onChange={e => setTrDyn(e.target.value)} /></label>
+              <label>Длина траверсы (между ветвями), м<input inputMode="decimal" value={trSpan} onChange={e => setTrSpan(e.target.value)} /></label>
+              <label>Угол ветви от вертикали β, °<input inputMode="decimal" value={trAngle} onChange={e => setTrAngle(e.target.value)} /></label>
+              <label>Труба траверсы
+                <select value={trTubeId} onChange={e => setTrTubeId(e.target.value)}>
+                  {TRAVERSE_TUBES.map(t => <option key={t.id} value={t.id}>Труба {t.outerMm}×{t.wallMm} мм</option>)}
+                </select>
+              </label>
+              <label>Сталь траверсы
+                <select value={trSteel} onChange={e => setTrSteel(e.target.value as TraverseSteel)}>
+                  {(Object.keys(TRAVERSE_STEELS) as TraverseSteel[]).map(s => (
+                    <option key={s} value={s}>{TRAVERSE_STEELS[s].label} · Ry = {TRAVERSE_STEELS[s].ryMPa} МПа</option>
+                  ))}
+                </select>
+              </label>
+              <label>Высота проушины над осью трубы h, мм<input inputMode="decimal" value={trEye} onChange={e => setTrEye(e.target.value)} /></label>
+              <label>Катет шва проушины k_f, мм<input inputMode="decimal" value={trWeldKf} onChange={e => setTrWeldKf(e.target.value)} /></label>
+              <label>Суммарная длина швов проушины, мм<input inputMode="decimal" value={trWeldLen} onChange={e => setTrWeldLen(e.target.value)} /></label>
+            </div>
+
+            <div style={{ marginTop: 18 }}>
+              {!traverse.ok ? (
+                <div className="project-form-errors" role="alert"><p>{traverse.error}</p></div>
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric-card"><span>Усилие в ветви</span><b>{fmt(traverse.res.branchTensionKN, 2)} кН</b><small>{fmt(traverse.res.branchTensionKN / 9.80665, 2)} тс на ветвь · вертикально {fmt(traverse.res.branchVerticalKN, 2)} кН</small></div>
+                    <div className="metric-card"><span>Горизонтальный распор H</span><b>{fmt(traverse.res.horizontalThrustKN, 2)} кН</b><small>Момент от проушины M = {fmt(traverse.res.momentKNM, 3)} кН·м</small></div>
+                    <div className="metric-card"><span>Напряжение в трубе</span><b>{fmt(traverse.res.totalStressMPa, 1)} МПа</b><small>сжатие {fmt(traverse.res.axialStressMPa, 1)} + изгиб {fmt(traverse.res.bendingStressMPa, 1)} · Ry = {TRAVERSE_STEELS[trSteel].ryMPa} МПа</small></div>
+                    <div className="metric-card"><span>Срез и шов проушины</span><b>{fmt(traverse.res.shearStressMPa, 1)} / {fmt(traverse.res.weldStressMPa, 1)} МПа</b><small>{traverse.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'} · запас Ry/σ = {fmt(traverse.res.reserveRatio, 2)}</small></div>
+                  </div>
+                  {stepsBlock(traverse.res)}
+                  <div className="info-banner" style={{ marginTop: 10 }}>{traverse.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}</div>
                 </>
               )}
             </div>
