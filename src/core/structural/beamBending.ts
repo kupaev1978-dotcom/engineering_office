@@ -23,15 +23,21 @@ export interface SteelIBeamProfile {
   ixCm4: number;
   wxCm3: number;
   massKgPerM: number;
+  /** Толщина стенки s по сортаменту, мм (ГОСТ Р 57837-2017 / ГОСТ 35087-2024). */
+  webThicknessMm?: number;
+  /** Толщина полки t по сортаменту, мм. */
+  flangeThicknessMm?: number;
+  /** Момент инерции I_y (слабая ось) по сортаменту, см⁴. */
+  iyCm4?: number;
 }
 
-/** Справочный сортамент стальных двутавров (СТО АСЧМ 20-93 / ГОСТ Р 57837). */
+/** Справочный сортамент стальных двутавров (ГОСТ Р 57837-2017, заменён ГОСТ 35087-2024; СТО АСЧМ 20-93). */
 export const STEEL_IBEAM_CATALOG: readonly SteelIBeamProfile[] = [
-  { id: '16B1', family: 'i-beam', name: '16Б1', hMm: 157, bMm: 82, areaCm2: 16.2, ixCm4: 689, wxCm3: 87.8, massKgPerM: 12.7 },
-  { id: '18B1', family: 'i-beam', name: '18Б1', hMm: 177, bMm: 91, areaCm2: 19.6, ixCm4: 1063, wxCm3: 120.1, massKgPerM: 15.4 },
+  { id: '16B1', family: 'i-beam', name: '16Б1', hMm: 157, bMm: 82, areaCm2: 16.2, ixCm4: 689, wxCm3: 87.8, massKgPerM: 12.7, webThicknessMm: 4.0, flangeThicknessMm: 5.9 },
+  { id: '18B1', family: 'i-beam', name: '18Б1', hMm: 177, bMm: 91, areaCm2: 19.6, ixCm4: 1063, wxCm3: 120.1, massKgPerM: 15.4, webThicknessMm: 4.3, flangeThicknessMm: 6.5 },
   { id: '20B1', family: 'i-beam', name: '20Б1', hMm: 199, bMm: 99, areaCm2: 26.8, ixCm4: 1844, wxCm3: 185.3, massKgPerM: 21.0 },
   { id: '25B1', family: 'i-beam', name: '25Б1', hMm: 248, bMm: 124, areaCm2: 32.7, ixCm4: 3541, wxCm3: 285.5, massKgPerM: 25.7 },
-  { id: '30B1', family: 'i-beam', name: '30Б1', hMm: 296, bMm: 149, areaCm2: 42.0, ixCm4: 6320, wxCm3: 427.0, massKgPerM: 32.9 },
+  { id: '30B1', family: 'i-beam', name: '30Б1', hMm: 296, bMm: 149, areaCm2: 42.0, ixCm4: 6320, wxCm3: 427.0, massKgPerM: 32.9, webThicknessMm: 5.5, flangeThicknessMm: 8.0, iyCm4: 442.0 },
   { id: '35B1', family: 'i-beam', name: '35Б1', hMm: 346, bMm: 174, areaCm2: 53.3, ixCm4: 11120, wxCm3: 642.8, massKgPerM: 41.8 },
   { id: '40B1', family: 'i-beam', name: '40Б1', hMm: 396, bMm: 199, areaCm2: 72.1, ixCm4: 20030, wxCm3: 1011.6, massKgPerM: 56.6 },
   { id: '20SH1', family: 'i-beam', name: '20Ш1', hMm: 193, bMm: 150, areaCm2: 39.0, ixCm4: 2670, wxCm3: 276.7, massKgPerM: 30.6 },

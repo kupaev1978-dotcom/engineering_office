@@ -8,6 +8,7 @@ import {
 import { checkSteelCorbel } from '../src/core/structural/steelCorbel';
 
 const profile30 = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === '30B1')!;
+const profile20 = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === '20B1')!;
 const profile16 = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === '16B1')!;
 
 const base = {
@@ -19,18 +20,34 @@ const base = {
   loadToTopFlange: true,
 };
 
-describe('СП 16.13330 · общая устойчивость стальной балки по φ_b (прил. Ж)', () => {
-  it('условие п. 8.4.4 и характеристики сечения: λ̄_b, λ̄_ub, I_y, J_t', () => {
+describe('СП 16.13330.2017 · общая устойчивость стальной балки по φ_b (прил. Ж)', () => {
+  it('сортамент 30Б1: толщины s = 5,5 и t = 8,0 мм, I_y = 442 см⁴; условие п. 8.4.4', () => {
     const res = checkSteelBeamLateral(base);
     expect(res.lambdaBarB).toBeCloseTo((6000 / profile30.bMm) * Math.sqrt(240 / 206000), 6);
     expect(res.lambdaBarLimit).toBeGreaterThan(0.3);
     expect(res.checkNotRequired).toBe(false); // 6 м без раскрепления пояса
-    expect(res.inertiaYCm4).toBeGreaterThan(10);
-    expect(res.inertiaYCm4).toBeLessThan(profile30.ixCm4);
+    // Толщины и I_y взяты из сортамента 30Б1 (ГОСТ Р 57837-2017), а не оценены
+    expect(res.thicknessEstimated).toBe(false);
+    expect(res.webThicknessMm).toBeCloseTo(5.5, 9);
+    expect(res.flangeThicknessMm).toBeCloseTo(8.0, 9);
+    expect(res.inertiaYCm4).toBeCloseTo(442.0, 9);
     expect(res.torsionCm4).toBeGreaterThan(0);
-    expect(res.thicknessEstimated).toBe(true);
-    expect(res.webThicknessMm).toBeGreaterThan(3);
-    expect(res.flangeThicknessMm).toBeGreaterThan(res.webThicknessMm * 1.4);
+    expect(res.warnings.some(w => w.includes('Толщины стенки и полки в сортаменте не заданы'))).toBe(false);
+  });
+
+  it('оценка толщин для профилей без данных сортамента (20Б1) и ввод по сортаменту', () => {
+    const estimated = checkSteelBeamLateral({ ...base, profile: profile20, effectiveLengthM: 3 });
+    expect(estimated.thicknessEstimated).toBe(true);
+    expect(estimated.webThicknessMm).toBeGreaterThan(3);
+    expect(estimated.flangeThicknessMm).toBeGreaterThan(estimated.webThicknessMm * 1.4);
+    expect(estimated.warnings.some(w => w.includes('оценены по площади'))).toBe(true);
+    expect(estimated.warnings.some(w => w.includes('t_f/t_w = 1,47'))).toBe(true);
+
+    const given = checkSteelBeamLateral({ ...base, profile: profile20, webThicknessMm: 6, flangeThicknessMm: 10 });
+    expect(given.thicknessEstimated).toBe(false);
+    expect(given.webThicknessMm).toBe(6);
+    expect(given.flangeThicknessMm).toBe(10);
+    expect(given.warnings.some(w => w.includes('Толщины стенки и полки в сортаменте не заданы'))).toBe(false);
   });
 
   it('α, ψ, φ₁ и φ_b по приложению Ж с ветвлением при φ₁ = 0,85', () => {
@@ -38,8 +55,9 @@ describe('СП 16.13330 · общая устойчивость стальной 
     const E = 206000;
     // α = 1,54·(J_t/I_y)·(l_ef/h)²
     expect(res.alpha).toBeCloseTo(1.54 * (res.torsionCm4 / res.inertiaYCm4) * (6000 / profile30.hMm) ** 2, 6);
-    // ψ: 2,25 + 0,07α при α ≤ 40
+    // ψ: 2,25 + 0,07α при α ≤ 40; 3,6 + 0,04α − 3,5·10⁻⁵α² при 40 < α ≤ 400
     if (res.alpha <= 40) expect(res.psi).toBeCloseTo(2.25 + 0.07 * res.alpha, 9);
+    else expect(res.psi).toBeCloseTo(3.6 + 0.04 * res.alpha - 3.5e-5 * res.alpha * res.alpha, 9);
     expect(res.psi).toBeGreaterThanOrEqual(2.25);
     // φ₁ = ψ·(I_y/I_x)·(h/l_ef)²·(E/Ry)
     expect(res.phi1).toBeCloseTo(
@@ -75,13 +93,7 @@ describe('СП 16.13330 · общая устойчивость стальной 
     expect(failed.warnings.some(w => w.includes('Общая устойчивость не обеспечена'))).toBe(true);
   });
 
-  it('толщины по сортаменту отключают оценку, шаги содержат ссылки на СП 16', () => {
-    const given = checkSteelBeamLateral({ ...base, webThicknessMm: 6, flangeThicknessMm: 10 });
-    expect(given.thicknessEstimated).toBe(false);
-    expect(given.webThicknessMm).toBe(6);
-    expect(given.flangeThicknessMm).toBe(10);
-    expect(given.warnings.some(w => w.includes('Толщины сечения оценены'))).toBe(false);
-
+  it('шаги и предупреждения ссылаются на действующую редакцию СП 16.13330.2017', () => {
     const res = checkSteelBeamLateral(base);
     expect(res.steps).toHaveLength(7);
     for (const step of res.steps) {
@@ -90,10 +102,11 @@ describe('СП 16.13330 · общая устойчивость стальной 
       expect(step.result.length).toBeGreaterThan(0);
       expect(step.clauseRef).toBeTruthy();
     }
-    expect(res.steps[0].clauseRef).toContain('п. 8.4.4');
-    expect(res.steps[5].clauseRef).toContain('прил. Ж');
-    expect(res.warnings.some(w => w.includes('оценочный'))).toBe(true);
-    expect(res.warnings.some(w => w.includes('п. 8.4.4'))).toBe(true);
+    expect(res.steps[0].clauseRef).toContain('СП 16.13330.2017 п. 8.4.4');
+    expect(res.steps[1].clauseRef).toContain('СП 16.13330.2017 прил. Ж');
+    expect(res.steps[5].clauseRef).toContain('СП 16.13330.2017 прил. Ж');
+    expect(res.warnings.some(w => w.includes('СП 16.13330.2017 (действующая редакция)'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('ГОСТ Р 57837-2017'))).toBe(true);
   });
 
   it('проверяет исходные данные', () => {

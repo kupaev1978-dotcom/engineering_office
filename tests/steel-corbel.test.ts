@@ -50,18 +50,25 @@ describe('СП 16.13330 · стальная консоль и кронштейн
     expect(withWeight.deflectionMm).toBeGreaterThan(checkSteelCorbel(base).deflectionMm);
   });
 
-  it('толщины сечения: оценка по площади и подстановка по сортаменту', () => {
+  it('толщины сечения: сортамент профиля, ввод и оценка по площади', () => {
     const estimated = estimateSectionThickness(profile30);
     expect(estimated.webThicknessMm).toBeGreaterThan(3);
-    // t_f принимается как 1,6·t_w с округлением до 0,1 мм
+    // t_f принимается как 1,47·t_w с округлением до 0,1 мм (поправка 0,93 на радиусы)
     expect(estimated.flangeThicknessMm).toBeGreaterThan(estimated.webThicknessMm * 1.4);
     expect(estimated.flangeThicknessMm).toBeLessThan(estimated.webThicknessMm * 1.8);
 
-    const auto = checkSteelCorbel({ ...base, profileId: '30B1', pointLoadKN: 40, weldLegMm: 10 });
+    const sortament = checkSteelCorbel({ ...base, profileId: '30B1', pointLoadKN: 40, weldLegMm: 10 });
+    expect(sortament.thicknessEstimated).toBe(false);
+    expect(sortament.webThicknessMm).toBeCloseTo(5.5, 9);
+    expect(sortament.flangeThicknessMm).toBeCloseTo(8.0, 9);
+    expect(sortament.warnings.some(w => w.includes('Толщины сечения оценены'))).toBe(false);
+
+    const auto = checkSteelCorbel({ ...base, profileId: '20B1', pointLoadKN: 10, weldLegMm: 10 });
     expect(auto.thicknessEstimated).toBe(true);
     expect(auto.warnings.some(w => w.includes('Толщины сечения оценены по площади'))).toBe(true);
+    expect(auto.warnings.some(w => w.includes('t_f/t_w = 1,47'))).toBe(true);
 
-    const given = checkSteelCorbel({ ...base, profileId: '30B1', pointLoadKN: 40, weldLegMm: 10, webThicknessMm: 6, flangeThicknessMm: 10 });
+    const given = checkSteelCorbel({ ...base, profileId: '20B1', pointLoadKN: 10, weldLegMm: 10, webThicknessMm: 6, flangeThicknessMm: 10 });
     expect(given.thicknessEstimated).toBe(false);
     expect(given.webThicknessMm).toBe(6);
     expect(given.flangeThicknessMm).toBe(10);

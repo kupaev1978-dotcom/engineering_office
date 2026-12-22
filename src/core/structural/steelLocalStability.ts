@@ -1,12 +1,14 @@
 import type { CalculationStep } from '../calculations/model';
 
 /**
- * Местная устойчивость элементов стального двутавра по СП 16.13330:
+ * Местная устойчивость элементов стального двутавра по СП 16.13330.2017:
  * условная гибкость стенки и её предельное значение, необходимость поперечных рёбер жёсткости
  * и их размеры, свес сжатого пояса.
  *
- * Расчёт оценочный: привязка к таблицам СП 16.13330 (табл. 10, 22, пп. 7.3.8, 8.5.1, 8.5.9)
- * ориентировочная — уточняйте по действующей редакции свода правил и рабочей документации КМ.
+ * Пределы и формулы — по СП 16.13330.2017.2017 (действующая редакция): табл. 10, 22,
+ * пп. 7.3.8, 8.5.1, 8.5.9. Расчёт оценочный: проверка отсека стенки по п. 8.5.2
+ * (σ_cr, τ_cr, σ_loc,cr) этим расчётом не заменяется — уточняйте по рабочей
+ * документации КМ и ППР.
  */
 
 export type SteelLocalMemberKind = 'beam' | 'column';
@@ -54,7 +56,7 @@ export interface SteelLocalStabilityResult {
   webHeightMm: number;
   /** Условная гибкость стенки λ̄_w = (h_ef / t_w)·√(Ry / E). */
   webSlenderness: number;
-  /** Предельная условная гибкость стенки λ̄_uw по СП 16.13330. */
+  /** Предельная условная гибкость стенки λ̄_uw по СП 16.13330.2017. */
   webLimit: number;
   /** Чем задан предел — для шага расчёта и отчёта. */
   webLimitNote: string;
@@ -73,7 +75,7 @@ export interface SteelLocalStabilityResult {
   flangeOverhangMm: number;
   /** Отношение свеса к толщине полки b_ef / t_f. */
   flangeSlenderness: number;
-  /** Предельное отношение свеса к толщине по табл. 10 СП 16.13330. */
+  /** Предельное отношение свеса к толщине по табл. 10 СП 16.13330.2017. */
   flangeLimit: number;
   flangePasses: boolean;
   /** Условная гибкость стержня λ̄ = λ·√(Ry / E). */
@@ -101,7 +103,7 @@ function round1(value: number): number {
 }
 
 /**
- * Проверка местной устойчивости стенки и сжатого пояса двутавра по СП 16.13330.
+ * Проверка местной устойчивости стенки и сжатого пояса двутавра по СП 16.13330.2017.
  *
  * Стенка: λ̄_w = (h_ef / t_w)·√(Ry/E) сравнивается с предельной условной гибкостью —
  * для балки 3,5 (двусторонние швы, σ_loc = 0), 3,2 (односторонние швы) или 2,5 (есть σ_loc);
@@ -143,23 +145,23 @@ export function checkSteelLocalStability(args: SteelLocalStabilityArgs): SteelLo
       ? 1.3 + 0.15 * memberReducedSlenderness ** 2
       : Math.min(3.1, 1.2 + 0.35 * memberReducedSlenderness);
     webLimitNote = memberReducedSlenderness <= 2
-      ? 'λ̄_uw = 1,3 + 0,15·λ̄² (λ̄ ≤ 2), табл. 22 СП 16.13330'
-      : 'λ̄_uw = 1,2 + 0,35·λ̄ ≤ 3,1 (λ̄ > 2), табл. 22 СП 16.13330';
+      ? 'λ̄_uw = 1,3 + 0,15·λ̄² (λ̄ ≤ 2), табл. 22 СП 16.13330.2017'
+      : 'λ̄_uw = 1,2 + 0,35·λ̄ ≤ 3,1 (λ̄ > 2), табл. 22 СП 16.13330.2017';
   } else if (hasLocalStress) {
     webLimit = 2.5;
-    webLimitNote = '2,5 — при наличии местного напряжения σ_loc (п. 8.5.1 СП 16.13330)';
+    webLimitNote = '2,5 — при наличии местного напряжения σ_loc (п. 8.5.1 СП 16.13330.2017)';
   } else if (weldType === 'single') {
     webLimit = 3.2;
-    webLimitNote = '3,2 — односторонние поясные швы, σ_loc = 0 (п. 8.5.1 СП 16.13330)';
+    webLimitNote = '3,2 — односторонние поясные швы, σ_loc = 0 (п. 8.5.1 СП 16.13330.2017)';
   } else {
     webLimit = 3.5;
-    webLimitNote = '3,5 — двусторонние поясные швы, σ_loc = 0 (п. 8.5.1 СП 16.13330)';
+    webLimitNote = '3,5 — двусторонние поясные швы, σ_loc = 0 (п. 8.5.1 СП 16.13330.2017)';
   }
 
   const webPasses = webSlenderness <= webLimit + 1e-9;
   const stiffenersRequired = !webPasses;
 
-  // Рёбра жёсткости: шаг и минимальные размеры (п. 8.5.9 СП 16.13330)
+  // Рёбра жёсткости: шаг и минимальные размеры (п. 8.5.9 СП 16.13330.2017)
   const stiffenerSpacingMaxMm = Math.round(2 * webHeightMm);
   const stiffenerWidthMinMm = round1(weldType === 'single' ? webHeightMm / 24 + 40 : webHeightMm / 30 + 25);
   const stiffenerThicknessMinMm = roundUpMm(2 * stiffenerWidthMinMm * eps);
@@ -178,7 +180,7 @@ export function checkSteelLocalStability(args: SteelLocalStabilityArgs): SteelLo
   const passes = webPasses && flangePasses && stiffenerSpacingOk !== false;
 
   const warnings: string[] = [
-    'Расчёт оценочный: условная гибкость стенки и свес пояса проверены по СП 16.13330 (пп. 7.3.8, 8.5.1, 8.5.9, табл. 10, 22). Привязку таблиц и значения пределов уточните по действующей редакции СП 16.13330, рабочей документации КМ и ППР; проверка отсека стенки по п. 8.5.2 (σ_cr, τ_cr, σ_loc,cr) не заменяется этим расчётом.',
+    'Расчёт оценочный: условная гибкость стенки и свес пояса проверены по СП 16.13330.2017 (действующая редакция: пп. 7.3.8, 8.5.1, 8.5.9, табл. 10, 22). Пределы приняты по своду: λ̄_uw = 3,5 (двусторонние поясные швы, σ_loc = 0), 3,2 (односторонние швы), 2,5 (есть σ_loc); для сжатого элемента λ̄_uw = 1,3 + 0,15·λ̄² при λ̄ ≤ 2 и 1,2 + 0,35·λ̄ ≤ 3,1 (табл. 22); свес b_ef/t_f ≤ 0,5·√(E/Ry); рёбра a ≤ 2h_ef, b_r ≥ h_ef/30 + 25, t_r ≥ 2b_r·√(Ry/E). Проверка отсека стенки по п. 8.5.2 (σ_cr, τ_cr, σ_loc,cr) этим расчётом не заменяется — уточняйте по рабочей документации КМ и ППР.',
   ];
   if (memberKind === 'column') {
     warnings.push('Для сжатого элемента поперечные рёбра не повышают местную устойчивость стенки: при недоборе увеличьте t_w или поставьте продольное ребро жёсткости.');
@@ -196,7 +198,7 @@ export function checkSteelLocalStability(args: SteelLocalStabilityArgs): SteelLo
     warnings.push(
       `Требуются поперечные рёбра жёсткости: шаг a ≤ 2h_ef = ${stiffenerSpacingMaxMm} мм, `
       + `ширина выступающей части b_r ≥ ${stiffenerWidthMinMm} мм (${weldType === 'single' ? 'h_ef/24 + 40' : 'h_ef/30 + 25'}), `
-      + `толщина t_r ≥ 2b_r·√(Ry/E) = ${stiffenerThicknessMinMm} мм (п. 8.5.9 СП 16.13330).`,
+      + `толщина t_r ≥ 2b_r·√(Ry/E) = ${stiffenerThicknessMinMm} мм (п. 8.5.9 СП 16.13330.2017).`,
     );
   }
   if (stiffenerSpacingOk === false) {
@@ -221,35 +223,35 @@ export function checkSteelLocalStability(args: SteelLocalStabilityArgs): SteelLo
       formula: 'λ̄_w = (h_ef / t_w)·√(Ry / E)',
       substitution: `λ̄_w = (${round1(webHeightMm)} / ${args.webThicknessMm})·√(${args.ryMPa} / ${E}) = ${webSlenderness.toFixed(3)}`,
       result: `${webSlenderness.toFixed(2)}`,
-      clauseRef: 'СП 16.13330 п. 8.5.1',
+      clauseRef: 'СП 16.13330.2017 п. 8.5.1',
     },
     {
       stepTitle: 'Предельная условная гибкость стенки',
       formula: memberKind === 'column' ? 'λ̄_uw = f(λ̄) по табл. 22' : 'λ̄_uw по п. 8.5.1 (3,5 / 3,2 / 2,5)',
       substitution: `${webLimitNote}${memberKind === 'column' ? `; λ̄ = ${memberSlenderness}·√(${args.ryMPa}/${E}) = ${memberReducedSlenderness.toFixed(3)}` : ''}`,
       result: `${webLimit.toFixed(2)}`,
-      clauseRef: memberKind === 'column' ? 'СП 16.13330 табл. 22' : 'СП 16.13330 п. 8.5.1',
+      clauseRef: memberKind === 'column' ? 'СП 16.13330.2017 табл. 22' : 'СП 16.13330.2017 п. 8.5.1',
     },
     {
       stepTitle: 'Проверка местной устойчивости стенки',
       formula: 'λ̄_w ≤ λ̄_uw',
       substitution: `${webSlenderness.toFixed(2)} ≤ ${webLimit.toFixed(2)} — ${webPasses ? 'выполняется' : 'не выполняется'}`,
       result: webPasses ? 'устойчивость стенки обеспечена' : 'требуются рёбра / увеличение t_w',
-      clauseRef: 'СП 16.13330 п. 8.5.1',
+      clauseRef: 'СП 16.13330.2017 п. 8.5.1',
     },
     {
       stepTitle: 'Свес сжатого пояса',
       formula: 'b_ef/t_f = ((b_f − t_w)/2)/t_f ≤ 0,5·√(E/Ry)',
       substitution: `b_ef/t_f = ((${args.flangeWidthMm} − ${args.webThicknessMm})/2)/${args.flangeThicknessMm} = ${flangeSlenderness.toFixed(2)} ≤ ${flangeLimit.toFixed(2)}`,
       result: flangePasses ? 'полка устойчива' : 'свес полки превышает предел',
-      clauseRef: 'СП 16.13330 п. 7.3.8, табл. 10',
+      clauseRef: 'СП 16.13330.2017 п. 7.3.8, табл. 10',
     },
     {
       stepTitle: 'Поперечные рёбра жёсткости',
       formula: 'a ≤ 2h_ef; b_r ≥ h_ef/30 + 25 (h_ef/24 + 40); t_r ≥ 2b_r·√(Ry/E)',
       substitution: `a ≤ ${stiffenerSpacingMaxMm} мм; b_r ≥ ${stiffenerWidthMinMm} мм; t_r ≥ ${stiffenerThicknessMinMm} мм`,
       result: stiffenersRequired ? 'рёбра обязательны' : 'рёбра по расчёту не требуются',
-      clauseRef: 'СП 16.13330 п. 8.5.9',
+      clauseRef: 'СП 16.13330.2017 п. 8.5.9',
     },
   ];
 

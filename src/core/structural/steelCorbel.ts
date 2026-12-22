@@ -9,10 +9,12 @@ import { checkSteelBeamLateral } from './steelBeamLateral';
  * общая устойчивость плоской формы изгиба (табл. 11), местная устойчивость стенки и свеса полки,
  * кручение швеллера/уголка от внецентренного приложения нагрузки, сварные швы крепления.
  *
- * Расчёт оценочный: толщины стенки и полки t_w/t_f берутся по сортаменту или подбираются
- * из площади сечения (уточните по ГОСТ/СТО); общая устойчивость проверяется по условию
- * «проверка не требуется» (п. 8.4.4 СП 16.13330), а при его нарушении — расчёт по φ_b
- * (прил. Ж) с оценкой I_y и J_t; кручение учтено по Сен-Венану без бимомента.
+ * Толщины стенки и полки t_w/t_f берутся из ввода, сортамента профиля
+ * (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93)
+ * или оцениваются из площади сечения (t_f/t_w = 1,47, поправка на радиусы 0,93).
+ * Общая устойчивость проверяется по условию «проверка не требуется» (п. 8.4.4
+ * СП 16.13330.2017), а при его нарушении — расчёт по φ_b (прил. Ж) с I_y и J_t по
+ * сортаменту или оценке; кручение учтено по Сен-Венану без бимомента.
  */
 
 export type CorbelLoadKind = 'point' | 'uniform' | 'both';
@@ -131,10 +133,10 @@ function nonNeg(value: number, label: string) {
   if (!Number.isFinite(value) || value < 0) throw new RangeError(`${label}: значение не может быть отрицательным.`);
 }
 
-/** Оценка толщин стенки и полки по площади сечения: t_f = 1,6·t_w, A = 2·b·t_f + (h − 2·t_f)·t_w. */
+/** Оценка толщин стенки и полки по площади сечения: t_f = 1,47·t_w, A = 2·b·t_f + (h − 2·t_f)·t_w (поправка 0,93 на радиусы). */
 export function estimateSectionThickness(profile: SteelIBeamProfile): { webThicknessMm: number; flangeThicknessMm: number } {
-  const ratio = 1.6;
-  const area = profile.areaCm2 * 100;
+  const ratio = 1.47;
+  const area = profile.areaCm2 * 100 * 0.93;
   const b = profile.bMm;
   const h = profile.hMm;
   // 2·ratio·x² − (2·ratio·b + h)·x + A = 0, где x = t_w
@@ -192,13 +194,15 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
   const shearKN = pointLoadKN + uniformTotalKNM * L;
   const bendingStressMPa = (momentKNM * 1e6) / sectionModulusMm3;
 
-  // Толщины сечения: по сортаменту или оценка по площади
+  // Толщины сечения: по вводу, сортаменту профиля или оценка по площади
   const estimated = estimateSectionThickness(profile);
-  const webThicknessMm = args.webThicknessMm ?? estimated.webThicknessMm;
-  const flangeThicknessMm = args.flangeThicknessMm ?? estimated.flangeThicknessMm;
+  const givenTw = args.webThicknessMm ?? profile.webThicknessMm;
+  const givenTf = args.flangeThicknessMm ?? profile.flangeThicknessMm;
+  const webThicknessMm = givenTw ?? estimated.webThicknessMm;
+  const flangeThicknessMm = givenTf ?? estimated.flangeThicknessMm;
   positive(webThicknessMm, 'Толщина стенки t_w, мм');
   positive(flangeThicknessMm, 'Толщина полки t_f, мм');
-  const thicknessEstimated = args.webThicknessMm === undefined || args.flangeThicknessMm === undefined;
+  const thicknessEstimated = givenTw === undefined || givenTf === undefined;
 
   // Кручение: Сен-Венан, I_t ≈ Σ(b_i·t_i³)/3; M_t = Q·e
   const torsionalConstantMm4 = (
@@ -286,13 +290,13 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     && lateralPasses && local.webPasses && local.flangePasses;
 
   const warnings: string[] = [
-    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по п. 8.4.4 (табл. 11 СП 16.13330), а при нарушении условия — по φ_b (прил. Ж) с оценкой I_y и J_t по площади сечения; кручение учтено по Сен-Венану без бимомента.',
+    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж; кручение учтено по Сен-Венану без бимомента. Толщины и I_y — по сортаменту профиля (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93), J_t — по тонкостенной формуле.',
   ];
   if (!lateral.checkNotRequired) {
     warnings.push(...lateral.warnings.slice(1).filter(w => !w.startsWith('Общая устойчивость не обеспечена')));
   }
   if (thicknessEstimated) {
-    warnings.push(`Толщины сечения оценены по площади: t_w ≈ ${num(webThicknessMm, 1)} мм, t_f ≈ ${num(flangeThicknessMm, 1)} мм (t_f = 1,6·t_w). Подставьте значения по сортаменту — от них зависят местная устойчивость, кручение и общая устойчивость.`);
+    warnings.push(`Толщины сечения оценены по площади: t_w ≈ ${num(webThicknessMm, 1)} мм, t_f ≈ ${num(flangeThicknessMm, 1)} мм (t_f/t_w = 1,47, поправка на радиусы 0,93). Подставьте значения по сортаменту (ГОСТ 35087-2024 / ГОСТ 8240-97 / ГОСТ 30245-2012 / ГОСТ 8509-93) — от них зависят местная устойчивость, кручение и общая устойчивость.`);
   }
   if (!includeSelfWeight) {
     warnings.push('Собственный вес профиля не учтён — добавьте его в равномерную нагрузку q.');
@@ -346,7 +350,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       substitution: `M = ${num(pointLoadKN, 2)}·${num(L, 2)} + ${num(uniformTotalKNM, 3)}·${num(L, 2)}²/2 = ${num(momentKNM, 2)} кН·м; `
         + `Q = ${num(pointLoadKN, 2)} + ${num(uniformTotalKNM, 3)}·${num(L, 2)} = ${num(shearKN, 2)} кН`,
       result: `M = ${num(momentKNM, 2)} кН·м; Q = ${num(shearKN, 2)} кН`,
-      clauseRef: 'СП 16.13330',
+      clauseRef: 'СП 16.13330.2017',
     },
     {
       stepTitle: 'Характеристики профиля и толщины сечения',
@@ -354,14 +358,14 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       substitution: `${profile.name}: A = ${num(profile.areaCm2, 1)} см²; W_x = ${num(profile.wxCm3, 1)} см³; I_x = ${num(profile.ixCm4, 0)} см⁴; `
         + `t_w = ${num(webThicknessMm, 1)} мм; t_f = ${num(flangeThicknessMm, 1)} мм${thicknessEstimated ? ' (оценка)' : ''}`,
       result: `W_x = ${num(profile.wxCm3, 1)} см³`,
-      clauseRef: 'СТО АСЧМ 20-93 / ГОСТ 8240 / ГОСТ 30245',
+      clauseRef: 'ГОСТ 35087-2024 / ГОСТ Р 57837-2017 / ГОСТ 8240-97 / ГОСТ 30245-2012 / ГОСТ 8509-93',
     },
     {
       stepTitle: 'Нормальное напряжение в опорном сечении',
       formula: 'σ = M/W_x ≤ Ry·γc',
       substitution: `σ = ${num(momentKNM, 2)}·10⁶/${num(sectionModulusMm3, 0)} = ${num(bendingStressMPa, 1)} МПа ≤ ${num(args.ryMPa * gammaC, 1)} МПа`,
       result: stressPasses ? 'прочность по изгибу обеспечена' : 'прочность по изгибу не обеспечена',
-      clauseRef: 'СП 16.13330 п. 8.1',
+      clauseRef: 'СП 16.13330.2017 п. 8.1',
     },
     {
       stepTitle: 'Касательные напряжения: срез и кручение',
@@ -369,7 +373,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       substitution: `τ_срез = ${num(shearStressMPa, 1)} МПа; I_t = ${num(torsionalConstantMm4 / 1e4, 1)} см⁴; M_t = ${num(torsionMomentKNM, 3)} кН·м; `
         + `τ_кр = ${num(torsionStressMPa, 1)} МПа; τ = ${num(shearTotalMPa, 1)} МПа ≤ ${num(shearLimitMPa, 1)} МПа`,
       result: shearPasses ? 'срез обеспечен' : 'срез не обеспечен',
-      clauseRef: 'СП 16.13330 п. 8.2, 8.5',
+      clauseRef: 'СП 16.13330.2017 п. 8.2, 8.5',
     },
     {
       stepTitle: 'Прогиб конца консоли',
@@ -384,14 +388,14 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       substitution: `λ̄_b = ${num(lateralSlenderness, 2)}; λ̄_ub = ${num(lateralLimit, 3)} (${loadToTop ? 'нагрузка к верхнему поясу' : 'к нижнему поясу'}); `
         + `α = ${num(lateral.alpha, 2)}; ψ = ${num(lateral.psi, 2)}; φ₁ = ${num(lateral.phi1, 3)}; φ_b = ${num(lateralPhiB, 3)}; σ = ${num(lateralStressMPa, 1)} МПа`,
       result: lateral.checkNotRequired ? 'проверка по φ_b не требуется' : (lateralPasses ? 'устойчивость по φ_b обеспечена' : 'устойчивость по φ_b не обеспечена'),
-      clauseRef: 'СП 16.13330 п. 8.4.4, табл. 11, прил. Ж',
+      clauseRef: 'СП 16.13330.2017 п. 8.4.4, табл. 11, прил. Ж',
     },
     {
       stepTitle: 'Местная устойчивость стенки и свеса полки',
       formula: 'λ̄_w = (h_ef/t_w)·√(Ry/E) ≤ λ̄_uw;  b_ef/t_f ≤ 0,5·√(E/Ry)',
       substitution: `λ̄_w = ${num(local.webSlenderness, 2)} ≤ ${num(local.webLimit, 2)}; b_ef/t_f = ${num(local.flangeSlenderness, 1)} ≤ ${num(local.flangeLimit, 1)}`,
       result: local.webPasses && local.flangePasses ? 'местная устойчивость обеспечена' : 'местная устойчивость не обеспечена',
-      clauseRef: 'СП 16.13330 п. 8.5.1, табл. 10',
+      clauseRef: 'СП 16.13330.2017 п. 8.5.1, табл. 10',
     },
     {
       stepTitle: 'Сварные швы крепления консоли',
@@ -399,14 +403,14 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       substitution: `N = ${num(momentKNM, 2)}·10³/${num(weldSpacingMm, 0)} = ${num(weldForceFromMomentKN, 1)} кН; V = ${num(weldShearKN, 1)} кН; `
         + `τ_w = √(${num(weldForceFromMomentKN, 1)}²+${num(weldShearKN, 1)}²)·10³/(0,7·${num(args.weldLegMm, 1)}·${num(weldLengthMm, 0)}) = ${num(weldStressMPa, 1)} МПа`,
       result: weldPasses ? 'шов проходит' : 'шов не проходит',
-      clauseRef: 'СП 16.13330 п. 14.1.16',
+      clauseRef: 'СП 16.13330.2017 п. 14.1.16',
     },
     {
       stepTitle: 'Итоговая проверка консоли',
       formula: 'max(σ/(Ry·γc); τ/(0,58Ry); f/[f]; τ_w/R_wf; σ_φb/(Ry·γc) или λ̄_b/λ̄_ub) ≤ 1',
       substitution: `использование по худшему условию ${num(utilization * 100, 0)} %`,
       result: passes ? 'выполняется' : 'не выполняется',
-      clauseRef: 'СП 16.13330',
+      clauseRef: 'СП 16.13330.2017',
     },
   ];
 

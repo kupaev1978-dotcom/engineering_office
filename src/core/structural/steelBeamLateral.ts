@@ -9,10 +9,12 @@ import type { SteelIBeamProfile } from './beamBending';
  * φ_1 = ψ·(I_y/I_x)·(h/l_ef)²·(E/Ry); α = 1,54·(J_t/I_y)·(l_ef/h)²;
  * ψ = 2,25 + 0,07·α (α ≤ 40); ψ = 3,6 + 0,04·α − 3,5·10⁻⁵·α² (40 < α ≤ 400).
  *
- * Расчёт оценочный: I_y и J_t для сортаментных профилей оценены по толщинам,
- * найденным из площади сечения (t_f ≈ 1,6·t_w для двутавра и швеллера), ψ — по
- * формуле приложения Ж; уточняйте по сортаменту (ГОСТ Р 57837, ГОСТ 8240,
- * ГОСТ 30245, ГОСТ 8509) и действующей редакции СП 16.13330, ППР и КМ.
+ * Толщины стенки и полки и I_y — по сортаменту профиля (ГОСТ Р 57837-2017,
+ * заменён ГОСТ 35087-2024; СТО АСЧМ 20-93, ГОСТ 8240-97, ГОСТ 30245-2012,
+ * ГОСТ 8509-93); если толщин в сортаменте нет — оценка по площади сечения
+ * (t_f/t_w = 1,47, поправка на радиусы сопряжений 0,93). J_t — по тонкостенной
+ * формуле, ψ — по формуле приложения Ж. Расчёт оценочный: уточняйте по сортаменту
+ * и рабочей документации КМ, ППР.
  */
 
 const STEEL_E_MPA = 206_000;
@@ -80,10 +82,10 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** Толщины стенки и полки по сортаменту или оценка из площади сечения (t_f ≈ 1,6·t_w). */
+/** Толщины стенки и полки: ввод, сортамент профиля или оценка по площади (t_f/t_w = 1,47, поправка на радиусы 0,93). */
 function resolveThicknesses(profile: SteelIBeamProfile, args: SteelBeamLateralArgs): { twMm: number; tfMm: number; estimated: boolean } {
-  const givenTw = args.webThicknessMm;
-  const givenTf = args.flangeThicknessMm;
+  const givenTw = args.webThicknessMm ?? profile.webThicknessMm;
+  const givenTf = args.flangeThicknessMm ?? profile.flangeThicknessMm;
   if (givenTw !== undefined && givenTf !== undefined) {
     positive(givenTw, 'Толщина стенки t_w, мм');
     positive(givenTf, 'Толщина полки t_f, мм');
@@ -91,7 +93,8 @@ function resolveThicknesses(profile: SteelIBeamProfile, args: SteelBeamLateralAr
   }
   const hMm = profile.hMm;
   const bMm = profile.bMm;
-  const areaMm2 = profile.areaCm2 * 100;
+  // Поправка 0,93 учитывает площадь сопряжений полок со стенкой (радиусы); калибровка по 16Б1, 18Б1 и 30Б1 ГОСТ Р 57837-2017
+  const areaMm2 = profile.areaCm2 * 100 * 0.93;
 
   if (profile.family === 'tube') {
     const disc = Math.max(0, (bMm + hMm) ** 2 - 4 * areaMm2);
@@ -108,8 +111,8 @@ function resolveThicknesses(profile: SteelIBeamProfile, args: SteelBeamLateralAr
     return { twMm: tw, tfMm: tf, estimated: givenTw === undefined || givenTf === undefined };
   }
 
-  // Двутавр и швеллер: A = 2·b·t_f + (h − 2·t_f)·t_w при t_f = 1,6·t_w
-  const k = 1.6;
+  // Двутавр и швеллер: A = 2·b·t_f + (h − 2·t_f)·t_w при t_f = 1,47·t_w
+  const k = 1.47;
   const bCoef = 2 * bMm * k + hMm;
   const disc = Math.max(0, bCoef * bCoef - 8 * k * areaMm2);
   const root = (bCoef - Math.sqrt(disc)) / (4 * k);
@@ -194,7 +197,8 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
   const loadToTop = args.loadToTopFlange ?? true;
 
   const { twMm, tfMm, estimated } = resolveThicknesses(profile, args);
-  const inertiaYMm4 = Math.max(1, estimateInertiaY(profile, twMm, tfMm));
+  const sortamentIy = profile.iyCm4 !== undefined && profile.iyCm4 > 0 ? profile.iyCm4 : null;
+  const inertiaYMm4 = sortamentIy !== null ? sortamentIy * 1e4 : Math.max(1, estimateInertiaY(profile, twMm, tfMm));
   const torsionMm4 = Math.max(1e-6, estimateTorsion(profile, twMm, tfMm));
   const inertiaCm4 = inertiaYMm4 / 1e4;
   const torsionCm4 = torsionMm4 / 1e4;
@@ -219,10 +223,10 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
 
   const fmt = (v: number, d = 2) => v.toFixed(d);
   const warnings: string[] = [
-    'Расчёт оценочный: общая устойчивость балки проверена по СП 16.13330 — условие п. 8.4.4 (табл. 11) и приложение Ж (α, ψ, φ₁, φ_b). I_y и J_t оценены по толщинам, найденным из площади сечения (t_f ≈ 1,6·t_w), ψ — по формуле приложения Ж; уточните по сортаменту (ГОСТ Р 57837 / 8240 / 30245 / 8509) и рабочей документации КМ.',
+    'Общая устойчивость балки — по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж (α, ψ, φ₁, φ_b). Характеристики сечения — по сортаменту (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93); J_t — по тонкостенной формуле, уточните по рабочей документации КМ.',
   ];
   if (estimated) {
-    warnings.push(`Толщины сечения оценены по площади: t_w ≈ ${fmt(twMm, 1)} мм, t_f ≈ ${fmt(tfMm, 1)} мм — от них зависят I_y, J_t, φ_b и условие п. 8.4.4.`);
+    warnings.push(`Толщины стенки и полки в сортаменте не заданы и оценены по площади: t_w ≈ ${fmt(twMm, 1)} мм, t_f ≈ ${fmt(tfMm, 1)} мм (t_f/t_w = 1,47, поправка на радиусы сопряжений 0,93) — подставьте значения по ГОСТ 35087-2024 / ГОСТ 8240-97 / ГОСТ 30245-2012 / ГОСТ 8509-93.`);
   }
   if (checkNotRequired) {
     warnings.push(`Условие п. 8.4.4 выполнено: λ̄_b = ${fmt(lambdaBarB, 2)} ≤ λ̄_ub = ${fmt(lambdaBarLimit, 2)} — проверка по φ_b не требуется; расчёт по φ_b приведён справочно (φ_b = ${fmt(phiB, 3)}).`);
@@ -240,49 +244,49 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
       substitution: `λ̄_b = (${fmt(lMm, 0)}/${fmt(profile.bMm, 0)})·√(${fmt(args.ryMPa, 0)}/${fmt(E, 0)}) = ${fmt(lambdaBarB, 2)}; `
         + `λ̄_ub = 0,35 + 0,0032·b/t_f + (0,76 − 0,02·b/t_f)·b/h = ${fmt(lambdaBarLimit, 3)} (${loadToTop ? 'нагрузка к верхнему поясу' : 'к нижнему поясу'})`,
       result: checkNotRequired ? 'проверка по φ_b не требуется' : 'требуется расчёт по φ_b',
-      clauseRef: 'СП 16.13330 п. 8.4.4, табл. 11',
+      clauseRef: 'СП 16.13330.2017 п. 8.4.4, табл. 11',
     },
     {
       stepTitle: 'Характеристики сечения: I_y и J_t',
       formula: 'I_y — по прямоугольникам сечения (оценка); J_t = Σ(b·t³)/3; для трубы J_t = 2·A_m²·t/((h−t)+(b−t))',
       substitution: `I_y ≈ ${fmt(inertiaCm4, 1)} см⁴; J_t ≈ ${fmt(torsionCm4, 2)} см⁴ (t_w = ${fmt(twMm, 1)} мм, t_f = ${fmt(tfMm, 1)} мм${estimated ? ', оценка по A' : ''})`,
       result: `I_y = ${fmt(inertiaCm4, 1)} см⁴; J_t = ${fmt(torsionCm4, 2)} см⁴`,
-      clauseRef: 'СП 16.13330 прил. Ж',
+      clauseRef: 'СП 16.13330.2017 прил. Ж',
     },
     {
       stepTitle: 'Параметр α приложения Ж',
       formula: 'α = 1,54·(J_t / I_y)·(l_ef / h)²',
       substitution: `α = 1,54·(${fmt(torsionCm4, 2)}/${fmt(inertiaCm4, 1)})·(${fmt(lMm, 0)}/${fmt(profile.hMm, 0)})² = ${fmt(alpha, 2)}`,
       result: `${fmt(alpha, 2)}`,
-      clauseRef: 'СП 16.13330 прил. Ж',
+      clauseRef: 'СП 16.13330.2017 прил. Ж',
     },
     {
       stepTitle: 'Коэффициент ψ',
       formula: 'ψ = 2,25 + 0,07·α (α ≤ 40);  ψ = 3,6 + 0,04·α − 3,5·10⁻⁵·α² (40 < α ≤ 400)',
       substitution: `α = ${fmt(alpha, 2)} → ψ = ${fmt(psi, 3)}`,
       result: `${fmt(psi, 3)}`,
-      clauseRef: 'СП 16.13330 прил. Ж',
+      clauseRef: 'СП 16.13330.2017 прил. Ж',
     },
     {
       stepTitle: 'Коэффициент φ₁',
       formula: 'φ₁ = ψ·(I_y / I_x)·(h / l_ef)²·(E / Ry)',
       substitution: `φ₁ = ${fmt(psi, 3)}·(${fmt(inertiaCm4, 1)}/${fmt(profile.ixCm4, 0)})·(${fmt(profile.hMm, 0)}/${fmt(lMm, 0)})²·(${fmt(E, 0)}/${fmt(args.ryMPa, 0)}) = ${fmt(phi1, 3)}`,
       result: `${fmt(phi1, 3)}`,
-      clauseRef: 'СП 16.13330 прил. Ж',
+      clauseRef: 'СП 16.13330.2017 прил. Ж',
     },
     {
       stepTitle: 'Коэффициент устойчивости при изгибе φ_b',
       formula: 'φ_b = φ₁ при φ₁ ≤ 0,85;  φ_b = 0,68 + 0,21·φ₁ ≤ 1 при φ₁ > 0,85',
       substitution: `φ₁ = ${fmt(phi1, 3)} → φ_b = ${fmt(phiB, 3)}`,
       result: `φ_b = ${fmt(phiB, 3)}`,
-      clauseRef: 'СП 16.13330 прил. Ж',
+      clauseRef: 'СП 16.13330.2017 прил. Ж',
     },
     {
       stepTitle: 'Проверка общей устойчивости балки',
       formula: 'σ = M/(φ_b·W_c) ≤ Ry·γc',
       substitution: `σ = ${fmt(args.momentKNM, 2)}·10³/(${fmt(phiB, 3)}·${fmt(profile.wxCm3, 1)}) = ${fmt(stressMPa, 1)} МПа ≤ ${fmt(args.ryMPa * gammaC, 1)} МПа (без φ_b: ${fmt(stressWithoutPhiBMPa, 1)} МПа)`,
       result: checkNotRequired ? 'проверка по φ_b не требуется' : (passes ? 'общая устойчивость обеспечена' : 'общая устойчивость не обеспечена'),
-      clauseRef: 'СП 16.13330 п. 8.4, прил. Ж',
+      clauseRef: 'СП 16.13330.2017 п. 8.4, прил. Ж',
     },
   ];
 

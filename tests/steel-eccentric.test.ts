@@ -101,6 +101,8 @@ describe('СП 16.13330 · внецентренное сжатие стальн�
     expect(res.steps[7].clauseRef).toContain('табл. 32');
     expect(res.warnings.some(w => w.includes('оценочный'))).toBe(true);
     expect(res.warnings.some(w => w.includes('φ_e') && w.includes('аппроксимац'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('СП 16.13330.2017 (действующая редакция)'))).toBe(true);
+    expect(res.steps.every(s => s.clauseRef?.includes('СП 16.13330.2017'))).toBe(true);
   });
 
   it('проверяет исходные данные', () => {

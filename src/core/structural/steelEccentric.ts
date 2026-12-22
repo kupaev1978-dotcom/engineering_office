@@ -146,18 +146,18 @@ export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelE
 
   const fmt = (v: number, d = 2) => v.toFixed(d);
   const warnings: string[] = [
-    'Расчёт оценочный: устойчивость внецентренно-сжатого элемента проверена по СП 16.13330 п. 9.2.2 (формула 109) при совместном действии N и M; φ_e принят по табличной аппроксимации табл. Д.3, η — по введённому значению (табл. Д.2). Уточните по действующей редакции СП 16.13330 и рабочей документации КМ.',
+    'Расчёт оценочный: устойчивость внецентренно-сжатого элемента — по СП 16.13330.2017 (действующая редакция), п. 9.2.2 (формула 109), при совместном действии N и M; φ_e — по табл. Д.3 (двойная интерполяция по λ̄ и m_ef) в табличной аппроксимации, η — по табл. Д.2. Уточните по таблице и рабочей документации КМ.',
     `φ_e принят по аппроксимации табл. Д.3 (опорная точка λ̄ = 0,5; m_ef = 0,1 → φ_e = 0,967): φ_e = ${fmt(phiE, 3)} — уточните двойной интерполяцией по таблице в зависимости от типа сечения.`,
     'Прочность по п. 9.1.1 (N/(A_n·Ry·γc) ± M/(W_n·Ry·γc) ≤ 1), местная устойчивость стенки по п. 9.4 и устойчивость из плоскости действия момента проверяются отдельно (см. «СП 16 · Местная устойчивость» и «СП 16 · Устойчивость»).',
   ];
   if (modelAsBeam) {
-    warnings.push(`m_ef = ${fmt(reducedEccentricity, 2)} > 20 — по СП 16.13330 устойчивость в плоскости действия момента проверяют как для изгибаемых элементов (раздел 8); приведённая оценка по φ_e ориентировочная.`);
+    warnings.push(`m_ef = ${fmt(reducedEccentricity, 2)} > 20 — по СП 16.13330.2017 устойчивость в плоскости действия момента проверяют как для изгибаемых элементов (раздел 8); приведённая оценка по φ_e ориентировочная.`);
   }
   if (!passes) {
     warnings.push(`Устойчивость при сжатии с изгибом не обеспечена (использование ${fmt(utilization * 100, 0)}%): увеличьте сечение или уменьшите момент/эксцентриситет, либо раскрепите сжатый пояс.`);
   }
   if (!slendernessPasses) {
-    warnings.push(`Гибкость λ = ${fmt(slenderness, 1)} превышает предельную [λ] = ${fmt(limitSlenderness, 1)} (табл. 32 СП 16.13330: 180 − 60α, α = ${fmt(utilization, 2)}) — уменьшите расчётную длину или увеличьте радиус инерции.`);
+    warnings.push(`Гибкость λ = ${fmt(slenderness, 1)} превышает предельную [λ] = ${fmt(limitSlenderness, 1)} (табл. 32 СП 16.13330.2017: 180 − 60α, α = ${fmt(utilization, 2)}) — уменьшите расчётную длину или увеличьте радиус инерции.`);
   }
 
   const steps: CalculationStep[] = [
@@ -166,56 +166,56 @@ export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelE
       formula: 'e = M / N',
       substitution: `e = ${fmt(args.momentKNM, 2)} кН·м / ${fmt(args.axialForceKN, 1)} кН = ${fmt(eccentricityMm, 1)} мм`,
       result: `${fmt(eccentricityMm, 1)} мм`,
-      clauseRef: 'СП 16.13330 п. 9.2.2, формула (110)',
+      clauseRef: 'СП 16.13330.2017 п. 9.2.2, формула (110)',
     },
     {
       stepTitle: 'Относительный эксцентриситет',
       formula: 'm = e·A / W_c',
       substitution: `m = ${fmt(eccentricityCm, 2)} см·${fmt(args.areaCm2, 1)} см² / ${fmt(args.sectionModulusCm3, 1)} см³ = ${fmt(relativeEccentricity, 3)}`,
       result: `${fmt(relativeEccentricity, 3)}`,
-      clauseRef: 'СП 16.13330 п. 9.2.2, формула (110)',
+      clauseRef: 'СП 16.13330.2017 п. 9.2.2, формула (110)',
     },
     {
       stepTitle: 'Приведённый относительный эксцентриситет',
       formula: 'm_ef = η·m (η — по табл. Д.2)',
       substitution: `m_ef = ${fmt(eta, 2)}·${fmt(relativeEccentricity, 3)} = ${fmt(reducedEccentricity, 3)}`,
       result: `${fmt(reducedEccentricity, 3)}`,
-      clauseRef: 'СП 16.13330 п. 9.2.2, формула (110), табл. Д.2',
+      clauseRef: 'СП 16.13330.2017 п. 9.2.2, формула (110), табл. Д.2',
     },
     {
       stepTitle: 'Гибкость и условная гибкость в плоскости момента',
       formula: 'i = √(I_x / A); λ = l_ef / i; λ̄ = λ·√(Ry / E)',
       substitution: `i = √(${fmt(args.inertiaCm4, 0)}/${fmt(args.areaCm2, 1)}) = ${fmt(radiusCm, 2)} см; λ = ${fmt(args.effectiveLengthM * 100, 0)}/${fmt(radiusCm, 2)} = ${fmt(slenderness, 1)}; λ̄ = ${fmt(slenderness, 1)}·√(${fmt(args.ryMPa, 0)}/${E}) = ${fmt(reducedSlenderness, 3)}`,
       result: `λ = ${fmt(slenderness, 1)}; λ̄ = ${fmt(reducedSlenderness, 3)}`,
-      clauseRef: 'СП 16.13330 п. 9.2.2',
+      clauseRef: 'СП 16.13330.2017 п. 9.2.2',
     },
     {
       stepTitle: 'Коэффициент устойчивости φ по кривой',
       formula: `φ — по кривой «${curve}» (табл. 7 / Д.1 СП 16.13330), α = ${alpha}, β = ${beta}`,
       substitution: `λ̄ = ${fmt(reducedSlenderness, 3)} → φ = ${fmt(phi, 3)}`,
       result: `φ = ${fmt(phi, 3)}`,
-      clauseRef: 'СП 16.13330 табл. Д.1',
+      clauseRef: 'СП 16.13330.2017 табл. Д.1',
     },
     {
       stepTitle: 'Коэффициент φ_e при сжатии с изгибом',
       formula: 'φ_e — по табл. Д.3 в зависимости от λ̄ и m_ef (приближение: φ_e = φ/(1 + 0,041·m_ef·(1 + 0,5λ̄)))',
       substitution: `m_ef = ${fmt(reducedEccentricity, 3)}, λ̄ = ${fmt(reducedSlenderness, 3)} → φ_e = ${fmt(phiE, 3)}`,
       result: `φ_e = ${fmt(phiE, 3)}`,
-      clauseRef: 'СП 16.13330 табл. Д.3',
+      clauseRef: 'СП 16.13330.2017 табл. Д.3',
     },
     {
       stepTitle: 'Проверка устойчивости при совместном действии N и M',
       formula: 'N / (φ_e·A·Ry·γc) ≤ 1',
       substitution: `N_ult = ${fmt(phiE, 3)}·${fmt(args.areaCm2, 1)}·${fmt(args.ryMPa, 0)}·${fmt(gammaC, 2)}/10 = ${fmt(capacityKN, 1)} кН; ${fmt(args.axialForceKN, 1)}/${fmt(capacityKN, 1)} = ${fmt(utilization, 3)} (использование ${fmt(utilization * 100, 0)}%); σ = ${fmt(stressMPa, 1)} МПа`,
       result: passes ? 'выполняется' : 'не выполняется',
-      clauseRef: 'СП 16.13330 п. 9.2.2, формула (109)',
+      clauseRef: 'СП 16.13330.2017 п. 9.2.2, формула (109)',
     },
     {
       stepTitle: 'Предельная гибкость',
       formula: 'λ ≤ [λ] = 180 − 60α, α = N/(φ_e·A·Ry·γc)',
       substitution: `[λ] = 180 − 60·${fmt(Math.min(1, utilization), 2)} = ${fmt(limitSlenderness, 1)}; λ = ${fmt(slenderness, 1)}`,
       result: slendernessPasses ? 'выполняется' : 'не выполняется',
-      clauseRef: 'СП 16.13330 табл. 32',
+      clauseRef: 'СП 16.13330.2017 табл. 32',
     },
   ];
 
