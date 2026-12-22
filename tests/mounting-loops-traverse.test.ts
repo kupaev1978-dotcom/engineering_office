@@ -58,8 +58,8 @@ describe('Монтажные петли ЖБ изделий', () => {
     // 4 петли, все рабочие — усилие на петлю меньше
     const fourWorking = checkMountingLoop({ ...loopBase, workingLoops: 4 });
     expect(fourWorking.tensionPerLoopKN).toBeCloseTo((vertical.tensionPerLoopKN * 3) / 4, 6);
-    expect(angled.warnings.some(w => w.includes('Угол ветви более 45'))).toBe(false);
-    expect(checkMountingLoop({ ...loopBase, slingAngleDeg: 50 }).warnings.some(w => w.includes('Угол ветви более 45'))).toBe(true);
+    expect(angled.warnings.some(w => w.includes('более 45°'))).toBe(false);
+    expect(checkMountingLoop({ ...loopBase, slingAngleDeg: 50 }).warnings.some(w => w.includes('более 45°'))).toBe(true);
   });
 
   it('малый диаметр и короткая анкеровка не проходят', () => {
