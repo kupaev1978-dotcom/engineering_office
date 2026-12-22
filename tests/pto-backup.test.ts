@@ -13,6 +13,7 @@ import {
   workScheduleToCsv,
 } from '../src/core/pto/operations';
 import { bytesToBase64, sha256Hex } from '../src/infrastructure/media/imageCompression';
+import { createPprDocument } from '../src/core/pto/ppr';
 
 const stamp = '2026-12-10T00:00:00.000Z';
 const registry: ProjectRegistry = {
@@ -114,5 +115,16 @@ describe('PTO documents, field log and attachments backup', () => {
     expect(restored.fieldAttachments).toHaveLength(1);
     expect(restored.fieldAttachments[0].sha256).toBe(hash);
     expect(restored.fieldAttachments[0].dataBase64).toBe(attachment.dataBase64);
+  });
+
+  it('backs up and restores PPR documents with section text', async () => {
+    const doc = createPprDocument({ projectId: 'p-1', kind: 'general', title: 'ППР на устройство плиты' });
+    doc.sections.workers.body = 'График движения рабочих — по данным календарного графика.';
+    await database.pprDocuments.put(doc);
+    const archive = await createBackup(registry);
+    const restored = await readBackup(archive);
+    expect(restored.pprDocuments).toHaveLength(1);
+    expect(restored.pprDocuments[0].title).toBe('ППР на устройство плиты');
+    expect(restored.pprDocuments[0].sections.workers.body).toContain('График движения рабочих');
   });
 });

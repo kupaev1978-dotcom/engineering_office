@@ -96,3 +96,70 @@ export function buildKokkPrintHtml(args: {
   <div class="sign"><div>Производитель работ (прораб): ________________ / ${escHtml(kokk.masterName || '________')} /</div><div>Строительный контроль: ________________ / ${escHtml(kokk.techSupervisionName || '________')} /</div></div>
   </body></html>`;
 }
+
+/** Выгружает саму технологическую карту (ТТК) в Word: операции, допуски, звено и требования безопасности. */
+export function buildTtkCardDocx(args: { template: TtkTemplate; projectName: string }): Blob {
+  const { template, projectName } = args;
+  const blocks: DocxBlock[] = [
+    { kind: 'paragraph', text: 'ТЕХНОЛОГИЧЕСКАЯ КАРТА · СП 48.13330 / СП 70.13330', align: 'right', small: true },
+    { kind: 'title', text: `${template.code} · ${template.title}`, subtitle: `Объект: ${projectName}` },
+    { kind: 'field', label: 'Нормативное основание', value: template.normRef },
+    { kind: 'field', label: 'Область применения', value: template.scopeConditions },
+    { kind: 'field', label: 'Состав звена и инструмент', value: template.crewAndTools },
+    { kind: 'heading', text: '1. Технологические операции', level: 1 },
+    {
+      kind: 'table',
+      headers: ['№', 'Операция'],
+      colWidthsPct: [8, 92],
+      rows: template.operations.map((op, i) => [i + 1, op]),
+    },
+    { kind: 'heading', text: '2. Контроль качества (входной / операционный / приёмочный)', level: 1 },
+    {
+      kind: 'table',
+      headers: ['Стадия', 'Параметр', 'Допуск', 'Метод и объём', 'Ответственный', 'Фото'],
+      rows: template.checks.map(c => [
+        KOKK_STAGE_LABELS[c.stage],
+        c.parameter,
+        c.tolerance,
+        `${c.methodAndTool} (${c.frequency})`,
+        c.responsibleRole,
+        c.photoRequired ? 'да' : '—',
+      ]),
+    },
+    { kind: 'heading', text: '3. Требования охраны труда и техники безопасности', level: 1 },
+    ...template.safetyRules.map(rule => ({ kind: 'paragraph' as const, text: `• ${rule}` })),
+    ...((template.risksAndViolations?.length ?? 0) > 0
+      ? [
+          { kind: 'heading' as const, text: '4. Риски и типичные нарушения', level: 1 as const },
+          ...template.risksAndViolations!.map(r => ({ kind: 'paragraph' as const, text: `! ${r}` })),
+        ]
+      : []),
+    {
+      kind: 'signatures',
+      items: [
+        { role: 'Разработал', signer: '________________' },
+        { role: 'Проверил (ПТО)', signer: '________________' },
+      ],
+    },
+  ];
+  return buildDocx({ blocks, landscape: true });
+}
+
+/** Печатная форма ТТК для A4. */
+export function buildTtkCardPrintHtml(args: { template: TtkTemplate; projectName: string }): string {
+  const { template, projectName } = args;
+  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>ТТК ${escHtml(template.code)}</title>
+  <style>body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:20px}h1{font-size:16px;margin:0 0 4px}h2{font-size:13px;margin:14px 0 6px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #333;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5f9}.meta{margin-bottom:10px;line-height:1.45}@media print{@page{size:A4 landscape;margin:12mm}}</style>
+  </head><body>
+  <h1>ТЕХНОЛОГИЧЕСКАЯ КАРТА: ${escHtml(template.code)} · ${escHtml(template.title)}</h1>
+  <div class="meta"><b>Объект:</b> ${escHtml(projectName)}<br><b>Норматив:</b> ${escHtml(template.normRef)}<br><b>Область применения:</b> ${escHtml(template.scopeConditions)}<br><b>Состав звена и инструмент:</b> ${escHtml(template.crewAndTools)}</div>
+  <h2>1. Технологические операции</h2>
+  <table><thead><tr><th>№</th><th>Операция</th></tr></thead><tbody>${template.operations.map((op, i) => `<tr><td>${i + 1}</td><td>${escHtml(op)}</td></tr>`).join('')}</tbody></table>
+  <h2>2. Контроль качества</h2>
+  <table><thead><tr><th>Стадия</th><th>Параметр</th><th>Допуск</th><th>Метод и объём</th><th>Ответственный</th><th>Фото</th></tr></thead><tbody>${template.checks.map(c => `<tr><td>${escHtml(KOKK_STAGE_LABELS[c.stage])}</td><td>${escHtml(c.parameter)}</td><td>${escHtml(c.tolerance)}</td><td>${escHtml(c.methodAndTool)} (${escHtml(c.frequency)})</td><td>${escHtml(c.responsibleRole)}</td><td>${c.photoRequired ? 'да' : '—'}</td></tr>`).join('')}</tbody></table>
+  <h2>3. Охрана труда и техника безопасности</h2>
+  <ul>${template.safetyRules.map(rule => `<li>${escHtml(rule)}</li>`).join('')}</ul>
+  ${(template.risksAndViolations?.length ?? 0) > 0 ? `<h2>4. Риски и типичные нарушения</h2><ul>${template.risksAndViolations!.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>` : ''}
+  <div class="meta" style="margin-top:20px">Разработал: ________________ · Проверил (ПТО): ________________</div>
+  </body></html>`;
+}

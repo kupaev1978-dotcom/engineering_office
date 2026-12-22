@@ -69,11 +69,13 @@ import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 import { BlankFormsPanel } from './BlankFormsPanel';
 import { ObjectReadinessPanel } from './ObjectReadinessPanel';
+import { PprPanel } from './PprPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  ppr: { title: 'ППР · Проект производства работ', hint: '14 разделов, графики движения рабочих и поступления материалов по дням, ПК и ТТК', Icon: ClipboardList },
   readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
   acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
   blanks: { title: 'Бланки актов', hint: 'Пустые бланки по видам работ: заполнить в приложении или отправить на ноутбук', Icon: ClipboardList },
@@ -702,6 +704,7 @@ export function DocumentsWorkspace({
   );
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'ppr', title: 'ППР', detail: '14 разделов · графики по дням · ПК и ТТК', Icon: ClipboardList },
     { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
     { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
     { id: 'blanks', title: 'Бланки актов', detail: 'Пустые бланки по видам работ · Word / Excel', Icon: ClipboardList },
@@ -791,11 +794,41 @@ export function DocumentsWorkspace({
               onNotify={onNotify}
             />
           )}
+          {tab === 'ppr' && (
+            <PprPanel
+              projectId=""
+              projectName="Проект не выбран"
+              workItems={[]}
+              customTemplates={[]}
+              kokkList={[]}
+              batches={[]}
+              geodeticPoints={[]}
+              pourLogs={[]}
+              participants={null}
+              onNotify={onNotify}
+            />
+          )}
           {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
         </>
       ) : (
         <>
           {screenMeta && projectStrip}
+
+          {tab === 'ppr' && (
+            <PprPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              workItems={workItems}
+              customTemplates={customTtkTemplates}
+              kokkList={kokkList}
+              batches={batches}
+              geodeticPoints={geodeticPoints}
+              pourLogs={pourLogs}
+              participants={participantsTpl}
+              onNotify={onNotify}
+              onChanged={refresh}
+            />
+          )}
 
           {tab === 'readiness' && (
             <ObjectReadinessPanel

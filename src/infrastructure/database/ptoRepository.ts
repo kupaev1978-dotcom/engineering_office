@@ -5,6 +5,7 @@ import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
 import type { MaterialBatchRecord, WorkAcceptanceEntry } from '../../core/pto/workLogs';
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
+import type { PprDocumentRecord } from '../../core/pto/ppr';
 
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
@@ -185,4 +186,13 @@ export const ptoRepository = {
   saveKokkInspection: (rec: KokkInspectionRecord) => database.kokkInspections.put(rec),
 
   deleteKokkInspection: (id: string) => database.kokkInspections.delete(id),
+
+  listPprDocs: (projectId?: string) =>
+    projectId
+      ? database.pprDocuments.where('projectId').equals(projectId).toArray()
+      : database.pprDocuments.toArray(),
+
+  savePprDoc: (doc: PprDocumentRecord) => database.pprDocuments.put(doc),
+
+  deletePprDoc: (id: string) => database.pprDocuments.delete(id),
 };

@@ -16,6 +16,7 @@ import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
 import type { MaterialBatchRecord, WorkAcceptanceEntry } from '../../core/pto/workLogs';
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
+import type { PprDocumentRecord } from '../../core/pto/ppr';
 
 export interface AppMetadata {
   key: string;
@@ -67,6 +68,7 @@ export class EngineeringOfficeDatabase extends Dexie {
   drawingMarkups!: Table<DrawingOverlayMarkup, string>;
   ttkTemplates!: Table<CustomTtkTemplate, string>;
   kokkInspections!: Table<KokkInspectionRecord, string>;
+  pprDocuments!: Table<PprDocumentRecord, string>;
 
   constructor() {
     super('engineering-office-pro');
@@ -400,11 +402,46 @@ export class EngineeringOfficeDatabase extends Dexie {
       kokkInspections: 'id, projectId, elementId, templateId, inspectionDate, overallStatus, updatedAt',
     }).upgrade(async transaction => { await transaction.table('metadata').put({ key: 'schemaVersion', value: 18, updatedAt: new Date().toISOString() }); });
 
+    this.version(19).stores({
+      projects: 'id, code, name, status, updatedAt', objects: 'id, projectId, name, status, updatedAt',
+      buildings: 'id, projectId, objectId, name, updatedAt', levels: 'id, projectId, buildingId, order, updatedAt',
+      elements: 'id, projectId, buildingId, levelId, code, elementType, updatedAt', metadata: 'key, updatedAt',
+      calculations: 'id, projectId, objectId, buildingId, elementId, workspace, moduleId, status, updatedAt',
+      calculationRevisions: 'id, taskId, revision, createdAt, [taskId+revision]', normDocuments: 'id, type, designation, verification, effectiveFrom, updatedAt',
+      normProfiles: 'id, name, jurisdiction, updatedAt', geometryModels: 'id, projectId, elementId, kind, updatedAt',
+      geometryRevisions: 'id, modelId, revision, createdAt, [modelId+revision]', drawings2D: 'id, projectId, name, updatedAt',
+      drawingRevisions: 'id, drawingId, revision, createdAt, [drawingId+revision]',
+      sectionModels: 'id, projectId, name, revision, updatedAt', sectionRevisions: 'id, sectionId, revision, createdAt, [sectionId+revision]',
+      materials: 'id, category, name, isBuiltIn, updatedAt', solidModels: 'id, projectId, elementId, materialId, revision, updatedAt',
+      solidRevisions: 'id, solidId, revision, createdAt, [solidId+revision]',
+      loadCases: 'id, projectId, kind, name, updatedAt', loadActions: 'id, loadCaseId, projectId, elementId, distribution, createdAt',
+      loadCaseRevisions: 'id, loadCaseId, revision, createdAt, [loadCaseId+revision]', loadActionRevisions: 'id, loadActionId, revision, createdAt, [loadActionId+revision]',
+      loadCombinations: 'id, projectId, kind, verificationStatus, updatedAt', loadCombinationRevisions: 'id, combinationId, revision, createdAt, [combinationId+revision]',
+      structuralModels: 'id, projectId, name, updatedAt', structuralModelRevisions: 'id, modelId, revision, createdAt, [modelId+revision]',
+      structuralLoadAssignments: 'id, projectId, structuralModelId, loadCaseId, loadActionId, targetKind, targetId, updatedAt',
+      structuralLoadAssignmentRevisions: 'id, assignmentId, revision, createdAt, [assignmentId+revision]',
+      ptoWorkItems: 'id, projectId, elementId, code, updatedAt',
+      fieldInspections: 'id, projectId, elementId, kind, status, updatedAt',
+      fieldAttachments: 'id, projectId, ownerId, createdAt',
+      concretePourLogs: 'id, projectId, elementId, pourDate, updatedAt',
+      workAcceptances: 'id, projectId, workItemId, acceptedDate, createdAt',
+      materialBatches: 'id, projectId, elementId, status, deliveryDate, updatedAt',
+      geodeticMeasurements: 'id, projectId, elementId, measuredDate, updatedAt',
+      executiveActs: 'id, projectId, elementId, templateId, actDate, updatedAt',
+      projectParticipants: 'projectId, updatedAt',
+      ptoScheduleItems: 'id, projectId, workItemId, startDate, endDate, updatedAt',
+      weldingLogs: 'id, projectId, elementId, weldDate, updatedAt',
+      drawingMarkups: 'id, projectId, attachmentId, updatedAt',
+      ttkTemplates: 'id, projectId, category, code, updatedAt',
+      kokkInspections: 'id, projectId, elementId, templateId, inspectionDate, overallStatus, updatedAt',
+      pprDocuments: 'id, projectId, kind, updatedAt',
+    }).upgrade(async transaction => { await transaction.table('metadata').put({ key: 'schemaVersion', value: 19, updatedAt: new Date().toISOString() }); });
+
     this.on('populate', async transaction => {
-      await transaction.table('metadata').put({ key: 'schemaVersion', value: 18, updatedAt: new Date().toISOString() });
+      await transaction.table('metadata').put({ key: 'schemaVersion', value: 19, updatedAt: new Date().toISOString() });
     });
   }
 }
 
 export const database = new EngineeringOfficeDatabase();
-export const DATABASE_SCHEMA_VERSION = 18;
+export const DATABASE_SCHEMA_VERSION = 19;
