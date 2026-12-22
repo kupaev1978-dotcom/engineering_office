@@ -1,6 +1,7 @@
 import type { CalculationStep } from '../calculations/model';
 import { REBAR_GRADE_PARAMS, type ConcreteClassId } from '../field/rebar';
 import { CONCRETE_RB_MPA, calculateRcFlexuralRebar } from './beamBending';
+import { checkRcServiceability } from './rcServiceability';
 
 function pos(v: number, label: string) {
   if (!Number.isFinite(v) || v <= 0) throw new RangeError(`${label}: значение должно быть больше нуля.`);
@@ -103,6 +104,14 @@ export interface RcSlabResult {
   deflectionMm: number;
   deflectionLimitMm: number;
   passesDeflection: boolean;
+  /** Вторая группа: момент трещинообразования, ширина раскрытия трещин. */
+  crackingMomentKNM: number;
+  crackWidthMm: number;
+  crackLimitMm: number;
+  cracked: boolean;
+  passesCrack: boolean;
+  /** Общий вывод по II группе предельных состояний. */
+  passesServiceability: boolean;
   steps: CalculationStep[];
   warnings: string[];
 }
@@ -158,14 +167,31 @@ export function checkRcSlabTwoWay(args: {
     rebarGrade: args.rebarGrade,
   });
 
-  // Оценка прогиба с учётом длительной жёсткости бетона (B ~ 0.35 * Eb * I)
-  const ebKPa = (args.concreteClass === 'B20' ? 27500 : args.concreteClass === 'B25' ? 30000 : args.concreteClass === 'B30' ? 32500 : 25000) * 1000;
-  const iM4 = (1.0 * (args.thicknessMm / 1000) ** 3) / 12;
-  const effStiffness = 0.35 * ebKPa * iM4;
-  const qService = args.designLoadKPa / 1.2;
-  const qEff = args.supportMode === 'one-way' ? qService : qService * (ratio ** 4 / (1 + ratio ** 4));
-  const deflectionMm = ((5 * qEff * lx ** 4) / (384 * effStiffness)) * 1000;
-  const deflectionLimitMm = (lx * 1000) / 200;
+  // Вторая группа предельных состояний: кривизна по трещиноватому сечению и прогиб (СП 63.13330)
+  const qServiceKPa = args.designLoadKPa / 1.2;
+  const kxService = args.supportMode === 'one-way' || ratio > 2.0 ? 1 : ratio ** 4 / (1 + ratio ** 4);
+  const serviceMomentKNMPerM = (kxService * qServiceKPa * lx * lx) / 8;
+  // Шаг арматуры по ширине 1 м: по требуемой площади подбираем стержни из сортамента
+  const barDiameterMm = rcX.adoptedAreaMm2 > 1600 ? 16 : rcX.adoptedAreaMm2 > 900 ? 14 : 12;
+  const barAreaMm2 = (Math.PI * barDiameterMm ** 2) / 4;
+  const barStepMm = Math.max(100, Math.min(300, Math.round((barAreaMm2 * 1000) / Math.max(1, rcX.adoptedAreaMm2) / 10) * 10));
+  const providedAreaMm2 = (barAreaMm2 * 1000) / barStepMm;
+  const service = checkRcServiceability({
+    concreteClass: args.concreteClass,
+    serviceMomentKNM: serviceMomentKNMPerM,
+    widthMm: 1000,
+    heightMm: args.thicknessMm,
+    coverMm: args.coverMm,
+    providedAreaMm2,
+    barDiameterMm,
+    spanM: lx,
+    scheme: 'uniform-simple',
+    deflectionLimitDenom: 200,
+    crackLimitMm: 0.3,
+  });
+
+  const deflectionMm = service.deflectionMm;
+  const deflectionLimitMm = service.deflectionLimitMm;
 
   return {
     mxKNMPerM,
@@ -174,7 +200,13 @@ export function checkRcSlabTwoWay(args: {
     asyMm2PerM: rcY.adoptedAreaMm2,
     deflectionMm,
     deflectionLimitMm,
-    passesDeflection: deflectionMm <= deflectionLimitMm,
+    passesDeflection: service.deflectionPasses,
+    crackingMomentKNM: service.crackingMomentKNM,
+    crackWidthMm: service.crackWidthMm,
+    crackLimitMm: service.crackLimitMm,
+    cracked: service.cracked,
+    passesCrack: service.crackPasses,
+    passesServiceability: service.passes,
     steps: [
       {
         stepTitle: 'Изгибающие моменты на 1 м полосы',
@@ -190,13 +222,15 @@ export function checkRcSlabTwoWay(args: {
         clauseRef: 'СП 63.13330 п. 8.1.8',
       },
       {
-        stepTitle: 'Оценочный прогиб плиты',
-        formula: 'f ≈ 5·q_ser·lx⁴ / (384 · 0.35·Eb·I)',
-        result: `${deflectionMm.toFixed(2)} мм (допуск ${deflectionLimitMm.toFixed(1)} мм)`,
-        clauseRef: 'СП 63.13330 п. 8.2.21',
+        stepTitle: 'Принятое армирование плиты (1 п.м.)',
+        formula: 'A_s = A_стержня·1000/s',
+        substitution: `Ø${barDiameterMm} мм с шагом ${barStepMm} мм → A_s = ${providedAreaMm2.toFixed(0)} мм²/м`,
+        result: `Ø${barDiameterMm} шаг ${barStepMm} мм`,
+        clauseRef: 'СП 63.13330 п. 10.3',
       },
+      ...service.steps,
     ],
-    warnings: [...rcX.warnings, 'Прогиб оценён приближённо с коэффициентом снижения жёсткости 0.35 (требует уточнения по кривизне для точного шага арматуры).'],
+    warnings: [...rcX.warnings, ...service.warnings],
   };
 }
 

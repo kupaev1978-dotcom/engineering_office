@@ -725,7 +725,13 @@ export function DesignerChecksWorkspace({
       results = [
         { key: 'Asx', label: 'Арматура по lx', value: computed.res.asxMm2PerM, unitId: 'mm2', precision: 0 },
         { key: 'Asy', label: 'Арматура по ly', value: computed.res.asyMm2PerM, unitId: 'mm2', precision: 0 },
-        { key: 'defl', label: 'Оценочный прогиб', value: computed.res.deflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'Mcrc', label: 'Момент трещинообразования M_crc', value: computed.res.crackingMomentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'acrc', label: 'Ширина раскрытия трещин a_crc', value: computed.res.crackWidthMm, unitId: 'mm', precision: 3 },
+        { key: 'acrcLimit', label: 'Предельная ширина раскрытия', value: computed.res.crackLimitMm, unitId: 'mm', precision: 2 },
+        { key: 'defl', label: 'Прогиб по кривизне', value: computed.res.deflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'deflLimit', label: 'Предельный прогиб L/200', value: computed.res.deflectionLimitMm, unitId: 'mm', precision: 1 },
+        { key: 'crackPass', label: 'Трещины в норме', value: computed.res.passesCrack },
+        { key: 'passes', label: 'II группа предельных состояний', value: computed.res.passesServiceability },
       ];
     } else if (computed.kind === 'rc-column') {
       title = `СП 63 ЖБ колонна ${colB}×${colH} (N=${colN} кН)`;
@@ -1547,6 +1553,7 @@ export function DesignerChecksWorkspace({
       )}
 
       {mod === 'rc-slab' && (
+        <>
         <div className="form-grid">
           <label>Пролёт lx, м<input inputMode="decimal" value={lx} onChange={e => setLx(e.target.value)} /></label>
           <label>Пролёт ly, м<input inputMode="decimal" value={ly} onChange={e => setLy(e.target.value)} /></label>
@@ -1557,6 +1564,35 @@ export function DesignerChecksWorkspace({
           <label>Класс бетона<select value={sConc} onChange={e => setSConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
           <label>Арматура<select value={sGrade} onChange={e => setSGrade(e.target.value as 'A400' | 'A500C')}><option value="A500C">А500С</option><option value="A400">А400</option></select></label>
         </div>
+        {computed.ok && computed.kind === 'rc-slab' && (
+          <div className="metric-grid" style={{ marginTop: 12 }}>
+            <div className="metric-card">
+              <span>Момент трещинообразования</span>
+              <b>{fmt(computed.res.crackingMomentKNM, 2)} кН·м/м</b>
+              <small>{computed.res.cracked ? 'сечение с трещинами' : 'трещины не образуются'}</small>
+            </div>
+            <div className="metric-card">
+              <span>Ширина раскрытия трещин</span>
+              <b>{fmt(computed.res.crackWidthMm, 3)} мм</b>
+              <small className={`status-pill ${computed.res.passesCrack ? 'verified' : 'warning'}`}>
+                {computed.res.passesCrack ? '≤' : '>'} a_crc,ult = {fmt(computed.res.crackLimitMm, 2)} мм
+              </small>
+            </div>
+            <div className="metric-card">
+              <span>Прогиб по кривизне</span>
+              <b>{fmt(computed.res.deflectionMm, 1)} мм</b>
+              <small className={`status-pill ${computed.res.passesDeflection ? 'verified' : 'warning'}`}>
+                {computed.res.passesDeflection ? '≤' : '>'} [f] = {fmt(computed.res.deflectionLimitMm, 1)} мм
+              </small>
+            </div>
+            <div className="metric-card">
+              <span>II группа предельных состояний</span>
+              <b>{computed.res.passesServiceability ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+              <small>по СП 63.13330 п. 8.2.15–8.2.31</small>
+            </div>
+          </div>
+        )}
+        </>
       )}
 
       {mod === 'rc-column' && (

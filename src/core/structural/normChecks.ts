@@ -60,7 +60,7 @@ export interface FootingBearingResult {
   steps: CalculationStep[];
 }
 
-const CONCRETE_EB_MPA: Record<ConcreteClassId, number> = {
+export const CONCRETE_EB_MPA: Record<ConcreteClassId, number> = {
   B15: 24000,
   B20: 27500,
   B25: 30000,
@@ -69,7 +69,7 @@ const CONCRETE_EB_MPA: Record<ConcreteClassId, number> = {
   B40: 36000,
 };
 
-const CONCRETE_RBT_SER_MPA: Record<ConcreteClassId, number> = {
+export const CONCRETE_RBT_SER_MPA: Record<ConcreteClassId, number> = {
   B15: 1.10,
   B20: 1.35,
   B25: 1.55,

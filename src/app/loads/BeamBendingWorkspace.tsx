@@ -19,6 +19,11 @@ import {
   type SteelProfileFamily,
 } from '../../core/structural/beamBending';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
+import {
+  RC_DEFLECTION_SCHEME_LABELS,
+  checkRcServiceability,
+  type RcDeflectionScheme,
+} from '../../core/structural/rcServiceability';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
 import { sectionRepository } from '../../infrastructure/database/sectionRepository';
@@ -149,7 +154,24 @@ export function BeamBendingWorkspace({
         concreteClass: rcConcrete,
         rebarGrade: rcGrade,
       });
-      return { ok: true as const, beam, catalogChecks, rc };
+      // II группа предельных состояний: кривизна по трещиноватому сечению, прогиб и трещины
+      const serviceScheme: RcDeflectionScheme = supportKind === 'cantilever'
+        ? (pointLoads.length > 0 ? 'cantilever-end' : 'cantilever-uniform')
+        : (pointLoads.length > 0 && q <= 0 ? 'point-mid' : 'uniform-simple');
+      const rcBarDiameterMm = rc.suggestions.length > 0 ? rc.suggestions[0].diameterMm : 16;
+      const serviceability = checkRcServiceability({
+        concreteClass: rcConcrete,
+        serviceMomentKNM: beam.maxAbsMomentKNM / 1.2,
+        widthMm: parseNum(rcWidthMm),
+        heightMm: parseNum(rcHeightMm),
+        coverMm: parseNum(rcCoverMm),
+        providedAreaMm2: rc.adoptedAreaMm2,
+        barDiameterMm: rcBarDiameterMm,
+        spanM: L,
+        scheme: serviceScheme,
+        deflectionLimitDenom: 200,
+      });
+      return { ok: true as const, beam, catalogChecks, rc, serviceability };
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте параметры балки.' };
     }
@@ -185,24 +207,31 @@ export function BeamBendingWorkspace({
         { key: 'maxDefl', label: 'Макс. прогиб |w|max', value: b.maxAbsDeflectionMm, unitId: 'mm', precision: 2 },
         { key: 'stress', label: 'Макс. нормальное напряжение', value: b.maxStressMPa, unitId: 'MPa', precision: 2 },
         { key: 'rcAs', label: 'Требуемая арматура ЖБ (для Mmax)', value: analysis.rc.adoptedAreaMm2, unitId: 'mm2', precision: 0 },
+        { key: 'crc', label: 'Момент трещинообразования M_crc', value: analysis.serviceability.crackingMomentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'acrc', label: 'Ширина раскрытия трещин a_crc', value: analysis.serviceability.crackWidthMm, unitId: 'mm', precision: 3 },
+        { key: 'rcDefl', label: 'Прогиб по кривизне ЖБ', value: analysis.serviceability.deflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'rcDeflPass', label: 'II группа (прогиб и трещины)', value: analysis.serviceability.passes },
       ],
-      steps: buildBeamBendingSteps({
-        beam: b,
-        uniformLoadKNM: parseNum(uniformLoad),
-        pointLoads,
-        elasticModulusMPa: sectionParams.eMPa,
-        inertiaCm4: sectionParams.inertiaM4 * 1e8,
-        sectionModulusCm3: sectionParams.wxM3 * 1e6,
-        ryMPa: parseNum(steelRyMPa),
-        rc: analysis.rc,
-        rcSection: {
-          widthMm: parseNum(rcWidthMm),
-          heightMm: parseNum(rcHeightMm),
-          coverMm: parseNum(rcCoverMm),
-        },
-        rebarGrade: rcGrade,
-      }),
-      warnings: [...b.warnings, ...analysis.rc.warnings],
+      steps: [
+        ...buildBeamBendingSteps({
+          beam: b,
+          uniformLoadKNM: parseNum(uniformLoad),
+          pointLoads,
+          elasticModulusMPa: sectionParams.eMPa,
+          inertiaCm4: sectionParams.inertiaM4 * 1e8,
+          sectionModulusCm3: sectionParams.wxM3 * 1e6,
+          ryMPa: parseNum(steelRyMPa),
+          rc: analysis.rc,
+          rcSection: {
+            widthMm: parseNum(rcWidthMm),
+            heightMm: parseNum(rcHeightMm),
+            coverMm: parseNum(rcCoverMm),
+          },
+          rebarGrade: rcGrade,
+        }),
+        ...analysis.serviceability.steps,
+      ],
+      warnings: [...b.warnings, ...analysis.rc.warnings, ...analysis.serviceability.warnings],
     });
   };
 
@@ -422,10 +451,36 @@ export function BeamBendingWorkspace({
           <div className="metric-grid" style={{ marginTop: 12 }}>
             <div className="metric-card"><span>Требуемая As (с учётом min)</span><b>{fmt(analysis.rc.adoptedAreaMm2, 0)} мм²</b><small>Расч.: {fmt(analysis.rc.requiredAreaMm2, 0)} · min: {fmt(analysis.rc.minAreaMm2, 0)} мм²</small></div>
             <div className="metric-card"><span>Относит. сжатая зона ξ</span><b>{fmt(analysis.rc.xi, 3)}</b><small>Предел ξR = {fmt(analysis.rc.xiR, 3)}</small></div>
-            <div className="metric-card" style={{ gridColumn: 'span 2' }}>
+            <div className="metric-card">
               <span>Варианты армирования</span>
               <b>{analysis.rc.suggestions.slice(0, 3).map(s => `${s.count}Ø${s.diameterMm}`).join(' · ') || 'Увеличьте сечение'}</b>
               <small>{analysis.rc.suggestions.slice(0, 3).map(s => `${fmt(s.areaMm2, 0)} мм²`).join(' · ')}</small>
+            </div>
+          </div>
+
+          <h4 style={{ marginTop: 18 }}>Вторая группа предельных состояний (СП 63.13330 п. 8.2.15–8.2.31)</h4>
+          <div className="metric-grid" style={{ marginTop: 8 }}>
+            <div className="metric-card">
+              <span>Момент трещинообразования M_crc</span>
+              <b>{fmt(analysis.serviceability.crackingMomentKNM, 2)} кН·м</b>
+              <small>M_ser = {fmt(analysis.beam.maxAbsMomentKNM / 1.2, 2)} кН·м · {analysis.serviceability.cracked ? 'сечение с трещинами' : 'трещины не образуются'}</small>
+            </div>
+            <div className="metric-card">
+              <span>Ширина раскрытия трещин a_crc</span>
+              <b>{fmt(analysis.serviceability.crackWidthMm, 3)} мм</b>
+              <small className={`status-pill ${analysis.serviceability.crackPasses ? 'verified' : 'warning'}`}>
+                {analysis.serviceability.crackPasses ? '≤' : '>'} {fmt(analysis.serviceability.crackLimitMm, 2)} мм
+              </small>
+            </div>
+            <div className="metric-card">
+              <span>Прогиб по кривизне</span>
+              <b>{fmt(analysis.serviceability.deflectionMm, 1)} мм</b>
+              <small>σ_s = {fmt(analysis.serviceability.stressMPa, 0)} МПа · ψ_s = {fmt(analysis.serviceability.psiS, 2)} · {RC_DEFLECTION_SCHEME_LABELS[supportKind === 'cantilever' ? (pointLoads.length > 0 ? 'cantilever-end' : 'cantilever-uniform') : (pointLoads.length > 0 && parseNum(uniformLoad) <= 0 ? 'point-mid' : 'uniform-simple')]}</small>
+            </div>
+            <div className="metric-card">
+              <span>II группа предельных состояний</span>
+              <b>{analysis.serviceability.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+              <small>{analysis.serviceability.deflectionPasses ? 'прогиб в норме' : 'прогиб превышает предел'} · {analysis.serviceability.crackPasses ? 'трещины в норме' : 'трещины сверх предела'}</small>
             </div>
           </div>
 
