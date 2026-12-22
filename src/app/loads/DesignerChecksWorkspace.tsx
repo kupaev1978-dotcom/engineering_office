@@ -296,6 +296,11 @@ export function DesignerChecksWorkspace({
   const [cbRy, setCbRy] = useState('240'), [cbGammaC, setCbGammaC] = useState('1');
   const [cbDefl, setCbDefl] = useState('200');
   const [cbKf, setCbKf] = useState('10'), [cbRwf, setCbRwf] = useState('180');
+  const [cbSelfWeight, setCbSelfWeight] = useState(true);
+  const [cbTw, setCbTw] = useState(''), [cbTf, setCbTf] = useState('');
+  const [cbBracing, setCbBracing] = useState('');
+  const [cbTopFlange, setCbTopFlange] = useState(true);
+  const [cbEcc, setCbEcc] = useState('0');
 
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
@@ -599,6 +604,12 @@ export function DesignerChecksWorkspace({
             ryMPa: parseNum(cbRy),
             gammaC: parseNum(cbGammaC || '1'),
             deflectionLimitDenom: parseNum(cbDefl || '200'),
+            includeSelfWeight: cbSelfWeight,
+            webThicknessMm: cbTw.trim() ? parseNum(cbTw) : undefined,
+            flangeThicknessMm: cbTf.trim() ? parseNum(cbTf) : undefined,
+            bracingSpacingM: cbBracing.trim() ? parseNum(cbBracing) : null,
+            loadToTopFlange: cbTopFlange,
+            loadEccentricityMm: parseNum(cbEcc || '0'),
             weldLegMm: parseNum(cbKf),
             rwfMPa: parseNum(cbRwf),
           }),
@@ -688,6 +699,7 @@ export function DesignerChecksWorkspace({
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
     slKind, slH, slTw, slBf, slTf, slRy, slLambda, slWeld, slLocalStress, slSpacing,
     cbKind, cbProfile, cbL, cbP, cbQ, cbRy, cbGammaC, cbDefl, cbKf, cbRwf,
+    cbSelfWeight, cbTw, cbTf, cbBracing, cbTopFlange, cbEcc,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
@@ -871,10 +883,16 @@ export function DesignerChecksWorkspace({
       results = [
         { key: 'M', label: 'Момент в опорном сечении M', value: computed.res.momentKNM, unitId: 'kN_m', precision: 2 },
         { key: 'Q', label: 'Поперечная сила Q', value: computed.res.shearKN, unitId: 'kN', precision: 2 },
+        { key: 'selfWeight', label: 'Собственный вес профиля q_св', value: computed.res.selfWeightKNM, unitId: 'kN/m', precision: 3 },
         { key: 'sigma', label: 'Нормальное напряжение σ', value: computed.res.bendingStressMPa, unitId: 'MPa', precision: 1 },
-        { key: 'tau', label: 'Касательное напряжение τ', value: computed.res.shearStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'tau', label: 'Касательное напряжение τ (срез + кручение)', value: computed.res.shearTotalMPa, unitId: 'MPa', precision: 1 },
+        { key: 'torsion', label: 'Напряжение от кручения τ_кр', value: computed.res.torsionStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'f', label: 'Прогиб конца консоли f', value: computed.res.deflectionMm, unitId: 'mm', precision: 1 },
         { key: 'fLim', label: 'Предельный прогиб [f]', value: computed.res.deflectionLimitMm, unitId: 'mm', precision: 1 },
+        { key: 'lateral', label: 'Общая устойчивость λ̄_b / λ̄_ub', value: `${computed.res.lateralSlenderness.toFixed(2)} / ${computed.res.lateralLimit.toFixed(2)}` },
+        { key: 'lateralPass', label: 'Общая устойчивость обеспечена', value: computed.res.lateralPasses },
+        { key: 'web', label: 'Местная устойчивость стенки и полки', value: computed.res.webPasses && computed.res.flangePasses },
+        { key: 'tw', label: 'Толщины сечения t_w / t_f, мм', value: `${computed.res.webThicknessMm} / ${computed.res.flangeThicknessMm}${computed.res.thicknessEstimated ? ' (оценка)' : ''}` },
         { key: 'weld', label: 'Напряжение в шве τ_w', value: computed.res.weldStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'util', label: 'Использование по худшему условию', value: computed.res.utilization, precision: 3 },
         { key: 'passes', label: 'Консоль проходит', value: computed.res.passes },
@@ -2210,6 +2228,16 @@ export function DesignerChecksWorkspace({
             <label>Предельный прогиб L/n<input inputMode="numeric" value={cbDefl} onChange={e => setCbDefl(e.target.value)} /></label>
             <label>Катет сварного шва k_f, мм<input inputMode="decimal" value={cbKf} onChange={e => setCbKf(e.target.value)} /></label>
             <label>R_wf шва, МПа<input inputMode="decimal" value={cbRwf} onChange={e => setCbRwf(e.target.value)} /></label>
+            <label>Толщина стенки t_w по сортаменту, мм<input inputMode="decimal" value={cbTw} onChange={e => setCbTw(e.target.value)} placeholder="оценка по A" /></label>
+            <label>Толщина полки t_f по сортаменту, мм<input inputMode="decimal" value={cbTf} onChange={e => setCbTf(e.target.value)} placeholder="оценка 1,6·t_w" /></label>
+            <label>Раскрепление сжатого пояса l_ef, м<input inputMode="decimal" value={cbBracing} onChange={e => setCbBracing(e.target.value)} placeholder="весь вылет" /></label>
+            <label>Эксцентриситет нагрузки от центра изгиба e, мм<input inputMode="decimal" value={cbEcc} onChange={e => setCbEcc(e.target.value)} placeholder="0 для двутавра/трубы" /></label>
+            <label className="checkbox-inline">
+              <input type="checkbox" checked={cbSelfWeight} onChange={e => setCbSelfWeight(e.target.checked)} /> Учитывать собственный вес профиля
+            </label>
+            <label className="checkbox-inline">
+              <input type="checkbox" checked={cbTopFlange} onChange={e => setCbTopFlange(e.target.checked)} /> Нагрузка приложена к верхнему поясу
+            </label>
           </div>
           {computed.ok && computed.kind === 'steel-corbel' && (
             <>
@@ -2265,9 +2293,35 @@ export function DesignerChecksWorkspace({
                   <small>Q = {fmt(computed.res.shearKN, 2)} кН в опорном сечении</small>
                 </div>
                 <div className="metric-card">
-                  <span>Нормальное и касательное напряжение</span>
-                  <b>{fmt(computed.res.bendingStressMPa, 1)} / {fmt(computed.res.shearStressMPa, 1)} МПа</b>
-                  <small>σ ≤ Ry·γc = {fmt(parseNum(cbRy) * (parseNum(cbGammaC) || 1), 0)} МПа · τ ≤ 0,58·Ry</small>
+                  <span>Нормальное напряжение в опорном сечении</span>
+                  <b>{fmt(computed.res.bendingStressMPa, 1)} МПа</b>
+                  <small>σ ≤ Ry·γc = {fmt(parseNum(cbRy) * (parseNum(cbGammaC) || 1), 0)} МПа · M = {fmt(computed.res.momentKNM, 2)} кН·м</small>
+                </div>
+                <div className="metric-card">
+                  <span>Собственный вес и полная нагрузка</span>
+                  <b>q = {fmt(computed.res.uniformTotalKNM, 2)} кН/м</b>
+                  <small>q_св = {fmt(computed.res.selfWeightKNM, 3)} кН/м · {fmt(computed.res.profile.massKgPerM, 1)} кг/м</small>
+                </div>
+                <div className="metric-card">
+                  <span>Срез и кручение</span>
+                  <b>{fmt(computed.res.shearTotalMPa, 1)} МПа</b>
+                  <small>срез {fmt(computed.res.shearStressMPa, 1)} + кручение {fmt(computed.res.torsionStressMPa, 1)} МПа · M_t = {fmt(computed.res.torsionMomentKNM, 3)} кН·м</small>
+                </div>
+                <div className="metric-card">
+                  <span>Общая устойчивость (п. 8.4.4)</span>
+                  <b>λ̄_b = {fmt(computed.res.lateralSlenderness, 2)}</b>
+                  <small className={`status-pill ${computed.res.lateralPasses ? 'verified' : 'warning'}`}>
+                    {computed.res.lateralPasses ? '≤' : '>'} λ̄_ub = {fmt(computed.res.lateralLimit, 2)}
+                  </small>
+                </div>
+                <div className="metric-card">
+                  <span>Местная устойчивость стенки и полки</span>
+                  <b>λ̄_w = {fmt(computed.res.webSlenderness, 2)} · b_ef/t_f = {fmt(computed.res.flangeSlenderness, 1)}</b>
+                  <small className={`status-pill ${computed.res.webPasses && computed.res.flangePasses ? 'verified' : 'warning'}`}>
+                    {computed.res.webPasses && computed.res.flangePasses
+                      ? `обеспечена (пределы ${fmt(computed.res.webLimit, 1)} / ${fmt(computed.res.flangeLimit, 1)})`
+                      : 'не обеспечена'}
+                  </small>
                 </div>
                 <div className="metric-card">
                   <span>Прогиб конца консоли</span>
