@@ -20,6 +20,9 @@ import { readZip, utf8 } from '../src/infrastructure/backup/zip';
 
 const ts = '2026-12-10T00:00:00.000Z';
 
+/** Текст так, как он оказывается в XML документа Word (спецсимволы экранируются). */
+const xmlText = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
 function task(over: Partial<WorkScheduleTask>): WorkScheduleTask {
   return {
     id: 't1',
@@ -256,7 +259,7 @@ describe('ППР по СП 48.13330: разделы, графики по дня�
     expect(xml).toContain('ТЕХНОЛОГИЧЕСКАЯ КАРТА');
     expect(xml).toContain(tpl.title);
     expect(xml).toContain(tpl.operations[0]);
-    expect(xml).toContain(tpl.safetyRules[0]);
+    expect(xml).toContain(xmlText(tpl.safetyRules[0]));
 
     const html = buildTtkCardPrintHtml({ template: tpl, projectName: 'ЖК Север' });
     expect(html).toContain('ТЕХНОЛОГИЧЕСКАЯ КАРТА');
