@@ -65,6 +65,7 @@ import {
   type SteelLocalMemberKind,
   type SteelWeldSeamType,
 } from '../../core/structural/steelLocalStability';
+import { checkSteelEccentricCompression } from '../../core/structural/steelEccentric';
 import {
   MASONRY_ANCHOR_KINDS,
   MASONRY_ANCHOR_STEELS,
@@ -130,6 +131,7 @@ type DesignerModule =
   | 'rc-shear-crack'
   | 'punching-shear'
   | 'steel-buckling'
+  | 'steel-eccentric'
   | 'steel-local'
   | 'steel-corbel'
   | 'footing-bearing'
@@ -277,6 +279,12 @@ export function DesignerChecksWorkspace({
 
   const [nsbN, setNsbN] = useState('850'), [nsbLef, setNsbLef] = useState('4.2'), [nsbA, setNsbA] = useState('79.6');
   const [nsbImin, setNsbImin] = useState('2920'), [nsbRy, setNsbRy] = useState('240'), [nsbCurve, setNsbCurve] = useState<SteelBucklingCurve>('b');
+  // Внецентренное сжатие стальной колонны (СП 16.13330, п. 9.2.2, формула 109)
+  const [seProfile, setSeProfile] = useState('25K1');
+  const [seN, setSeN] = useState('850'), [seM, setSeM] = useState('90'), [seLef, setSeLef] = useState('4.2');
+  const [seRy, setSeRy] = useState('240'), [seGammaC, setSeGammaC] = useState('1');
+  const [seEta, setSeEta] = useState('1');
+  const [seCurve, setSeCurve] = useState<SteelBucklingCurve>('b');
 
   // Местная устойчивость стенки и пояса двутавра (СП 16, п. 8.5.1 / 8.5.9)
   const [slKind, setSlKind] = useState<SteelLocalMemberKind>('beam');
@@ -577,6 +585,24 @@ export function DesignerChecksWorkspace({
       if (mod === 'steel-buckling') {
         return { ok: true as const, kind: 'steel-buckling' as const, res: checkSteelColumnBuckling({ axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA), inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve }) };
       }
+      if (mod === 'steel-eccentric') {
+        const profile = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === seProfile) ?? ALL_STEEL_PROFILES_CATALOG[0];
+        return {
+          ok: true as const, kind: 'steel-eccentric' as const,
+          res: checkSteelEccentricCompression({
+            axialForceKN: parseNum(seN),
+            momentKNM: parseNum(seM),
+            effectiveLengthM: parseNum(seLef),
+            areaCm2: profile.areaCm2,
+            inertiaCm4: profile.ixCm4,
+            sectionModulusCm3: profile.wxCm3,
+            ryMPa: parseNum(seRy),
+            gammaC: parseNum(seGammaC || '1'),
+            shapeFactor: parseNum(seEta || '1'),
+            curve: seCurve,
+          }),
+        };
+      }
       if (mod === 'steel-local') {
         return {
           ok: true as const, kind: 'steel-local' as const,
@@ -697,6 +723,7 @@ export function DesignerChecksWorkspace({
     nscQ, nscM, nscB, nscH, nscCov, nscClass, nscStirDia, nscStirLegs, nscStirStep, nscMainAs, nscMainDia, nscCrackLim,
     npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
+    seProfile, seN, seM, seLef, seRy, seGammaC, seEta, seCurve,
     slKind, slH, slTw, slBf, slTf, slRy, slLambda, slWeld, slLocalStress, slSpacing,
     cbKind, cbProfile, cbL, cbP, cbQ, cbRy, cbGammaC, cbDefl, cbKf, cbRwf,
     cbSelfWeight, cbTw, cbTf, cbBracing, cbTopFlange, cbEcc,
@@ -872,6 +899,22 @@ export function DesignerChecksWorkspace({
         { key: 'phi', label: 'Коэффициент устойчивости φ', value: computed.res.phi, precision: 3 },
         { key: 'sigma', label: 'Напряжение σ', value: computed.res.actualStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'steel-eccentric') {
+      const seProf = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === seProfile) ?? ALL_STEEL_PROFILES_CATALOG[0];
+      title = `СП 16 Внецентренное сжатие ${seProf.name} (N=${seN} кН, M=${seM} кН·м, l_ef=${seLef} м)`;
+      results = [
+        { key: 'e', label: 'Эксцентриситет e = M/N', value: computed.res.eccentricityMm, unitId: 'mm', precision: 1 },
+        { key: 'm', label: 'Относительный эксцентриситет m', value: computed.res.relativeEccentricity, precision: 3 },
+        { key: 'mef', label: 'Приведённый эксцентриситет m_ef', value: computed.res.reducedEccentricity, precision: 3 },
+        { key: 'lambda', label: 'Гибкость λ в плоскости момента', value: computed.res.slenderness, precision: 1 },
+        { key: 'phi', label: 'Коэффициент устойчивости φ', value: computed.res.phi, precision: 3 },
+        { key: 'phiE', label: 'Коэффициент устойчивости при сжатии с изгибом φ_e', value: computed.res.phiE, precision: 3 },
+        { key: 'Nult', label: 'Несущая способность N_ult = φ_e·A·Ry·γc', value: computed.res.capacityKN, unitId: 'kN', precision: 1 },
+        { key: 'util', label: 'Использование', value: computed.res.utilization, precision: 3 },
+        { key: 'slend', label: 'Предельная гибкость [λ] (табл. 32)', value: `${computed.res.slenderness.toFixed(1)} ≤ ${computed.res.limitSlenderness.toFixed(1)}` },
+        { key: 'slendPass', label: 'Предельная гибкость обеспечена', value: computed.res.slendernessPasses },
+        { key: 'passes', label: 'Устойчивость при сжатии с изгибом обеспечена', value: computed.res.passes },
       ];
     } else if (computed.kind === 'steel-local') {
       title = `СП 16 Местная устойчивость двутавра h=${slH}×${slBf} мм (t_w=${slTw}, t_f=${slTf})`;
@@ -1475,6 +1518,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => setMod('rc-shear-crack')}>СП 63 · Срез и трещины</button>
         <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
         <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
+        <button className={`field-tab-btn ${mod === 'steel-eccentric' ? 'active' : ''}`} onClick={() => setMod('steel-eccentric')}>СП 16 · Внецентренное сжатие</button>
         <button className={`field-tab-btn ${mod === 'steel-local' ? 'active' : ''}`} onClick={() => setMod('steel-local')}>СП 16 · Местная устойчивость</button>
         <button className={`field-tab-btn ${mod === 'steel-corbel' ? 'active' : ''}`} onClick={() => setMod('steel-corbel')}>СП 16 · Консоль и кронштейн</button>
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
@@ -2170,6 +2214,62 @@ export function DesignerChecksWorkspace({
           <label>Кривая устойчивости<select value={nsbCurve} onChange={e => setNsbCurve(e.target.value as SteelBucklingCurve)}><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></label>
         </div>
       )}
+
+      {mod === 'steel-eccentric' && (() => {
+        const sel = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === seProfile) ?? ALL_STEEL_PROFILES_CATALOG[0];
+        return (
+          <>
+            <div className="form-grid">
+              <label className="form-wide">Профиль из сортамента
+                <select value={seProfile} onChange={e => setSeProfile(e.target.value)}>
+                  {ALL_STEEL_PROFILES_CATALOG.map(p => (
+                    <option key={p.id} value={p.id}>{p.name} (A={p.areaCm2} см², I_x={p.ixCm4} см⁴, W_x={p.wxCm3} см³)</option>
+                  ))}
+                </select>
+              </label>
+              <label>Продольная сила N, кН<input inputMode="decimal" value={seN} onChange={e => setSeN(e.target.value)} /></label>
+              <label>Изгибающий момент M, кН·м<input inputMode="decimal" value={seM} onChange={e => setSeM(e.target.value)} /></label>
+              <label>Расчётная длина l_ef, м<input inputMode="decimal" value={seLef} onChange={e => setSeLef(e.target.value)} /></label>
+              <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={seRy} onChange={e => setSeRy(e.target.value)} /></label>
+              <label>Коэффициент условий работы γc<input inputMode="decimal" value={seGammaC} onChange={e => setSeGammaC(e.target.value)} /></label>
+              <label>Коэффициент влияния формы сечения η (табл. Д.2)<input inputMode="decimal" value={seEta} onChange={e => setSeEta(e.target.value)} /></label>
+              <label>Кривая устойчивости<select value={seCurve} onChange={e => setSeCurve(e.target.value as SteelBucklingCurve)}><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></label>
+            </div>
+            <p className="muted-copy" style={{ marginTop: 8 }}>
+              Характеристики профиля {sel.name}: A = {sel.areaCm2} см², I_x = {sel.ixCm4} см⁴, W_x = {sel.wxCm3} см³. Проверка выполняется по п. 9.2.2 СП 16.13330 с φ_e по табл. Д.3; при m_ef &gt; 20 устойчивость проверяют как для изгибаемого элемента. Устойчивость из плоскости момента и местная устойчивость стенки — в соседних вкладках.
+            </p>
+            {computed.ok && computed.kind === 'steel-eccentric' && (
+              <>
+                <div className="metric-grid" style={{ marginTop: 12 }}>
+                  <div className="metric-card">
+                    <span>Эксцентриситет e = M/N</span>
+                    <b>{fmt(computed.res.eccentricityMm, 1)} мм</b>
+                    <small>m = {fmt(computed.res.relativeEccentricity, 3)} · m_ef = {fmt(computed.res.reducedEccentricity, 3)}</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Устойчивость при сжатии с изгибом</span>
+                    <b>{computed.res.passes ? 'ОБЕСПЕЧЕНА' : 'НЕ ОБЕСПЕЧЕНА'}</b>
+                    <small>N/(φ_e·A·Ry·γc) = {fmt(computed.res.utilization, 3)}</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Коэффициент φ_e (табл. Д.3)</span>
+                    <b>{fmt(computed.res.phiE, 3)}</b>
+                    <small>φ = {fmt(computed.res.phi, 3)} · λ̄ = {fmt(computed.res.reducedSlenderness, 2)}</small>
+                  </div>
+                  <div className="metric-card">
+                    <span>Несущая способность N_ult</span>
+                    <b>{fmt(computed.res.capacityKN, 1)} кН</b>
+                    <small>Использование {fmt(computed.res.utilization * 100, 0)} %</small>
+                  </div>
+                </div>
+                <div className="info-banner" style={{ marginTop: 10 }}>
+                  Использование: <b>{fmt(computed.res.utilization * 100, 0)} %</b> · гибкость λ = {fmt(computed.res.slenderness, 1)} к предельной [λ] = {fmt(computed.res.limitSlenderness, 1)} ({computed.res.slendernessPasses ? 'в норме' : 'превышена'}){computed.res.modelAsBeam ? ' · m_ef > 20: проверять как изгибаемый элемент' : ''}
+                </div>
+              </>
+            )}
+          </>
+        );
+      })()}
 
       {mod === 'steel-local' && (
         <>
