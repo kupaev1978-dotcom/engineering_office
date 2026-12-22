@@ -1,5 +1,6 @@
 import type { CalculationStep } from '../calculations/model';
 import type { SteelIBeamProfile } from './beamBending';
+import { torsionConstantMm4 } from './steelSectionTorsion';
 
 /**
  * Общая устойчивость стальной балки по СП 16.13330.2017:
@@ -157,22 +158,6 @@ function estimateInertiaY(profile: SteelIBeamProfile, twMm: number, tfMm: number
   return (tfMm * bMm ** 3) / 6 + (twMm ** 3 * (hMm - 2 * tfMm)) / 12;
 }
 
-/** Крутильная постоянная Сен-Венана J_t, мм⁴. */
-function estimateTorsion(profile: SteelIBeamProfile, twMm: number, tfMm: number): number {
-  const hMm = profile.hMm;
-  const bMm = profile.bMm;
-  if (profile.family === 'tube') {
-    // Тонкостенное замкнутое сечение: J_t = 2·A_m²·t/((h−t)+(b−t))
-    const t = (twMm + tfMm) / 2;
-    const aM = (hMm - t) * (bMm - t);
-    return (2 * aM * aM * t) / ((hMm - t) + (bMm - t));
-  }
-  if (profile.family === 'angle') {
-    return (bMm * tfMm ** 3 + (hMm - tfMm) * twMm ** 3) / 3;
-  }
-  return (2 * bMm * tfMm ** 3 + (hMm - 2 * tfMm) * twMm ** 3) / 3;
-}
-
 /** Коэффициент ψ приложения Ж СП 16.13330. */
 function psiByAlpha(alpha: number): number {
   if (alpha <= 40) return 2.25 + 0.07 * alpha;
@@ -199,7 +184,7 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
   const { twMm, tfMm, estimated } = resolveThicknesses(profile, args);
   const sortamentIy = profile.iyCm4 !== undefined && profile.iyCm4 > 0 ? profile.iyCm4 : null;
   const inertiaYMm4 = sortamentIy !== null ? sortamentIy * 1e4 : Math.max(1, estimateInertiaY(profile, twMm, tfMm));
-  const torsionMm4 = Math.max(1e-6, estimateTorsion(profile, twMm, tfMm));
+  const torsionMm4 = Math.max(1e-6, torsionConstantMm4(profile, twMm, tfMm));
   const inertiaCm4 = inertiaYMm4 / 1e4;
   const torsionCm4 = torsionMm4 / 1e4;
 
@@ -223,7 +208,7 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
 
   const fmt = (v: number, d = 2) => v.toFixed(d);
   const warnings: string[] = [
-    'Общая устойчивость балки — по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж (α, ψ, φ₁, φ_b). Характеристики сечения — по сортаменту (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93); J_t — по тонкостенной формуле, уточните по рабочей документации КМ.',
+    'Общая устойчивость балки — по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж (α, ψ, φ₁, φ_b). Характеристики сечения — по сортаменту (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93); J_t — по Сен-Венану для прямоугольников сечения (без галтелей), уточните по рабочей документации КМ.',
   ];
   if (estimated) {
     warnings.push(`Толщины стенки и полки в сортаменте не заданы и оценены по площади: t_w ≈ ${fmt(twMm, 1)} мм, t_f ≈ ${fmt(tfMm, 1)} мм (t_f/t_w = 1,47, поправка на радиусы сопряжений 0,93) — подставьте значения по ГОСТ 35087-2024 / ГОСТ 8240-97 / ГОСТ 30245-2012 / ГОСТ 8509-93.`);
@@ -248,8 +233,8 @@ export function checkSteelBeamLateral(args: SteelBeamLateralArgs): SteelBeamLate
     },
     {
       stepTitle: 'Характеристики сечения: I_y и J_t',
-      formula: 'I_y — по прямоугольникам сечения (оценка); J_t = Σ(b·t³)/3; для трубы J_t = 2·A_m²·t/((h−t)+(b−t))',
-      substitution: `I_y ≈ ${fmt(inertiaCm4, 1)} см⁴; J_t ≈ ${fmt(torsionCm4, 2)} см⁴ (t_w = ${fmt(twMm, 1)} мм, t_f = ${fmt(tfMm, 1)} мм${estimated ? ', оценка по A' : ''})`,
+      formula: 'I_y — по сортаменту или прямоугольникам сечения; J_t = Σ(a·b³/3)·(1 − 0,63·b/a + 0,052·(b/a)⁵); для трубы J_t = 2·A_m²·t/((h−t)+(b−t))',
+      substitution: `I_y = ${fmt(inertiaCm4, 1)} см⁴; J_t = ${fmt(torsionCm4, 2)} см⁴ (t_w = ${fmt(twMm, 1)} мм, t_f = ${fmt(tfMm, 1)} мм${estimated ? ', оценка по A' : ''})`,
       result: `I_y = ${fmt(inertiaCm4, 1)} см⁴; J_t = ${fmt(torsionCm4, 2)} см⁴`,
       clauseRef: 'СП 16.13330.2017 прил. Ж',
     },

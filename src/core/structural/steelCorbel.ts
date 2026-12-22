@@ -2,6 +2,7 @@ import type { CalculationStep } from '../calculations/model';
 import { ALL_STEEL_PROFILES_CATALOG, type SteelIBeamProfile } from './beamBending';
 import { checkSteelLocalStability } from './steelLocalStability';
 import { checkSteelBeamLateral } from './steelBeamLateral';
+import { torsionConstantMm4 } from './steelSectionTorsion';
 
 /**
  * Стальная консоль (кронштейн) по СП 16.13330 с полным набором проверок:
@@ -204,10 +205,11 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
   positive(flangeThicknessMm, 'Толщина полки t_f, мм');
   const thicknessEstimated = givenTw === undefined || givenTf === undefined;
 
-  // Кручение: Сен-Венан, I_t ≈ Σ(b_i·t_i³)/3; M_t = Q·e
-  const torsionalConstantMm4 = (
-    profile.hMm * webThicknessMm ** 3 + 2 * profile.bMm * flangeThicknessMm ** 3
-  ) / 3;
+  // Кручение: Сен-Венан, J_t = Σ(a·b³/3)·(1 − 0,63·b/a + 0,052·(b/a)⁵); M_t = Q·e
+  const torsionalConstantMm4 = Math.max(
+    1e-6,
+    torsionConstantMm4(profile, webThicknessMm, flangeThicknessMm),
+  );
   const torsionMomentKNM = loadEccentricityMm > 0 ? (shearKN * loadEccentricityMm) / 1000 : 0;
   const maxThicknessMm = Math.max(webThicknessMm, flangeThicknessMm);
   const torsionStressMPa = torsionMomentKNM > 0
@@ -290,7 +292,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     && lateralPasses && local.webPasses && local.flangePasses;
 
   const warnings: string[] = [
-    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж; кручение учтено по Сен-Венану без бимомента. Толщины и I_y — по сортаменту профиля (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93), J_t — по тонкостенной формуле.',
+    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по СП 16.13330.2017 (действующая редакция): п. 8.4.4 (табл. 11) и приложение Ж; кручение учтено по Сен-Венану без бимомента. Толщины и I_y — по сортаменту профиля (ГОСТ Р 57837-2017 / ГОСТ 35087-2024, ГОСТ 8240-97, ГОСТ 30245-2012, ГОСТ 8509-93), J_t — по Сен-Венану для прямоугольников сечения (без галтелей).',
   ];
   if (!lateral.checkNotRequired) {
     warnings.push(...lateral.warnings.slice(1).filter(w => !w.startsWith('Общая устойчивость не обеспечена')));
@@ -369,7 +371,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     },
     {
       stepTitle: 'Касательные напряжения: срез и кручение',
-      formula: 'τ = 1,5·Q/A + M_t·t/I_t ≤ 0,58·Ry·γc;  M_t = Q·e;  I_t ≈ Σ(b·t³)/3',
+      formula: 'τ = 1,5·Q/A + M_t·t/I_t ≤ 0,58·Ry·γc;  M_t = Q·e;  J_t = Σ(a·b³/3)·(1 − 0,63·b/a + 0,052·(b/a)⁵)',
       substitution: `τ_срез = ${num(shearStressMPa, 1)} МПа; I_t = ${num(torsionalConstantMm4 / 1e4, 1)} см⁴; M_t = ${num(torsionMomentKNM, 3)} кН·м; `
         + `τ_кр = ${num(torsionStressMPa, 1)} МПа; τ = ${num(shearTotalMPa, 1)} МПа ≤ ${num(shearLimitMPa, 1)} МПа`,
       result: shearPasses ? 'срез обеспечен' : 'срез не обеспечен',

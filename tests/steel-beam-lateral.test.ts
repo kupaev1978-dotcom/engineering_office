@@ -32,6 +32,13 @@ describe('СП 16.13330.2017 · общая устойчивость стальн
     expect(res.flangeThicknessMm).toBeCloseTo(8.0, 9);
     expect(res.inertiaYCm4).toBeCloseTo(442.0, 9);
     expect(res.torsionCm4).toBeGreaterThan(0);
+    // J_t — по Сен-Венану для прямоугольников (без галтелей): стенка (h − 2t_f)×t_w и две полки b×t_f
+    const rect = (a: number, b: number) => {
+      const k = Math.min(a, b) / Math.max(a, b);
+      return ((Math.max(a, b) * Math.min(a, b) ** 3) / 3) * (1 - 0.63 * k + 0.052 * k ** 5);
+    };
+    expect(res.torsionCm4).toBeCloseTo((rect(296 - 16, 5.5) + 2 * rect(149, 8)) / 1e4, 9);
+    expect(res.torsionCm4).toBeCloseTo(6.45, 1);
     expect(res.warnings.some(w => w.includes('Толщины стенки и полки в сортаменте не заданы'))).toBe(false);
   });
 

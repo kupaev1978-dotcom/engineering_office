@@ -1,15 +1,14 @@
 import type { CalculationStep } from '../calculations/model';
 import type { SteelBucklingCurve } from './normChecks';
+import { lookupPhiE } from './steelEccentricTable';
 
 /**
  * Внецентренное сжатие (сжатие с изгибом) стального элемента по СП 16.13330.2017:
  * п. 9.2.2 (формула 109) — N/(φ_e·A·Ry·γc) ≤ 1, m_ef = η·m (формула 110),
- * m = e·A/W_c, e = M/N, λ̄ = λ·√(Ry/E); φ_e — по табл. Д.3, η — по табл. Д.2.
+ * m = e·A/W_c, e = M/N, λ̄ = λ·√(Ry/E); φ_e — по табл. Д.3 (двойная линейная
+ * интерполяция по λ̄ и m_ef, с ограничением φ_e ≤ φ по табл. Д.1), η — по табл. Д.2.
  *
- * Расчёт оценочный: φ_e принимается по табличной аппроксимации табл. Д.3
- * (опорная точка λ̄ = 0,5; m_ef = 0,1 → φ_e = 0,967), η — по введённому
- * значению (для двутавра в плоскости стенки принимается 1,0). Уточняйте
- * двойной интерполяцией по таблицам Д.2 и Д.3 и по рабочей документации КМ.
+ * Уточняйте по рабочей документации КМ.
  */
 
 const STEEL_E_MPA = 206_000;
@@ -98,15 +97,6 @@ function bucklingPhi(curve: SteelBucklingCurve, reducedSlenderness: number): { p
   return { phi, alpha, beta };
 }
 
-/**
- * φ_e при сжатии с изгибом (табл. Д.3 СП 16.13330) — табличная аппроксимация:
- * φ_e = φ / (1 + 0,041·m_ef·(1 + 0,5·λ̄)); при λ̄ = 0,5 и m_ef = 0,1 даёт 0,967.
- */
-function eccentricPhi(phi: number, reducedSlenderness: number, reducedEccentricity: number): number {
-  const denominator = 1 + 0.041 * reducedEccentricity * (1 + 0.5 * reducedSlenderness);
-  return Math.min(phi, phi / denominator);
-}
-
 /** Проверка устойчивости стальной колонны при совместном действии N и M (СП 16.13330 п. 9.2.2). */
 export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelEccentricResult {
   positive(args.axialForceKN, 'Продольная сжимающая сила N, кН');
@@ -134,7 +124,10 @@ export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelE
   const reducedSlenderness = slenderness * Math.sqrt(args.ryMPa / E);
 
   const { phi, alpha, beta } = bucklingPhi(curve, reducedSlenderness);
-  const phiE = eccentricPhi(phi, reducedSlenderness, reducedEccentricity);
+  // φ_e — по табл. Д.3: двойная линейная интерполяция по λ̄ и m_ef; по примечанию 2 φ_e ≤ φ
+  const table = lookupPhiE(reducedSlenderness, reducedEccentricity);
+  const phiECapped = table.phiE > phi + 1e-12;
+  const phiE = Math.min(phi, table.phiE);
 
   const stressMPa = (args.axialForceKN * 10) / args.areaCm2;
   const capacityKN = (phiE * args.areaCm2 * args.ryMPa * gammaC) / 10;
@@ -145,13 +138,25 @@ export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelE
   const slendernessPasses = slenderness <= limitSlenderness + 1e-9;
 
   const fmt = (v: number, d = 2) => v.toFixed(d);
+  const bracket = (lo: number, hi: number, d = 2) => (
+    Math.abs(hi - lo) < 1e-9 ? fmt(lo, d) : `${fmt(lo, d)}–${fmt(hi, d)}`
+  );
   const warnings: string[] = [
-    'Расчёт оценочный: устойчивость внецентренно-сжатого элемента — по СП 16.13330.2017 (действующая редакция), п. 9.2.2 (формула 109), при совместном действии N и M; φ_e — по табл. Д.3 (двойная интерполяция по λ̄ и m_ef) в табличной аппроксимации, η — по табл. Д.2. Уточните по таблице и рабочей документации КМ.',
-    `φ_e принят по аппроксимации табл. Д.3 (опорная точка λ̄ = 0,5; m_ef = 0,1 → φ_e = 0,967): φ_e = ${fmt(phiE, 3)} — уточните двойной интерполяцией по таблице в зависимости от типа сечения.`,
+    'Расчёт оценочный: устойчивость внецентренно-сжатого элемента — по СП 16.13330.2017 (действующая редакция), п. 9.2.2 (формула 109), при совместном действии N и M; φ_e — по табл. Д.3 (двойная линейная интерполяция по λ̄ и m_ef, по примечанию 2 φ_e ≤ φ по табл. Д.1), η — по табл. Д.2 (введённое значение). Уточните по рабочей документации КМ.',
+    `φ_e = ${fmt(phiE, 3)} принято по табл. Д.3: λ̄ = ${fmt(table.lambdaBar, 3)} (строки ${bracket(table.lambdaBrackets[0], table.lambdaBrackets[1])}), m_ef = ${fmt(table.reducedEccentricity, 3)} (столбцы ${bracket(table.mefBrackets[0], table.mefBrackets[1])})${table.rowClamped ? '; для m_ef больше последнего заполненного столбца строки принято крайнее табличное значение' : ''}${phiECapped ? `; ограничено значением φ = ${fmt(phi, 3)} (φ_e ≤ φ)` : ''}.`,
     'Прочность по п. 9.1.1 (N/(A_n·Ry·γc) ± M/(W_n·Ry·γc) ≤ 1), местная устойчивость стенки по п. 9.4 и устойчивость из плоскости действия момента проверяются отдельно (см. «СП 16 · Местная устойчивость» и «СП 16 · Устойчивость»).',
   ];
+  if (table.lambdaClampedLow) {
+    warnings.push(`λ̄ = ${fmt(reducedSlenderness, 3)} < 0,5 — принято λ̄ = 0,5 (начало табл. Д.3).`);
+  }
+  if (table.lambdaClampedHigh) {
+    warnings.push(`λ̄ = ${fmt(reducedSlenderness, 3)} > ${fmt(table.lambdaBar, 1)} — значение за пределами табл. Д.3, принято крайнее табличное значение λ̄ = ${fmt(table.lambdaBar, 1)}.`);
+  }
+  if (table.mefClampedLow) {
+    warnings.push(`m_ef = ${fmt(reducedEccentricity, 3)} < 0,1 — принято m_ef = 0,1 (табл. Д.3).`);
+  }
   if (modelAsBeam) {
-    warnings.push(`m_ef = ${fmt(reducedEccentricity, 2)} > 20 — по СП 16.13330.2017 устойчивость в плоскости действия момента проверяют как для изгибаемых элементов (раздел 8); приведённая оценка по φ_e ориентировочная.`);
+    warnings.push(`m_ef = ${fmt(reducedEccentricity, 2)} > 20 — по СП 16.13330.2017 устойчивость в плоскости действия момента проверяют как для изгибаемых элементов (раздел 8); φ_e в табл. Д.3 принято при m_ef = 20.`);
   }
   if (!passes) {
     warnings.push(`Устойчивость при сжатии с изгибом не обеспечена (использование ${fmt(utilization * 100, 0)}%): увеличьте сечение или уменьшите момент/эксцентриситет, либо раскрепите сжатый пояс.`);
@@ -198,8 +203,8 @@ export function checkSteelEccentricCompression(args: SteelEccentricArgs): SteelE
     },
     {
       stepTitle: 'Коэффициент φ_e при сжатии с изгибом',
-      formula: 'φ_e — по табл. Д.3 в зависимости от λ̄ и m_ef (приближение: φ_e = φ/(1 + 0,041·m_ef·(1 + 0,5λ̄)))',
-      substitution: `m_ef = ${fmt(reducedEccentricity, 3)}, λ̄ = ${fmt(reducedSlenderness, 3)} → φ_e = ${fmt(phiE, 3)}`,
+      formula: 'φ_e — по табл. Д.3: двойная линейная интерполяция по λ̄ и m_ef; φ_e ≤ φ (табл. Д.1)',
+      substitution: `λ̄ = ${fmt(table.lambdaBar, 3)} (строки ${bracket(table.lambdaBrackets[0], table.lambdaBrackets[1])}), m_ef = ${fmt(table.reducedEccentricity, 3)} (столбцы ${bracket(table.mefBrackets[0], table.mefBrackets[1])}) → φ_e = ${fmt(table.phiE, 3)}${phiECapped ? `; принято φ_e = φ = ${fmt(phi, 3)}` : ''}`,
       result: `φ_e = ${fmt(phiE, 3)}`,
       clauseRef: 'СП 16.13330.2017 табл. Д.3',
     },

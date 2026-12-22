@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkSteelEccentricCompression } from '../src/core/structural/steelEccentric';
+import { lookupPhiE } from '../src/core/structural/steelEccentricTable';
 import { checkSteelColumnBuckling } from '../src/core/structural/normChecks';
 
 const base = {
@@ -100,9 +101,54 @@ describe('СП 16.13330 · внецентренное сжатие стальн�
     expect(res.steps[6].clauseRef).toContain('п. 9.2.2');
     expect(res.steps[7].clauseRef).toContain('табл. 32');
     expect(res.warnings.some(w => w.includes('оценочный'))).toBe(true);
-    expect(res.warnings.some(w => w.includes('φ_e') && w.includes('аппроксимац'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('φ_e') && w.includes('интерполяц'))).toBe(true);
     expect(res.warnings.some(w => w.includes('СП 16.13330.2017 (действующая редакция)'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('табл. Д.3') && w.includes('строки') && w.includes('столбцы'))).toBe(true);
     expect(res.steps.every(s => s.clauseRef?.includes('СП 16.13330.2017'))).toBe(true);
+  });
+
+  it('φ_e по табл. Д.3: узловые значения, двойная интерполяция и ограничения', () => {
+    // Узловые значения таблицы (в СП указаны как 1000·φ_e)
+    expect(lookupPhiE(0.5, 0.1).phiE).toBeCloseTo(0.967, 9);
+    expect(lookupPhiE(0.5, 0.5).phiE).toBeCloseTo(0.85, 9);
+    expect(lookupPhiE(1.0, 0.25).phiE).toBeCloseTo(0.854, 9);
+    expect(lookupPhiE(3.0, 2.0).phiE).toBeCloseTo(0.32, 9);
+    expect(lookupPhiE(5.0, 20).phiE).toBeCloseTo(0.053, 9);
+    expect(lookupPhiE(9.0, 1.0).phiE).toBeCloseTo(0.103, 9);
+
+    // Двойная линейная интерполяция: середина клетки λ̄ = 0,75; m_ef = 0,175
+    const mid = lookupPhiE((0.5 + 1.0) / 2, (0.1 + 0.25) / 2);
+    expect(mid.lambdaBrackets).toEqual([0.5, 1]);
+    expect(mid.mefBrackets).toEqual([0.1, 0.25]);
+    expect(mid.phiE).toBeCloseTo((0.967 + 0.922 + 0.925 + 0.854) / 4, 9);
+
+    // λ̄ < 0,5 → 0,5; m_ef < 0,1 → 0,1
+    const low = lookupPhiE(0.2, 0.05);
+    expect(low.lambdaClampedLow).toBe(true);
+    expect(low.mefClampedLow).toBe(true);
+    expect(low.phiE).toBeCloseTo(0.967, 9);
+
+    // m_ef > 20 → крайний столбец 20
+    const big = lookupPhiE(0.5, 50);
+    expect(big.mefClampedHigh).toBe(true);
+    expect(big.phiE).toBeCloseTo(0.077, 9);
+
+    // λ̄ = 6: строка таблицы заканчивается столбцом m_ef = 6,5 — принято крайнее значение строки
+    const tail = lookupPhiE(6.0, 10);
+    expect(tail.rowClamped).toBe(true);
+    expect(tail.phiE).toBeCloseTo(0.1, 9);
+
+    expect(() => lookupPhiE(Number.NaN, 1)).toThrow('Условная гибкость λ̄');
+    expect(() => lookupPhiE(1, -1)).toThrow('Приведённый эксцентриситет m_ef');
+  });
+
+  it('φ_e в расчёте колонны берётся из табл. Д.3 и не превышает φ', () => {
+    const res = checkSteelEccentricCompression(base);
+    const table = lookupPhiE(res.reducedSlenderness, res.reducedEccentricity);
+    expect(res.phiE).toBeCloseTo(Math.min(res.phi, table.phiE), 9);
+    expect(res.phiE).toBeLessThanOrEqual(res.phi);
+    expect(table.lambdaBrackets).toEqual([1, 1.5]);
+    expect(table.mefBrackets).toEqual([1, 1.25]);
   });
 
   it('проверяет исходные данные', () => {
