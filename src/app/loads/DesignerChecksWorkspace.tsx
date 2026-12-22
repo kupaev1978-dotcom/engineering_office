@@ -939,6 +939,8 @@ export function DesignerChecksWorkspace({
         { key: 'f', label: 'Прогиб конца консоли f', value: computed.res.deflectionMm, unitId: 'mm', precision: 1 },
         { key: 'fLim', label: 'Предельный прогиб [f]', value: computed.res.deflectionLimitMm, unitId: 'mm', precision: 1 },
         { key: 'lateral', label: 'Общая устойчивость λ̄_b / λ̄_ub', value: `${computed.res.lateralSlenderness.toFixed(2)} / ${computed.res.lateralLimit.toFixed(2)}` },
+        { key: 'phiB', label: 'Коэффициент устойчивости при изгибе φ_b (прил. Ж)', value: computed.res.lateralPhiB, precision: 3 },
+        { key: 'lateralStress', label: 'Напряжение с учётом φ_b σ = M/(φ_b·W)', value: computed.res.lateralStressMPa, unitId: 'MPa', precision: 1 },
         { key: 'lateralPass', label: 'Общая устойчивость обеспечена', value: computed.res.lateralPasses },
         { key: 'web', label: 'Местная устойчивость стенки и полки', value: computed.res.webPasses && computed.res.flangePasses },
         { key: 'tw', label: 'Толщины сечения t_w / t_f, мм', value: `${computed.res.webThicknessMm} / ${computed.res.flangeThicknessMm}${computed.res.thicknessEstimated ? ' (оценка)' : ''}` },
@@ -2444,11 +2446,12 @@ export function DesignerChecksWorkspace({
                   <small>срез {fmt(computed.res.shearStressMPa, 1)} + кручение {fmt(computed.res.torsionStressMPa, 1)} МПа · M_t = {fmt(computed.res.torsionMomentKNM, 3)} кН·м</small>
                 </div>
                 <div className="metric-card">
-                  <span>Общая устойчивость (п. 8.4.4)</span>
-                  <b>λ̄_b = {fmt(computed.res.lateralSlenderness, 2)}</b>
+                  <span>Общая устойчивость (п. 8.4.4 / прил. Ж)</span>
+                  <b>{computed.res.lateralCheckRequired ? `φ_b = ${fmt(computed.res.lateralPhiB, 3)}` : 'проверка не требуется'}</b>
                   <small className={`status-pill ${computed.res.lateralPasses ? 'verified' : 'warning'}`}>
-                    {computed.res.lateralPasses ? '≤' : '>'} λ̄_ub = {fmt(computed.res.lateralLimit, 2)}
+                    λ̄_b = {fmt(computed.res.lateralSlenderness, 2)} {computed.res.lateralPasses ? '≤' : '>'} λ̄_ub = {fmt(computed.res.lateralLimit, 2)}
                   </small>
+                  <small>σ = {fmt(computed.res.lateralStressMPa, 0)} МПа при Ry·γc = {fmt(parseNum(cbRy) * (parseNum(cbGammaC || '1')), 0)} МПа</small>
                 </div>
                 <div className="metric-card">
                   <span>Местная устойчивость стенки и полки</span>

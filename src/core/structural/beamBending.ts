@@ -1,6 +1,7 @@
 import type { ConcreteClassId, RebarGradeId } from '../field/rebar';
 import { REBAR_DIAMETERS_MM, REBAR_GRADE_PARAMS, getRebarSectionSpec } from '../field/rebar';
 import type { CalculationStep } from '../calculations/model';
+import { checkSteelBeamLateral } from './steelBeamLateral';
 
 export type BeamSupportKind = 'pinned-pinned' | 'cantilever' | 'fixed-pinned' | 'fixed-fixed';
 
@@ -104,12 +105,27 @@ export interface BeamBendingResult {
   warnings: string[];
 }
 
+export const STEEL_PROFILE_FAMILY_LABELS: Record<SteelProfileFamily, string> = {
+  'i-beam': 'Двутавр',
+  channel: 'Швеллер',
+  tube: 'Труба',
+  angle: 'Уголок',
+};
+
 export interface SteelProfileCheck {
   profile: SteelIBeamProfile;
   stressMPa: number;
   stressRatio: number;
   deflectionMm: number;
   deflectionLimitMm: number;
+  /** Коэффициент устойчивости при изгибе φ_b по прил. Ж СП 16.13330. */
+  phiB: number;
+  /** Напряжение с учётом φ_b: σ = M/(φ_b·W_x), МПа. */
+  lateralStressMPa: number;
+  /** Использование по общей устойчивости балки. */
+  lateralRatio: number;
+  /** Общая устойчивость плоской формы изгиба обеспечена. */
+  lateralPasses: boolean;
   passes: boolean;
 }
 
@@ -353,13 +369,27 @@ export function evaluateSteelIBeamCatalog(args: {
     const stressMPa = res.maxStressMPa ?? 0;
     const stressRatio = stressMPa / args.ryMPa;
     const deflectionMm = res.maxAbsDeflectionMm;
+    // Общая устойчивость плоской формы изгиба: п. 8.4.4 и расчёт по φ_b (прил. Ж СП 16.13330)
+    const lateral = checkSteelBeamLateral({
+      profile,
+      momentKNM: res.maxAbsMomentKNM,
+      effectiveLengthM: args.spanM,
+      ryMPa: args.ryMPa,
+      gammaC: 1,
+      elasticModulusMPa: E,
+      loadToTopFlange: true,
+    });
     return {
       profile,
       stressMPa,
       stressRatio,
       deflectionMm,
       deflectionLimitMm,
-      passes: stressRatio <= 1 && deflectionMm <= deflectionLimitMm,
+      phiB: lateral.phiB,
+      lateralStressMPa: lateral.stressMPa,
+      lateralRatio: lateral.stressRatio,
+      lateralPasses: lateral.passes,
+      passes: stressRatio <= 1 && deflectionMm <= deflectionLimitMm && lateral.passes,
     };
   });
 }

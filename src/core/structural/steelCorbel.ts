@@ -1,6 +1,7 @@
 import type { CalculationStep } from '../calculations/model';
 import { ALL_STEEL_PROFILES_CATALOG, type SteelIBeamProfile } from './beamBending';
 import { checkSteelLocalStability } from './steelLocalStability';
+import { checkSteelBeamLateral } from './steelBeamLateral';
 
 /**
  * Стальная консоль (кронштейн) по СП 16.13330 с полным набором проверок:
@@ -10,8 +11,8 @@ import { checkSteelLocalStability } from './steelLocalStability';
  *
  * Расчёт оценочный: толщины стенки и полки t_w/t_f берутся по сортаменту или подбираются
  * из площади сечения (уточните по ГОСТ/СТО); общая устойчивость проверяется по условию
- * «проверка не требуется» (п. 8.4.4 СП 16.13330), а при его нарушении требуется расчёт по φ_b
- * (прил. Ж) или раскрепление сжатого пояса; кручение учтено по Сен-Венану без бимомента.
+ * «проверка не требуется» (п. 8.4.4 СП 16.13330), а при его нарушении — расчёт по φ_b
+ * (прил. Ж) с оценкой I_y и J_t; кручение учтено по Сен-Венану без бимомента.
  */
 
 export type CorbelLoadKind = 'point' | 'uniform' | 'both';
@@ -86,10 +87,16 @@ export interface SteelCorbelResult {
   flangeSlenderness: number;
   flangeLimit: number;
   flangePasses: boolean;
-  /** Общая устойчивость плоской формы изгиба (п. 8.4.4 / табл. 11). */
+  /** Общая устойчивость плоской формы изгиба: п. 8.4.4 / табл. 11 и расчёт по φ_b (прил. Ж). */
   lateralSlenderness: number;
   lateralLimit: number;
   lateralPasses: boolean;
+  /** Коэффициент устойчивости при изгибе φ_b по прил. Ж. */
+  lateralPhiB: number;
+  /** Напряжение с учётом φ_b: σ = M/(φ_b·W_x), МПа. */
+  lateralStressMPa: number;
+  /** Требуется ли расчёт по φ_b (условие п. 8.4.4 не выполнено). */
+  lateralCheckRequired: boolean;
   /** Кручение несимметричного профиля: момент, касательные напряжения. */
   torsionMomentKNM: number;
   torsionStressMPa: number;
@@ -224,20 +231,30 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     hasLocalStress: false,
   });
 
-  // Общая устойчивость плоской формы изгиба: условие «проверка не требуется»
+  // Общая устойчивость плоской формы изгиба: п. 8.4.4 и расчёт по φ_b (прил. Ж)
   const bracingM = args.bracingSpacingM ?? null;
   if (bracingM !== null && (!Number.isFinite(bracingM) || bracingM <= 0)) {
     throw new RangeError('Расстояние между раскреплениями сжатого пояса: значение должно быть больше нуля.');
   }
   const effectiveLateralM = bracingM !== null ? bracingM : L;
-  const lambdaBar = Math.sqrt(args.ryMPa / E);
-  const lateralSlenderness = ((effectiveLateralM * 1000) / profile.bMm) * lambdaBar;
-  const bOverT = profile.bMm / flangeThicknessMm;
   const loadToTop = args.loadToTopFlange ?? true;
-  const lateralLimit = loadToTop
-    ? 0.35 + 0.0032 * bOverT + (0.76 - 0.02 * bOverT) * (profile.bMm / profile.hMm)
-    : 0.57 + 0.0032 * bOverT + (0.42 - 0.02 * bOverT) * (profile.bMm / profile.hMm);
-  const lateralPasses = lateralSlenderness <= lateralLimit + 1e-9;
+  const lateral = checkSteelBeamLateral({
+    profile,
+    momentKNM,
+    effectiveLengthM: effectiveLateralM,
+    ryMPa: args.ryMPa,
+    gammaC,
+    elasticModulusMPa: E,
+    loadToTopFlange: loadToTop,
+    webThicknessMm,
+    flangeThicknessMm,
+  });
+  const lateralSlenderness = lateral.lambdaBarB;
+  const lateralLimit = lateral.lambdaBarLimit;
+  const lateralPasses = lateral.passes;
+  const lateralPhiB = lateral.phiB;
+  const lateralStressMPa = lateral.stressMPa;
+  const lateralCheckRequired = !lateral.checkNotRequired;
 
   // Сварные швы: два вертикальных шва по высоте профиля, разнесённые по ширине полки
   const weldLengthMm = args.weldLengthMm ?? profile.hMm;
@@ -257,19 +274,23 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
   const deflectionPasses = deflectionMm <= deflectionLimitMm + 1e-9;
   const weldPasses = weldStressMPa <= args.rwfMPa + 1e-9;
   const torsionPasses = torsionStressMPa <= shearLimitMPa + 1e-9;
+  const lateralUtilization = lateral.checkNotRequired ? lateralSlenderness / lateralLimit : lateral.stressRatio;
   const utilization = Math.max(
     bendingStressMPa / (args.ryMPa * gammaC),
     shearTotalMPa / shearLimitMPa,
     deflectionMm / deflectionLimitMm,
     weldStressMPa / args.rwfMPa,
-    lateralSlenderness / lateralLimit,
+    lateralUtilization,
   );
   const passes = stressPasses && shearPasses && deflectionPasses && weldPasses
     && lateralPasses && local.webPasses && local.flangePasses;
 
   const warnings: string[] = [
-    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по условию «проверка не требуется» (п. 8.4.4 и табл. 11 СП 16.13330) — при его нарушении выполните расчёт по φ_b (прил. Ж) или раскрепите сжатый пояс.',
+    'Расчёт оценочный: консоль рассчитана как упругая балка постоянного сечения; общая устойчивость проверена по п. 8.4.4 (табл. 11 СП 16.13330), а при нарушении условия — по φ_b (прил. Ж) с оценкой I_y и J_t по площади сечения; кручение учтено по Сен-Венану без бимомента.',
   ];
+  if (!lateral.checkNotRequired) {
+    warnings.push(...lateral.warnings.slice(1).filter(w => !w.startsWith('Общая устойчивость не обеспечена')));
+  }
   if (thicknessEstimated) {
     warnings.push(`Толщины сечения оценены по площади: t_w ≈ ${num(webThicknessMm, 1)} мм, t_f ≈ ${num(flangeThicknessMm, 1)} мм (t_f = 1,6·t_w). Подставьте значения по сортаменту — от них зависят местная устойчивость, кручение и общая устойчивость.`);
   }
@@ -298,7 +319,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     warnings.push(`Свес сжатого пояса не проходит: b_ef/t_f = ${num(local.flangeSlenderness, 1)} > ${num(local.flangeLimit, 1)} — уменьшите свес или увеличьте t_f.`);
   }
   if (!lateralPasses) {
-    warnings.push(`Общая устойчивость не обеспечена по условию п. 8.4.4: λ̄_b = ${num(lateralSlenderness, 2)} > λ̄_ub = ${num(lateralLimit, 2)} при l_ef = ${num(effectiveLateralM, 2)} м. Раскрепите сжатый пояс (шаг ≤ ${num(Math.max(0.1, (lateralLimit / lateralSlenderness) * effectiveLateralM), 2)} м) или проверьте по φ_b.`);
+    warnings.push(`Общая устойчивость не обеспечена по расчёту φ_b: σ = ${num(lateralStressMPa, 1)} МПа > Ry·γc = ${num(args.ryMPa * gammaC, 1)} МПа (φ_b = ${num(lateralPhiB, 3)} при λ̄_b = ${num(lateralSlenderness, 2)}, l_ef = ${num(effectiveLateralM, 2)} м). Раскрепите сжатый пояс или увеличьте сечение.`);
   }
   if (torsionStressMPa > 0 && profile.family === 'channel') {
     warnings.push('Швеллер: нагрузка вне центра изгиба закручивает консоль — предусмотрите раскрепление полки или приложите нагрузку ближе к стенке; стеснённое (бимоментное) кручение в расчёте не учтено.');
@@ -359,11 +380,11 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     },
     {
       stepTitle: 'Общая устойчивость плоской формы изгиба',
-      formula: 'λ̄_b = (l_ef/b)·√(Ry/E) ≤ λ̄_ub (табл. 11)',
-      substitution: `λ̄_b = (${num(effectiveLateralM * 1000, 0)}/${num(profile.bMm, 0)})·√(${num(args.ryMPa, 0)}/${num(E, 0)}) = ${num(lateralSlenderness, 2)}; `
-        + `λ̄_ub = ${num(lateralLimit, 3)} (${loadToTop ? 'нагрузка к верхнему поясу' : 'к нижнему поясу'})`,
-      result: lateralPasses ? 'проверка по φ_b не требуется' : 'требуется расчёт по φ_b или раскрепление',
-      clauseRef: 'СП 16.13330 п. 8.4.4, табл. 11',
+      formula: 'λ̄_b = (l_ef/b)·√(Ry/E) ≤ λ̄_ub (табл. 11);  при нарушении — σ = M/(φ_b·W_x) ≤ Ry·γc, φ_b по прил. Ж',
+      substitution: `λ̄_b = ${num(lateralSlenderness, 2)}; λ̄_ub = ${num(lateralLimit, 3)} (${loadToTop ? 'нагрузка к верхнему поясу' : 'к нижнему поясу'}); `
+        + `α = ${num(lateral.alpha, 2)}; ψ = ${num(lateral.psi, 2)}; φ₁ = ${num(lateral.phi1, 3)}; φ_b = ${num(lateralPhiB, 3)}; σ = ${num(lateralStressMPa, 1)} МПа`,
+      result: lateral.checkNotRequired ? 'проверка по φ_b не требуется' : (lateralPasses ? 'устойчивость по φ_b обеспечена' : 'устойчивость по φ_b не обеспечена'),
+      clauseRef: 'СП 16.13330 п. 8.4.4, табл. 11, прил. Ж',
     },
     {
       stepTitle: 'Местная устойчивость стенки и свеса полки',
@@ -382,7 +403,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     },
     {
       stepTitle: 'Итоговая проверка консоли',
-      formula: 'max(σ/(Ry·γc); τ/(0,58Ry); f/[f]; τ_w/R_wf; λ̄_b/λ̄_ub) ≤ 1',
+      formula: 'max(σ/(Ry·γc); τ/(0,58Ry); f/[f]; τ_w/R_wf; σ_φb/(Ry·γc) или λ̄_b/λ̄_ub) ≤ 1',
       substitution: `использование по худшему условию ${num(utilization * 100, 0)} %`,
       result: passes ? 'выполняется' : 'не выполняется',
       clauseRef: 'СП 16.13330',
@@ -416,6 +437,9 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     lateralSlenderness,
     lateralLimit,
     lateralPasses,
+    lateralPhiB,
+    lateralStressMPa,
+    lateralCheckRequired,
     torsionMomentKNM,
     torsionStressMPa,
     torsionPasses,

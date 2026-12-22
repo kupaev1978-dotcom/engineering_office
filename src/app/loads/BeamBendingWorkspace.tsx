@@ -529,7 +529,7 @@ export function BeamBendingWorkspace({
           </div>
           <div className="table-wrap">
             <table className="data-table">
-              <thead><tr><th>Профиль</th><th>σmax, МПа</th><th>Кисп. (σ/Ry)</th><th>Прогиб, мм</th><th>Лимит, мм</th><th>Вердикт</th></tr></thead>
+              <thead><tr><th>Профиль</th><th>σmax, МПа</th><th>Кисп. (σ/Ry)</th><th>Прогиб, мм</th><th>Лимит, мм</th><th>φ_b</th><th>Плоская форма</th><th>Вердикт</th></tr></thead>
               <tbody>
                 {analysis.catalogChecks.map(c => (
                   <tr key={c.profile.id}>
@@ -538,6 +538,8 @@ export function BeamBendingWorkspace({
                     <td>{(c.stressRatio * 100).toFixed(0)}%</td>
                     <td>{fmt(c.deflectionMm, 2)}</td>
                     <td>{fmt(c.deflectionLimitMm, 2)}</td>
+                    <td>{fmt(c.phiB, 2)}</td>
+                    <td><span className={`status-pill ${c.lateralPasses ? 'verified' : 'warning'}`}>{c.lateralPasses ? 'Обеспечена' : 'Не обеспечена'} · {fmt(c.lateralStressMPa, 0)} МПа</span></td>
                     <td><span className={`status-pill ${c.passes ? 'verified' : 'warning'}`}>{c.passes ? 'Проходит' : 'Не проходит'}</span></td>
                   </tr>
                 ))}
