@@ -73,6 +73,12 @@ import {
   type MasonryAnchorSteel,
 } from '../../core/structural/masonryAnchors';
 import {
+  CORBEL_LOAD_KIND_LABELS,
+  checkSteelCorbel,
+  type CorbelLoadKind,
+} from '../../core/structural/steelCorbel';
+import { ALL_STEEL_PROFILES_CATALOG } from '../../core/structural/beamBending';
+import {
   BUILDING_FIRE_DEGREE_REQUIREMENTS,
   FIRE_MEMBER_KIND_LABELS,
   checkFireResistance,
@@ -125,6 +131,7 @@ type DesignerModule =
   | 'punching-shear'
   | 'steel-buckling'
   | 'steel-local'
+  | 'steel-corbel'
   | 'footing-bearing'
   | 'masonry'
   | 'fire-resistance'
@@ -280,6 +287,15 @@ export function DesignerChecksWorkspace({
   const [slWeld, setSlWeld] = useState<SteelWeldSeamType>('double');
   const [slLocalStress, setSlLocalStress] = useState(false);
   const [slSpacing, setSlSpacing] = useState('');
+
+  // Стальная консоль / кронштейн (СП 16)
+  const [cbKind, setCbKind] = useState<CorbelLoadKind>('point');
+  const [cbProfile, setCbProfile] = useState('30B1');
+  const [cbL, setCbL] = useState('1.2');
+  const [cbP, setCbP] = useState('40'), [cbQ, setCbQ] = useState('6');
+  const [cbRy, setCbRy] = useState('240'), [cbGammaC, setCbGammaC] = useState('1');
+  const [cbDefl, setCbDefl] = useState('200');
+  const [cbKf, setCbKf] = useState('10'), [cbRwf, setCbRwf] = useState('180');
 
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
@@ -571,6 +587,23 @@ export function DesignerChecksWorkspace({
           }),
         };
       }
+      if (mod === 'steel-corbel') {
+        return {
+          ok: true as const, kind: 'steel-corbel' as const,
+          res: checkSteelCorbel({
+            profileId: cbProfile,
+            lengthM: parseNum(cbL),
+            loadKind: cbKind,
+            pointLoadKN: parseNum(cbP || '0'),
+            uniformLoadKNM: parseNum(cbQ || '0'),
+            ryMPa: parseNum(cbRy),
+            gammaC: parseNum(cbGammaC || '1'),
+            deflectionLimitDenom: parseNum(cbDefl || '200'),
+            weldLegMm: parseNum(cbKf),
+            rwfMPa: parseNum(cbRwf),
+          }),
+        };
+      }
       if (mod === 'masonry') {
         if (masKind === 'pier') {
           return { ok: true as const, kind: 'masonry' as const, res: checkMasonryPier({ material: masMat, resistanceMPa: parseNum(masR), widthMm: parseNum(masB), heightMm: parseNum(masH), wallHeightM: parseNum(masWallH), support: masSupport, axialForceKN: parseNum(masN), momentKNM: parseNum(masM || '0') }) };
@@ -654,6 +687,7 @@ export function DesignerChecksWorkspace({
     npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
     slKind, slH, slTw, slBf, slTf, slRy, slLambda, slWeld, slLocalStress, slSpacing,
+    cbKind, cbProfile, cbL, cbP, cbQ, cbRy, cbGammaC, cbDefl, cbKf, cbRwf,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
@@ -831,6 +865,19 @@ export function DesignerChecksWorkspace({
         { key: 'rib', label: 'Минимальные размеры ребра b_r × t_r, мм', value: `${computed.res.stiffenerWidthMinMm} × ${computed.res.stiffenerThicknessMinMm}` },
         { key: 'flange', label: 'Свес пояса b_ef/t_f к пределу', value: `${computed.res.flangeSlenderness.toFixed(1)} ≤ ${computed.res.flangeLimit.toFixed(1)}` },
         { key: 'passes', label: 'Местная устойчивость обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'steel-corbel') {
+      title = `СП 16 Консоль ${computed.res.profile.name}, L=${cbL} м (M=${fmt(computed.res.momentKNM, 1)} кН·м)`;
+      results = [
+        { key: 'M', label: 'Момент в опорном сечении M', value: computed.res.momentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'Q', label: 'Поперечная сила Q', value: computed.res.shearKN, unitId: 'kN', precision: 2 },
+        { key: 'sigma', label: 'Нормальное напряжение σ', value: computed.res.bendingStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'tau', label: 'Касательное напряжение τ', value: computed.res.shearStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'f', label: 'Прогиб конца консоли f', value: computed.res.deflectionMm, unitId: 'mm', precision: 1 },
+        { key: 'fLim', label: 'Предельный прогиб [f]', value: computed.res.deflectionLimitMm, unitId: 'mm', precision: 1 },
+        { key: 'weld', label: 'Напряжение в шве τ_w', value: computed.res.weldStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'util', label: 'Использование по худшему условию', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Консоль проходит', value: computed.res.passes },
       ];
     } else if (computed.kind === 'masonry') {
       const mr = computed.res;
@@ -1405,6 +1452,7 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
         <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
         <button className={`field-tab-btn ${mod === 'steel-local' ? 'active' : ''}`} onClick={() => setMod('steel-local')}>СП 16 · Местная устойчивость</button>
+        <button className={`field-tab-btn ${mod === 'steel-corbel' ? 'active' : ''}`} onClick={() => setMod('steel-corbel')}>СП 16 · Консоль и кронштейн</button>
         <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
         <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
         <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
@@ -2137,10 +2185,116 @@ export function DesignerChecksWorkspace({
         </>
       )}
 
+      {mod === 'steel-corbel' && (
+        <>
+          <div className="form-grid">
+            <label>Схема нагружения
+              <select value={cbKind} onChange={e => setCbKind(e.target.value as CorbelLoadKind)}>
+                {(Object.keys(CORBEL_LOAD_KIND_LABELS) as CorbelLoadKind[]).map(k => (
+                  <option key={k} value={k}>{CORBEL_LOAD_KIND_LABELS[k]}</option>
+                ))}
+              </select>
+            </label>
+            <label>Профиль консоли
+              <select value={cbProfile} onChange={e => setCbProfile(e.target.value)}>
+                {ALL_STEEL_PROFILES_CATALOG.map(p => (
+                  <option key={p.id} value={p.id}>{p.name} · W_x = {p.wxCm3} см³</option>
+                ))}
+              </select>
+            </label>
+            <label>Вылет консоли L, м<input inputMode="decimal" value={cbL} onChange={e => setCbL(e.target.value)} /></label>
+            <label>Сила на конце P, кН<input inputMode="decimal" value={cbP} onChange={e => setCbP(e.target.value)} /></label>
+            <label>Равномерная нагрузка q, кН/м<input inputMode="decimal" value={cbQ} onChange={e => setCbQ(e.target.value)} /></label>
+            <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={cbRy} onChange={e => setCbRy(e.target.value)} /></label>
+            <label>Коэффициент условий работы γc<input inputMode="decimal" value={cbGammaC} onChange={e => setCbGammaC(e.target.value)} /></label>
+            <label>Предельный прогиб L/n<input inputMode="numeric" value={cbDefl} onChange={e => setCbDefl(e.target.value)} /></label>
+            <label>Катет сварного шва k_f, мм<input inputMode="decimal" value={cbKf} onChange={e => setCbKf(e.target.value)} /></label>
+            <label>R_wf шва, МПа<input inputMode="decimal" value={cbRwf} onChange={e => setCbRwf(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'steel-corbel' && (
+            <>
+              <div className="structural-diagram-card" style={{ marginTop: 12 }}>
+                <div className="structural-diagram-bar">
+                  <span>Консоль {computed.res.profile.name} · L = {cbL} м · шов k_f = {cbKf} мм по контуру примыкания</span>
+                  <span className={`status-pill ${computed.res.passes ? 'verified' : 'warning'}`}>
+                    {computed.res.passes ? 'Проходит' : 'Не проходит'} · {fmt(computed.res.utilization * 100, 0)} %
+                  </span>
+                </div>
+                <svg viewBox="0 0 320 180" className="structural-svg" style={{ maxHeight: 180 }} role="img" aria-label="Схема консоли с нагрузкой и эпюрой момента">
+                  {(() => {
+                    const x0 = 84, y0 = 100, len = 190;
+                    const triH = 60;
+                    const pointKN = cbKind === 'uniform' ? 0 : parseNum(cbP || '0');
+                    const uniformKNM = cbKind === 'point' ? 0 : parseNum(cbQ || '0');
+                    return (
+                      <>
+                        <rect x={40} y={54} width={44} height={92} fill="rgba(148,163,184,0.22)" stroke="#94a3b8" strokeWidth={1.5} />
+                        <text x={62} y={44} textAnchor="middle" fontSize={9} fill="currentColor">стойка</text>
+                        <rect x={x0} y={y0 - 14} width={len} height={28} fill="rgba(56,189,248,0.16)" stroke="#38bdf8" strokeWidth={2} />
+                        <line x1={x0} y1={y0 - 14} x2={x0 + len} y2={y0 - 14} stroke="#38bdf8" strokeWidth={2} />
+                        <line x1={x0} y1={y0 + 14} x2={x0 + len} y2={y0 + 14} stroke="#38bdf8" strokeWidth={2} />
+                        <line x1={x0 + 2} y1={y0 - 18} x2={x0 + 2} y2={y0 + 18} stroke="#f97316" strokeWidth={3} opacity={0.9} />
+                        <text x={x0 + 4} y={y0 - 24} fontSize={8.5} fill="#f97316">шов</text>
+                        {pointKN > 0 && (
+                          <>
+                            <line x1={x0 + len} y1={y0 - 42} x2={x0 + len} y2={y0 - 18} stroke="#ef4444" strokeWidth={2.5} />
+                            <polygon points={`${x0 + len - 5},${y0 - 24} ${x0 + len + 5},${y0 - 24} ${x0 + len},${y0 - 14}`} fill="#ef4444" />
+                            <text x={x0 + len} y={y0 - 48} textAnchor="middle" fontSize={9.5} fill="#ef4444">P = {fmt(pointKN, 1)} кН</text>
+                          </>
+                        )}
+                        {uniformKNM > 0 && (
+                          <>
+                            <line x1={x0 + 20} y1={y0 - 34} x2={x0 + len - 4} y2={y0 - 34} stroke="#facc15" strokeWidth={2} />
+                            <text x={x0 + len / 2} y={y0 - 40} textAnchor="middle" fontSize={9} fill="#facc15">q = {fmt(uniformKNM, 1)} кН/м</text>
+                          </>
+                        )}
+                        <polyline points={`${x0},${y0 + 34} ${x0 + len},${y0 + 34} ${x0},${y0 + 34 + triH} ${x0},${y0 + 34}`} fill="rgba(249,115,22,0.12)" stroke="#f97316" strokeWidth={1.6} strokeDasharray="4 3" />
+                        <text x={x0 + 6} y={y0 + 34 + triH + 12} fontSize={9} fill="#f97316">M = {fmt(computed.res.momentKNM, 1)} кН·м</text>
+                        <text x={x0 + len / 2} y={176} textAnchor="middle" fontSize={9} fill="currentColor">
+                          σ = {fmt(computed.res.bendingStressMPa, 0)} МПа · f = {fmt(computed.res.deflectionMm, 1)} / {fmt(computed.res.deflectionLimitMm, 1)} мм
+                        </text>
+                      </>
+                    );
+                  })()}
+                </svg>
+              </div>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card">
+                  <span>Момент и поперечная сила</span>
+                  <b>M = {fmt(computed.res.momentKNM, 2)} кН·м</b>
+                  <small>Q = {fmt(computed.res.shearKN, 2)} кН в опорном сечении</small>
+                </div>
+                <div className="metric-card">
+                  <span>Нормальное и касательное напряжение</span>
+                  <b>{fmt(computed.res.bendingStressMPa, 1)} / {fmt(computed.res.shearStressMPa, 1)} МПа</b>
+                  <small>σ ≤ Ry·γc = {fmt(parseNum(cbRy) * (parseNum(cbGammaC) || 1), 0)} МПа · τ ≤ 0,58·Ry</small>
+                </div>
+                <div className="metric-card">
+                  <span>Прогиб конца консоли</span>
+                  <b>{fmt(computed.res.deflectionMm, 1)} мм</b>
+                  <small className={`status-pill ${computed.res.deflectionPasses ? 'verified' : 'warning'}`}>
+                    {computed.res.deflectionPasses ? '≤' : '>'} [f] = {fmt(computed.res.deflectionLimitMm, 1)} мм (L/{cbDefl})
+                  </small>
+                </div>
+                <div className="metric-card">
+                  <span>Сварные швы крепления</span>
+                  <b>{fmt(computed.res.weldStressMPa, 1)} МПа</b>
+                  <small>N = {fmt(computed.res.weldForceFromMomentKN, 1)} кН от момента · V = {fmt(computed.res.weldShearKN, 1)} кН · l_w = {fmt(computed.res.weldLengthMm, 0)} мм</small>
+                </div>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                Использование по худшему условию: <b>{fmt(computed.res.utilization * 100, 0)} %</b> · результат:{' '}
+                <b>{computed.res.passes ? 'КОНСОЛЬ ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                {computed.res.profile.areaCm2 ? ` · профиль ${computed.res.profile.name} (A = ${fmt(computed.res.profile.areaCm2, 1)} см², масса ${fmt(computed.res.profile.massKgPerM, 1)} кг/м)` : ''}
+              </div>
+            </>
+          )}
+        </>
+      )}
+
       {mod === 'footing-bearing' && (
         <div className="form-grid">
-          <label>Вертикальная нагрузка N, кН<input inputMode="decimal" value={nfbN} onChange={e => setNfbN(e.target.value)} /></label>
-          <label>Момент Mx, кН·м<input inputMode="decimal" value={nfbMx} onChange={e => setNfbMx(e.target.value)} /></label>
+          <label>Вертикальная нагрузка N, кН<input inputMode="decimal" value={nfbN} onChange={e => setNfbN(e.target.value)} /></label>          <label>Момент Mx, кН·м<input inputMode="decimal" value={nfbMx} onChange={e => setNfbMx(e.target.value)} /></label>
           <label>Момент My, кН·м<input inputMode="decimal" value={nfbMy} onChange={e => setNfbMy(e.target.value)} /></label>
           <label>Ширина подошвы B, м<input inputMode="decimal" value={nfbB} onChange={e => setNfbB(e.target.value)} /></label>
           <label>Длина подошвы L, м<input inputMode="decimal" value={nfbL} onChange={e => setNfbL(e.target.value)} /></label>
