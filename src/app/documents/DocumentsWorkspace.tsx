@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, LayoutGrid, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
+import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
 import {
@@ -68,13 +69,15 @@ import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 import { BlankFormsPanel } from './BlankFormsPanel';
+import { ElementPassportPanel } from './ElementPassportPanel';
 import { ObjectReadinessPanel } from './ObjectReadinessPanel';
 import { PprPanel } from './PprPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  passport: { title: 'Паспорт элемента', hint: 'Проверки, ВОР, КОКК, АОСР, дефицит материалов и замечания по выбранной конструкции', Icon: FileText },
   ppr: { title: 'ППР · Проект производства работ', hint: '14 разделов, графики движения рабочих и поступления материалов по дням, ПК и ТТК', Icon: ClipboardList },
   readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
   acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
@@ -147,6 +150,7 @@ export function DocumentsWorkspace({
   const [kokkList, setKokkList] = useState<KokkInspectionRecord[]>([]);
   const [executiveActsList, setExecutiveActsList] = useState<ExecutiveActRecord[]>([]);
   const [projectSolids, setProjectSolids] = useState<SolidModel[]>([]);
+  const [projectCalculations, setProjectCalculations] = useState<CalculationTask[]>([]);
   const [participantsTpl, setParticipantsTpl] = useState<ProjectParticipantsTemplate | null>(null);
   const [prefillAosr, setPrefillAosr] = useState<SmartAosrDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -250,10 +254,10 @@ export function DocumentsWorkspace({
 
   const refresh = async () => {
     if (!projectId) {
-      setWorkItems([]); setAcceptances([]); setInspections([]); setAttachments([]); setPourLogs([]); setBatches([]); setGeodeticPoints([]); setWeldingLogs([]); setCustomTtkTemplates([]); setKokkList([]); setExecutiveActsList([]); setProjectSolids([]); setParticipantsTpl(null);
+      setWorkItems([]); setAcceptances([]); setInspections([]); setAttachments([]); setPourLogs([]); setBatches([]); setGeodeticPoints([]); setWeldingLogs([]); setCustomTtkTemplates([]); setKokkList([]); setExecutiveActsList([]); setProjectSolids([]); setProjectCalculations([]); setParticipantsTpl(null);
       return;
     }
-    const [w, acc, ins, att, pours, bt, geo, weld, ttks, kokks, actsRows, sols, tpl] = await Promise.all([
+    const [w, acc, ins, att, pours, bt, geo, weld, ttks, kokks, actsRows, sols, tpl, calcs] = await Promise.all([
       ptoRepository.listWorkItems(projectId),
       ptoRepository.listAcceptances(projectId),
       ptoRepository.listInspections(projectId),
@@ -267,6 +271,7 @@ export function DocumentsWorkspace({
       ptoRepository.listActs(projectId),
       solidRepository.list(projectId),
       ptoRepository.getParticipantsTemplate(projectId),
+      calculationRepository.list(),
     ]);
     const sortedW = w.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     setWorkItems(sortedW);
@@ -282,6 +287,7 @@ export function DocumentsWorkspace({
     setKokkList(kokks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     setExecutiveActsList(actsRows.sort((a, b) => b.actDate.localeCompare(a.actDate)));
     setProjectSolids(sols);
+    setProjectCalculations(calcs.filter(c => c.projectId === projectId));
     setParticipantsTpl(tpl ?? null);
   };
 
@@ -374,6 +380,13 @@ export function DocumentsWorkspace({
   useEffect(() => {
     void refresh().catch(() => onNotify('Не удалось загрузить документы ПТО.'));
   }, [projectId]);
+
+  useEffect(() => {
+    if (tab !== 'passport' || !projectId) return;
+    void calculationRepository.list()
+      .then(calcs => setProjectCalculations(calcs.filter(c => c.projectId === projectId)))
+      .catch(() => undefined);
+  }, [tab, projectId]);
 
   const createWorkItem = async () => {
     if (!projectId) { onNotify('Сначала создайте проект.'); return; }
@@ -704,6 +717,7 @@ export function DocumentsWorkspace({
   );
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'passport', title: 'Паспорт элемента', detail: 'Проверки, ВОР, КОКК, АОСР и замечания по конструкции', Icon: FileText },
     { id: 'ppr', title: 'ППР', detail: '14 разделов · графики по дням · ПК и ТТК', Icon: ClipboardList },
     { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
     { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
@@ -809,6 +823,22 @@ export function DocumentsWorkspace({
             />
           )}
           {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
+          {tab === 'passport' && (
+            <ElementPassportPanel
+              projectName="Проект не выбран"
+              elements={[]}
+              selectedElementId=""
+              onSelectElement={() => undefined}
+              calculations={[]}
+              workItems={[]}
+              acceptances={[]}
+              batches={[]}
+              kokkList={[]}
+              acts={[]}
+              inspections={[]}
+              onNotify={onNotify}
+            />
+          )}
         </>
       ) : (
         <>
@@ -851,6 +881,23 @@ export function DocumentsWorkspace({
 
           {tab === 'blanks' && (
             <BlankFormsPanel project={projects.find(p => p.id === projectId)} onNotify={onNotify} />
+          )}
+
+          {tab === 'passport' && (
+            <ElementPassportPanel
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              elements={projectElements}
+              selectedElementId={passportElementId}
+              onSelectElement={setPassportElementId}
+              calculations={projectCalculations}
+              workItems={workItems}
+              acceptances={acceptances}
+              batches={batches}
+              kokkList={kokkList}
+              acts={executiveActsList}
+              inspections={inspections}
+              onNotify={onNotify}
+            />
           )}
 
           {tab === 'ttk-kokk' && (

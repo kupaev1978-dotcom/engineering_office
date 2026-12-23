@@ -176,8 +176,13 @@ export function DesignerChecksWorkspace({
 }) {
   const [mod, setMod] = useState<DesignerModule>('snow-wind-floor');
   const [saving, setSaving] = useState(false);
+  const [linkedElementId, setLinkedElementId] = useState('');
 
   const effectiveProjId = activeProjectId || projects[0]?.id || '';
+  const projectElements = useMemo(
+    () => elements.filter(e => e.projectId === effectiveProjId),
+    [elements, effectiveProjId],
+  );
   const [transfers, setTransfers] = useState<LoadTransferEntry[]>(() => listLoadTransfers(effectiveProjId));
   const [selectedTransferId, setSelectedTransferId] = useState('');
 
@@ -870,7 +875,7 @@ export function DesignerChecksWorkspace({
     seisPoints, seisSoil, seisBuilding, seisFloors, seisFloorH, seisFloorWeight,
   ]);
 
-  const buildSnapshot = async (projId: string) => {
+  const buildSnapshot = async (projId: string, elementId?: string | null) => {
     if (!computed.ok) return null;
     const steps = computed.res.steps;
     let title = 'Конструктивный расчёт';
@@ -1334,6 +1339,7 @@ export function DesignerChecksWorkspace({
           : [];
     return createFieldCalculationRecord({
       projectId: projId,
+      elementId: elementId ?? null,
       moduleId: `designer-${computed.kind}`,
       title,
       inputs,
@@ -1345,7 +1351,7 @@ export function DesignerChecksWorkspace({
   };
 
   const exportModule = async (format: 'docx' | 'xlsx', share: boolean) => {
-    const rec = await buildSnapshot(effectiveProjId || 'standalone');
+    const rec = await buildSnapshot(effectiveProjId || 'standalone', linkedElementId || null);
     if (!rec) return;
     const pName = projects.find(p => p.id === effectiveProjId)?.name ?? 'Конструктор';
     const blob = format === 'docx'
@@ -1358,7 +1364,7 @@ export function DesignerChecksWorkspace({
   };
 
   const exportReport = async (format: 'docx' | 'pdf') => {
-    const rec = await buildSnapshot(effectiveProjId || 'standalone');
+    const rec = await buildSnapshot(effectiveProjId || 'standalone', linkedElementId || null);
     if (!rec) return;
     const project = projects.find(p => p.id === effectiveProjId);
     await exportCalculationReport({
@@ -1377,7 +1383,7 @@ export function DesignerChecksWorkspace({
     if (!effectiveProjId) { onNotify('Сначала создайте проект.'); return; }
     setSaving(true);
     try {
-      const rec = await buildSnapshot(effectiveProjId);
+      const rec = await buildSnapshot(effectiveProjId, linkedElementId || null);
       if (!rec) return;
       await calculationRepository.save(rec.task, rec.revision);
       onCalculationSaved?.();
@@ -1772,6 +1778,18 @@ export function DesignerChecksWorkspace({
         <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
         <button className={`field-tab-btn ${mod === 'elastic-foundation' ? 'active' : ''}`} onClick={() => setMod('elastic-foundation')}>СП 22 · Упругое основание</button>
         <button className={`field-tab-btn ${mod === 'seismic-sp14' ? 'active' : ''}`} onClick={() => setMod('seismic-sp14')}>СП 14 · Сейсмика</button>
+      </div>
+
+      <div className="form-grid" style={{ marginTop: 10 }}>
+        <label className="form-wide">
+          Привязать сохраняемую проверку к элементу проекта (для паспорта элемента)
+          <select value={linkedElementId} onChange={e => setLinkedElementId(e.target.value)}>
+            <option value="">Без привязки к элементу</option>
+            {projectElements.map(el => (
+              <option key={el.id} value={el.id}>{el.code} · {el.name}</option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {supportsLoadLinking && (
