@@ -57,11 +57,21 @@ import {
   type SteelBucklingCurve,
 } from '../../core/structural/normChecks';
 import {
+  MASONRY_BRICK_GRADES,
+  MASONRY_GROUP_LABELS,
   MASONRY_MATERIALS,
+  MASONRY_MORTAR_GRADES,
+  MASONRY_SHEAR_SECTION_LABELS,
+  MASONRY_SUPPORT_LENGTH_FACTOR,
   checkMasonryLintel,
   checkMasonryLocalCompression,
   checkMasonryPier,
+  checkMasonryReinforcedCompression,
+  checkMasonryShear,
+  checkMasonryWallStability,
+  type MasonryGroup,
   type MasonryMaterialId,
+  type MasonryShearSection,
   type MasonrySupportMode,
 } from '../../core/structural/masonryChecks';
 import {
@@ -338,8 +348,8 @@ export function DesignerChecksWorkspace({
   const [nfbN, setNfbN] = useState('650'), [nfbMx, setNfbMx] = useState('45'), [nfbMy, setNfbMy] = useState('15');
   const [nfbB, setNfbB] = useState('2.0'), [nfbL, setNfbL] = useState('2.2'), [nfbD, setNfbD] = useState('1.5'), [nfbR, setNfbR] = useState('220');
 
-  // 9. Masonry SP 15: pier compression, local compression under support, lintel bearing
-  const [masKind, setMasKind] = useState<'pier' | 'bearing' | 'lintel'>('pier');
+  // 9. Masonry SP 15: pier compression, local compression, lintel bearing, shear, wall stability, mesh reinforcement
+  const [masKind, setMasKind] = useState<'pier' | 'bearing' | 'lintel' | 'shear' | 'stability' | 'reinforced'>('pier');
   const [masMat, setMasMat] = useState<MasonryMaterialId>('brick-ceramic');
   const [masR, setMasR] = useState(String(MASONRY_MATERIALS['brick-ceramic'].defaultRMPa));
   const [masB, setMasB] = useState('1200'), [masH, setMasH] = useState('380');
@@ -348,6 +358,17 @@ export function DesignerChecksWorkspace({
   const [masBearW, setMasBearW] = useState('250'), [masBearL, setMasBearL] = useState('190');
   const [masPattern, setMasPattern] = useState<'uniform' | 'concentrated'>('uniform');
   const [masLq, setMasLq] = useState('14'), [masLspan, setMasLspan] = useState('1.5'), [masLsup, setMasLsup] = useState('150');
+  // Срез кладки (п. 7.20) и устойчивость стены (п. 7.7, 9.20–9.24), армирование сетками (п. 7.31)
+  const [masShearQ, setMasShearQ] = useState('45'), [masShearN, setMasShearN] = useState('180'), [masShearM, setMasShearM] = useState('0');
+  const [masShearSection, setMasShearSection] = useState<MasonryShearSection>('unbonded');
+  const [masMortar, setMasMortar] = useState('50'), [masBrick, setMasBrick] = useState('100');
+  const [masHollow, setMasHollow] = useState(true), [masWet, setMasWet] = useState(false);
+  const [masWallT, setMasWallT] = useState('380'), [masWallLen, setMasWallLen] = useState('1200');
+  const [masFreeLen, setMasFreeLen] = useState('4.5'), [masGroup, setMasGroup] = useState<MasonryGroup>('I');
+  const [masOpenings, setMasOpenings] = useState('0.8'), [masLongReinf, setMasLongReinf] = useState(false), [masTopUnbraced, setMasTopUnbraced] = useState(false);
+  const [masMIn, setMasMIn] = useState('18'), [masMOut, setMasMOut] = useState('12');
+  const [masMeshD, setMasMeshD] = useState('4'), [masMeshC, setMasMeshC] = useState('100'), [masMeshS, setMasMeshS] = useState('200');
+  const [masMeshRs, setMasMeshRs] = useState('263'), [masVoids, setMasVoids] = useState('8');
 
   // 10. Fire resistance SP 2.13130: RC slabs/columns and steel members
   const [frKind, setFrKind] = useState<FireMemberKind>('rc-slab');
@@ -719,7 +740,45 @@ export function DesignerChecksWorkspace({
         if (masKind === 'bearing') {
           return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLocalCompression({ material: masMat, resistanceMPa: parseNum(masR), loadKN: parseNum(masN), bearingWidthMm: parseNum(masBearW), bearingLengthMm: parseNum(masBearL), loadPattern: masPattern }) };
         }
-        return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLintel({ material: masMat, resistanceMPa: parseNum(masR), uniformLoadKNM: parseNum(masLq), spanM: parseNum(masLspan), supportDepthMm: parseNum(masLsup), wallThicknessMm: parseNum(masBearW) }) };
+        if (masKind === 'lintel') {
+          return { ok: true as const, kind: 'masonry' as const, res: checkMasonryLintel({ material: masMat, resistanceMPa: parseNum(masR), uniformLoadKNM: parseNum(masLq), spanM: parseNum(masLspan), supportDepthMm: parseNum(masLsup), wallThicknessMm: parseNum(masBearW) }) };
+        }
+        if (masKind === 'shear') {
+          return {
+            ok: true as const, kind: 'masonry' as const,
+            res: checkMasonryShear({
+              material: masMat, widthMm: parseNum(masWallLen), heightMm: parseNum(masWallT),
+              shearForceKN: parseNum(masShearQ), axialForceKN: parseNum(masShearN || '0'), momentKNM: parseNum(masShearM || '0'),
+              section: masShearSection, mortarGrade: parseNum(masMortar), brickGrade: parseNum(masBrick),
+              hollow: masHollow, wet: masWet,
+            }),
+          };
+        }
+        if (masKind === 'stability') {
+          return {
+            ok: true as const, kind: 'masonry' as const,
+            res: checkMasonryWallStability({
+              material: masMat, resistanceMPa: parseNum(masR),
+              thicknessMm: parseNum(masWallT), lengthMm: parseNum(masWallLen), storeyHeightM: parseNum(masWallH),
+              freeLengthM: masFreeLen.trim() ? parseNum(masFreeLen) : undefined,
+              support: masSupport, mortarGrade: parseNum(masMortar), masonryGroup: masGroup,
+              openingsRatio: masOpenings.trim() ? parseNum(masOpenings) : undefined,
+              longitudinalReinforcement: masLongReinf, topUnbraced: masTopUnbraced,
+              axialForceKN: parseNum(masN), momentInPlaneKNM: parseNum(masMIn || '0'), momentOutOfPlaneKNM: parseNum(masMOut || '0'),
+            }),
+          };
+        }
+        return {
+          ok: true as const, kind: 'masonry' as const,
+          res: checkMasonryReinforcedCompression({
+            material: masMat, resistanceMPa: parseNum(masR),
+            wireDiameterMm: parseNum(masMeshD), cellMm: parseNum(masMeshC), layerStepMm: parseNum(masMeshS),
+            steelRsMPa: parseNum(masMeshRs || '0') || undefined, voidRatioPercent: parseNum(masVoids || '0'),
+            mortarGrade: parseNum(masMortar),
+            widthMm: parseNum(masB), heightMm: parseNum(masH), wallHeightM: parseNum(masWallH), support: masSupport,
+            axialForceKN: parseNum(masN), momentKNM: parseNum(masM || '0'),
+          }),
+        };
       }
       if (mod === 'fire-resistance') {
         return {
@@ -802,6 +861,9 @@ export function DesignerChecksWorkspace({
     cbSelfWeight, cbTw, cbTf, cbBracing, cbTopFlange, cbEcc,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
+    masShearQ, masShearN, masShearM, masShearSection, masMortar, masBrick, masHollow, masWet,
+    masWallT, masWallLen, masFreeLen, masGroup, masOpenings, masLongReinf, masTopUnbraced, masMIn, masMOut,
+    masMeshD, masMeshC, masMeshS, masMeshRs, masVoids,
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
     efKind, efL, efB, efH, efE, efK, efQ, efP, efPa, efR, efSlim,
     efsB, efsL, efsN, efsMx, efsMy, efsK, efsR, efsSlim, efsTilt,
@@ -1054,13 +1116,47 @@ export function DesignerChecksWorkspace({
           { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
           { key: 'passes', label: 'Смятие проходит', value: mr.passes },
         ];
-      } else {
+      } else if (mr.check === 'lintel') {
         title = `СП 15 Кладка · опирание перемычки L=${masLspan} м`;
         results = [
           { key: 'N', label: 'Опорная реакция N', value: mr.reactionKN, unitId: 'kN', precision: 1 },
           { key: 'Nult', label: 'Несущая способность под опорой', value: mr.capacityKN, unitId: 'kN', precision: 1 },
           { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
           { key: 'passes', label: 'Опирание перемычки проходит', value: mr.passes },
+        ];
+      } else if (mr.check === 'shear') {
+        title = `СП 15 Кладка · срез по ${mr.section === 'bonded' ? 'перевязанному сечению' : 'неперевязанным швам'} (Q=${masShearQ} кН)`;
+        results = [
+          { key: 'Rsq', label: 'Расчётное сопротивление срезу R_sq', value: mr.resistanceSqMPa, unitId: 'MPa', precision: 3 },
+          { key: 'sigma0', label: 'Напряжение обжатия σ₀', value: mr.averageCompressionMPa, unitId: 'MPa', precision: 4 },
+          { key: 'term', label: 'Второй член 0,8·n·μ·σ₀', value: mr.compressionTermMPa, unitId: 'MPa', precision: 4 },
+          { key: 'area', label: 'Площадь среза A', value: mr.areaMm2, unitId: 'mm2', precision: 0 },
+          { key: 'Qult', label: 'Несущая способность Q_ult', value: mr.capacityKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Кладка на срез проходит', value: mr.passes },
+        ];
+      } else if (mr.check === 'wall-stability') {
+        title = `СП 15 Стена ${masWallT}×${masWallLen} мм, H=${masWallH} м · устойчивость в плоскости и из неё`;
+        results = [
+          { key: 'Nin', label: 'Несущая способность в плоскости стены', value: mr.inPlaneCapacityKN, unitId: 'kN', precision: 1 },
+          { key: 'Nout', label: 'Несущая способность из плоскости стены', value: mr.outOfPlaneCapacityKN, unitId: 'kN', precision: 1 },
+          { key: 'phiIn', label: 'Коэффициент φ в плоскости', value: mr.inPlanePhi, precision: 3 },
+          { key: 'phiOut', label: 'Коэффициент φ из плоскости', value: mr.outOfPlanePhi, precision: 3 },
+          { key: 'beta', label: 'Отношение β = H/h', value: mr.slendernessRatio, precision: 1 },
+          { key: 'betaU', label: 'Предельное отношение β_u', value: mr.slendernessLimit, precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Стена проходит', value: mr.passes },
+        ];
+      } else {
+        title = `СП 15 Армированная сетками кладка Ø${masMeshD} ${masMeshC}×${masMeshC}/${masMeshS} мм (N=${masN} кН)`;
+        results = [
+          { key: 'mu', label: 'Процент армирования μ', value: mr.percentMu, precision: 3 },
+          { key: 'muLimit', label: 'Предел μ ≤ 50·R/R_s', value: mr.meshLimitPercent, precision: 3 },
+          { key: 'Rsk', label: 'Расчётное сопротивление R_sk', value: mr.resistanceSkMPa, unitId: 'MPa', precision: 2 },
+          { key: 'phi', label: 'Коэффициент φ при α_sk', value: mr.phi, precision: 3 },
+          { key: 'Nult', label: 'Несущая способность N_ult', value: mr.capacityKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: mr.utilization, precision: 3 },
+          { key: 'passes', label: 'Армированная кладка проходит', value: mr.passes },
         ];
       }
     } else if (computed.kind === 'fire-resistance') {
@@ -1131,7 +1227,60 @@ export function DesignerChecksWorkspace({
         { key: 'passes', label: 'Устойчивость обеспечена', value: computed.res.passes },
       ];
     }
-    const inputs = computed.kind === 'fire-resistance'
+    const inputs = computed.kind === 'masonry'
+      ? (computed.res.check === 'shear'
+        ? [
+            { key: 'kind', label: 'Расчёт', value: 'Срез и скалывание кладки' },
+            { key: 'material', label: 'Материал кладки', value: MASONRY_MATERIALS[masMat].label },
+            { key: 'section', label: 'Расчётное сечение', value: MASONRY_SHEAR_SECTION_LABELS[computed.res.section] },
+            { key: 'Q', label: 'Поперечная сила Q, кН', value: parseNum(masShearQ), unitId: 'kN' },
+            { key: 'N', label: 'Продольная сила N, кН', value: parseNum(masShearN || '0'), unitId: 'kN' },
+            { key: 'M', label: 'Момент M, кН·м', value: parseNum(masShearM || '0'), unitId: 'kN*m' },
+            { key: 'b', label: 'Длина сечения среза b, мм', value: parseNum(masWallLen), unitId: 'mm' },
+            { key: 'h', label: 'Толщина сечения h, мм', value: parseNum(masWallT), unitId: 'mm' },
+            { key: 'mortar', label: 'Марка раствора', value: `М${masMortar}` },
+            { key: 'brick', label: 'Марка кирпича', value: masBrick },
+            { key: 'hollow', label: 'Пустотелый кирпич (n = 0,5)', value: masHollow },
+            { key: 'wet', label: 'Влажное состояние (μ = 0,6)', value: masWet },
+          ]
+        : computed.res.check === 'wall-stability'
+          ? [
+              { key: 'kind', label: 'Расчёт', value: 'Устойчивость стены в плоскости и из плоскости' },
+              { key: 'material', label: 'Материал кладки', value: MASONRY_MATERIALS[masMat].label },
+              { key: 'R', label: 'Расчётное сопротивление кладки R, МПа', value: parseNum(masR), unitId: 'MPa' },
+              { key: 'h', label: 'Толщина стены h, мм', value: parseNum(masWallT), unitId: 'mm' },
+              { key: 'b', label: 'Длина участка стены b, мм', value: parseNum(masWallLen), unitId: 'mm' },
+              { key: 'H', label: 'Высота этажа H, м', value: parseNum(masWallH), unitId: 'm' },
+              { key: 'l', label: 'Свободная длина стены l, м', value: parseNum(masFreeLen || '0'), unitId: 'm' },
+              { key: 'support', label: 'Расчётная длина l₀/H', value: MASONRY_SUPPORT_LENGTH_FACTOR[masSupport] },
+              { key: 'mortar', label: 'Марка раствора', value: `М${masMortar}` },
+              { key: 'group', label: 'Группа кладки', value: MASONRY_GROUP_LABELS[masGroup] },
+              { key: 'openings', label: 'Отношение A_п/A_b', value: parseNum(masOpenings || '0') },
+              { key: 'longReinf', label: 'Продольное армирование в швах', value: masLongReinf },
+              { key: 'topUnbraced', label: 'Верх не закреплён', value: masTopUnbraced },
+              { key: 'N', label: 'Продольная сила N, кН', value: parseNum(masN), unitId: 'kN' },
+              { key: 'Min', label: 'Момент в плоскости стены, кН·м', value: parseNum(masMIn || '0'), unitId: 'kN*m' },
+              { key: 'Mout', label: 'Момент из плоскости стены, кН·м', value: parseNum(masMOut || '0'), unitId: 'kN*m' },
+            ]
+          : computed.res.check === 'reinforced'
+            ? [
+                { key: 'kind', label: 'Расчёт', value: 'Армированная сетками кладка' },
+                { key: 'material', label: 'Материал кладки', value: MASONRY_MATERIALS[masMat].label },
+                { key: 'R', label: 'Расчётное сопротивление кладки R, МПа', value: parseNum(masR), unitId: 'MPa' },
+                { key: 'd', label: 'Диаметр стержня сетки, мм', value: parseNum(masMeshD), unitId: 'mm' },
+                { key: 'C', label: 'Размер ячейки C, мм', value: parseNum(masMeshC), unitId: 'mm' },
+                { key: 'S', label: 'Шаг сеток по высоте S, мм', value: parseNum(masMeshS), unitId: 'mm' },
+                { key: 'Rs', label: 'R_s арматуры сетки, МПа', value: parseNum(masMeshRs || '0'), unitId: 'MPa' },
+                { key: 'voids', label: 'Пустотность кирпича, %', value: parseNum(masVoids || '0') },
+                { key: 'mortar', label: 'Марка раствора', value: `М${masMortar}` },
+                { key: 'b', label: 'Ширина сечения b, мм', value: parseNum(masB), unitId: 'mm' },
+                { key: 'h', label: 'Высота сечения h, мм', value: parseNum(masH), unitId: 'mm' },
+                { key: 'H', label: 'Высота стены H, м', value: parseNum(masWallH), unitId: 'm' },
+                { key: 'N', label: 'Продольная сила N, кН', value: parseNum(masN), unitId: 'kN' },
+                { key: 'M', label: 'Момент M, кН·м', value: parseNum(masM || '0'), unitId: 'kN*m' },
+              ]
+            : [])
+      : computed.kind === 'fire-resistance'
       ? [
           { key: 'memberKind', label: 'Вид конструкции', value: FIRE_MEMBER_KIND_LABELS[frKind] },
           { key: 'degree', label: 'Степень огнестойкости здания', value: frDegree },
@@ -2672,10 +2821,13 @@ export function DesignerChecksWorkspace({
         <>
           <div className="form-grid">
             <label>Проверка кладки
-              <select value={masKind} onChange={e => setMasKind(e.target.value as 'pier' | 'bearing' | 'lintel')}>
+              <select value={masKind} onChange={e => setMasKind(e.target.value as typeof masKind)}>
                 <option value="pier">Простенок / столб на сжатие</option>
                 <option value="bearing">Смятие под опорой плиты или балки</option>
                 <option value="lintel">Опирание сборной перемычки</option>
+                <option value="shear">Срез и скалывание кладки (п. 7.20)</option>
+                <option value="stability">Устойчивость стены в плоскости и из плоскости</option>
+                <option value="reinforced">Армированная сетками кладка (п. 7.31)</option>
               </select>
             </label>
             <label>Материал кладки
@@ -2701,9 +2853,10 @@ export function DesignerChecksWorkspace({
               <label>Высота стены H, м<input inputMode="decimal" value={masWallH} onChange={e => setMasWallH(e.target.value)} /></label>
               <label>Закрепление концов
                 <select value={masSupport} onChange={e => setMasSupport(e.target.value as MasonrySupportMode)}>
-                  <option value="floor">Перекрытия (l₀ = 0,9H)</option>
+                  <option value="floor">Перекрытия сборные (l₀ = 0,9H)</option>
+                  <option value="monolithic">Монолитные по контуру (l₀ = 0,8H)</option>
                   <option value="pinned">Шарниры (l₀ = H)</option>
-                  <option value="cantilever">Консоль (l₀ = 2H)</option>
+                  <option value="cantilever">Свободно стоящая (l₀ = 2H)</option>
                 </select>
               </label>
               <label>Продольная сила N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
@@ -2721,12 +2874,172 @@ export function DesignerChecksWorkspace({
                 </select>
               </label>
             </div>
-          ) : (
+          ) : masKind === 'lintel' ? (
             <div className="form-grid">
               <label>Нагрузка на перемычку q, кН/м<input inputMode="decimal" value={masLq} onChange={e => setMasLq(e.target.value)} /></label>
               <label>Пролёт перемычки L, м<input inputMode="decimal" value={masLspan} onChange={e => setMasLspan(e.target.value)} /></label>
               <label>Глубина опирания a, мм<input inputMode="decimal" value={masLsup} onChange={e => setMasLsup(e.target.value)} /></label>
               <label>Толщина стены b, мм<input inputMode="decimal" value={masBearW} onChange={e => setMasBearW(e.target.value)} /></label>
+            </div>
+          ) : masKind === 'shear' ? (
+            <>
+              <div className="form-grid">
+                <label>Поперечная сила Q, кН<input inputMode="decimal" value={masShearQ} onChange={e => setMasShearQ(e.target.value)} /></label>
+                <label>Продольная сила N (обжатие), кН<input inputMode="decimal" value={masShearN} onChange={e => setMasShearN(e.target.value)} /></label>
+                <label>Момент M, кН·м<input inputMode="decimal" value={masShearM} onChange={e => setMasShearM(e.target.value)} /></label>
+                <label>Длина сечения среза b, мм<input inputMode="decimal" value={masWallLen} onChange={e => setMasWallLen(e.target.value)} /></label>
+                <label>Толщина сечения h, мм<input inputMode="decimal" value={masWallT} onChange={e => setMasWallT(e.target.value)} /></label>
+                <label>Расчётное сечение
+                  <select value={masShearSection} onChange={e => setMasShearSection(e.target.value as MasonryShearSection)}>
+                    {(Object.keys(MASONRY_SHEAR_SECTION_LABELS) as MasonryShearSection[]).map(k => (
+                      <option key={k} value={k}>{MASONRY_SHEAR_SECTION_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Марка раствора (табл. 6.11)
+                  <select value={masMortar} onChange={e => setMasMortar(e.target.value)}>
+                    {MASONRY_MORTAR_GRADES.map(g => <option key={g} value={String(g)}>М{String(g).replace('.', ',')}</option>)}
+                  </select>
+                </label>
+                <label>Марка кирпича (табл. 6.12)
+                  <select value={masBrick} onChange={e => setMasBrick(e.target.value)}>
+                    {MASONRY_BRICK_GRADES.map(g => <option key={g} value={String(g)}>{g}</option>)}
+                  </select>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={masHollow} onChange={e => setMasHollow(e.target.checked)} /> Пустотелый кирпич (n = 0,5)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={masWet} onChange={e => setMasWet(e.target.checked)} /> Влажное состояние (μ = 0,6)
+                </label>
+              </div>
+              <div className="thermal-zone-note" style={{ marginTop: 8 }}>
+                Q ≤ (R_sq + 0,8·n·μ·σ₀)·A по п. 7.20 СП 15.13330.2020. R_sq — по табл. 6.11 (неперевязанное сечение, марка раствора) или
+                по табл. 6.12 (перевязанное сечение, марка кирпича); по перевязанному сечению обжатие не учитывается, а R_sq относится
+                к площади нетто. σ₀ = 0,9·N/A; при e₀ &gt; 0,17h в расчёт вводится только сжатая часть сечения A_c.
+              </div>
+            </>
+          ) : masKind === 'stability' ? (
+            <>
+              <div className="form-grid">
+                <label>Толщина стены h, мм<input inputMode="decimal" value={masWallT} onChange={e => setMasWallT(e.target.value)} /></label>
+                <label>Длина участка стены b, мм<input inputMode="decimal" value={masWallLen} onChange={e => setMasWallLen(e.target.value)} /></label>
+                <label>Высота этажа H, м<input inputMode="decimal" value={masWallH} onChange={e => setMasWallH(e.target.value)} /></label>
+                <label>Свободная длина стены l, м<input inputMode="decimal" value={masFreeLen} onChange={e => setMasFreeLen(e.target.value)} placeholder="между поперечными стенами" /></label>
+                <label>Закрепление концов
+                  <select value={masSupport} onChange={e => setMasSupport(e.target.value as MasonrySupportMode)}>
+                    <option value="floor">Перекрытия сборные (l₀ = 0,9H)</option>
+                    <option value="monolithic">Монолитные по контуру (l₀ = 0,8H)</option>
+                    <option value="pinned">Шарниры (l₀ = H)</option>
+                    <option value="cantilever">Свободно стоящая (l₀ = 2H)</option>
+                  </select>
+                </label>
+                <label>Марка раствора (табл. 9.3)
+                  <select value={masMortar} onChange={e => setMasMortar(e.target.value)}>
+                    <option value="50">М50 и выше</option>
+                    <option value="25">М25</option>
+                    <option value="10">М10</option>
+                    <option value="4">М4</option>
+                  </select>
+                </label>
+                <label>Группа кладки (табл. 9.1)
+                  <select value={masGroup} onChange={e => setMasGroup(e.target.value as MasonryGroup)}>
+                    {(Object.keys(MASONRY_GROUP_LABELS) as MasonryGroup[]).map(g => (
+                      <option key={g} value={g}>{MASONRY_GROUP_LABELS[g]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Проёмы A_п/A_b (табл. 9.4)<input inputMode="decimal" value={masOpenings} onChange={e => setMasOpenings(e.target.value)} /></label>
+                <label>Продольная сила N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
+                <label>Момент в плоскости стены M, кН·м<input inputMode="decimal" value={masMIn} onChange={e => setMasMIn(e.target.value)} /></label>
+                <label>Момент из плоскости стены M, кН·м<input inputMode="decimal" value={masMOut} onChange={e => setMasMOut(e.target.value)} /></label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={masLongReinf} onChange={e => setMasLongReinf(e.target.checked)} /> Армирование в швах (β +20 %)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={masTopUnbraced} onChange={e => setMasTopUnbraced(e.target.checked)} /> Верх не закреплён (β −30 %)
+                </label>
+              </div>
+              <div className="thermal-zone-note" style={{ marginTop: 8 }}>
+                В плоскости стены — внецентренное сжатие по п. 7.7 (формула 7.4) с φ₁ = (φ + φ_c)/2 и ω по табл. 7.2;
+                из плоскости — п. 7.1 и 7.11 (при толщине 250 мм и менее добавляется случайный эксцентриситет 20 мм по п. 7.9).
+                Дополнительно проверяется предельное отношение β = H/h по п. 9.20–9.24 и свободная длина стены.
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="form-grid">
+                <label>Ширина сечения b, мм<input inputMode="decimal" value={masB} onChange={e => setMasB(e.target.value)} /></label>
+                <label>Высота сечения h, мм<input inputMode="decimal" value={masH} onChange={e => setMasH(e.target.value)} /></label>
+                <label>Высота стены H, м<input inputMode="decimal" value={masWallH} onChange={e => setMasWallH(e.target.value)} /></label>
+                <label>Закрепление концов
+                  <select value={masSupport} onChange={e => setMasSupport(e.target.value as MasonrySupportMode)}>
+                    <option value="floor">Перекрытия сборные (l₀ = 0,9H)</option>
+                    <option value="monolithic">Монолитные по контуру (l₀ = 0,8H)</option>
+                    <option value="pinned">Шарниры (l₀ = H)</option>
+                    <option value="cantilever">Свободно стоящая (l₀ = 2H)</option>
+                  </select>
+                </label>
+                <label>Продольная сила N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
+                <label>Момент M, кН·м<input inputMode="decimal" value={masM} onChange={e => setMasM(e.target.value)} /></label>
+                <label>Диаметр стержня сетки d, мм<input inputMode="decimal" value={masMeshD} onChange={e => setMasMeshD(e.target.value)} /></label>
+                <label>Размер ячейки C, мм<input inputMode="decimal" value={masMeshC} onChange={e => setMasMeshC(e.target.value)} /></label>
+                <label>Шаг сеток по высоте S, мм<input inputMode="decimal" value={masMeshS} onChange={e => setMasMeshS(e.target.value)} /></label>
+                <label>R_s арматуры сетки, МПа<input inputMode="decimal" value={masMeshRs} onChange={e => setMasMeshRs(e.target.value)} /></label>
+                <label>Пустотность кирпича, %<input inputMode="decimal" value={masVoids} onChange={e => setMasVoids(e.target.value)} /></label>
+                <label>Марка раствора
+                  <select value={masMortar} onChange={e => setMasMortar(e.target.value)}>
+                    <option value="50">М50 и выше</option>
+                    <option value="25">М25</option>
+                    <option value="10">М10</option>
+                  </select>
+                </label>
+              </div>
+              <div className="thermal-zone-note" style={{ marginTop: 8 }}>
+                Армированная сетками кладка считается как несущая: N ≤ mg·φ·R_sk·A (7.22), R_sk = R + p·R_s·μ/100 ≤ 2R (7.23),
+                μ = 2·A_st·100/(C·S) и μ ≤ 50·R/R_s по п. 7.31; при внецентренном сжатии — R_skb по (7.27) при e₀ ≤ 0,17h и λ_h ≤ 15
+                (п. 7.32). Упругая характеристика α_sk снижается по (6.4).
+              </div>
+            </>
+          )}
+          {computed.ok && computed.kind === 'masonry' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              {computed.res.check === 'pier' && (
+                <>Простенок: φ = {fmt(computed.res.phi, 3)}, mg = {fmt(computed.res.mg, 3)} · N = {masN} кН · несущая способность{' '}
+                  <b>{fmt(computed.res.capacityKN, 1)} кН</b> · использование {fmt(computed.res.utilization * 100, 0)} % ·{' '}
+                  <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                  {computed.res.meshSuggestion && ` · сетка Ø${computed.res.meshSuggestion.diameterMm} ${computed.res.meshSuggestion.cellMm}×${computed.res.meshSuggestion.cellMm} мм через ${computed.res.meshSuggestion.layerStepMm} мм (μ = ${fmt(computed.res.meshSuggestion.percentMu, 3)} %)`}
+                </>
+              )}
+              {computed.res.check === 'bearing' && (
+                <>Смятие под опорой: ψ = {fmt(computed.res.psi)}, d = {fmt(computed.res.dCoefficient)} · N = {masN} кН ·{' '}
+                  <b>{fmt(computed.res.capacityKN, 1)} кН</b> · <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                </>
+              )}
+              {computed.res.check === 'lintel' && (
+                <>Опирание перемычки: N = {fmt(computed.res.reactionKN, 1)} кН · под опорой{' '}
+                  <b>{fmt(computed.res.capacityKN, 1)} кН</b> · <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                </>
+              )}
+              {computed.res.check === 'shear' && (
+                <>Срез кладки: R_sq = {fmt(computed.res.resistanceSqMPa, 3)} МПа, σ₀ = {fmt(computed.res.averageCompressionMPa, 5)} МПа · Q = {masShearQ} кН ·{' '}
+                  <b>Q_ult = {fmt(computed.res.capacityKN, 1)} кН</b> · использование {fmt(computed.res.utilization * 100, 0)} % ·{' '}
+                  <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                </>
+              )}
+              {computed.res.check === 'wall-stability' && (
+                <>Стена {masWallT}×{masWallLen} мм: β = {fmt(computed.res.slendernessRatio, 1)} ≤ β_u = {fmt(computed.res.slendernessLimit, 1)} · N_ult в плоскости{' '}
+                  {fmt(computed.res.inPlaneCapacityKN, 1)} кН, из плоскости {fmt(computed.res.outOfPlaneCapacityKN, 1)} кН · использование{' '}
+                  {fmt(computed.res.utilization * 100, 0)} % · <b>{computed.res.passes ? 'СТЕНА ПРОХОДИТ' : 'СТЕНА НЕ ПРОХОДИТ'}</b>
+                </>
+              )}
+              {computed.res.check === 'reinforced' && (
+                <>Армированная кладка: μ = {fmt(computed.res.percentMu, 3)} % ≤ {fmt(computed.res.meshLimitPercent, 2)} % · R_sk ={' '}
+                  {fmt(computed.res.resistanceSkMPa, 2)} МПа (α_sk = {fmt(computed.res.alphaElasticSk, 0)}) · N_ult ={' '}
+                  <b>{fmt(computed.res.capacityKN, 1)} кН</b> · использование {fmt(computed.res.utilization * 100, 0)} % ·{' '}
+                  <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                </>
+              )}
             </div>
           )}
         </>
