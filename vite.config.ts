@@ -16,7 +16,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'script',
-      includeAssets: ['icons/app.svg'],
+      includeAssets: ['icons/app.svg', 'favicon.png', 'apple-touch-icon.png'],
       manifest: {
         name: 'Инженерный офис PRO',
         short_name: 'ИнжОфис PRO',
@@ -29,7 +29,9 @@ export default defineConfig({
         background_color: '#f6f7f9',
         theme_color: '#f6f7f9',
         icons: [
-          { src: 'icons/app.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
+          { src: 'favicon.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
+          { src: 'icons/app.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
       workbox: {
