@@ -101,7 +101,7 @@ describe('акт приёма-передачи исполнительной до
     expect(rec.acceptedByName).toBe('Иванов И.И.');
     expect(rec.acceptedByBasis).toBe('приказ № 1');
     expect(rec.handedByRole).toContain('Генподрядчик');
-    expect(rec.acceptedByRole).toContain('Заказчик');
+    expect(rec.acceptedByRole).toContain('заказчик');
     expect(validateIdTransferRecord(rec)).toEqual({ valid: true, errors: [] });
 
     const updated = applyParticipantsToIdTransfer(rec, { ...participants, repDeveloper: 'Сидоров С.С.' });
