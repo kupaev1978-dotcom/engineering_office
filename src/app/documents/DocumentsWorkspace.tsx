@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, LayoutGrid, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, LayoutGrid, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -70,13 +70,15 @@ import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 import { BlankFormsPanel } from './BlankFormsPanel';
 import { ElementPassportPanel } from './ElementPassportPanel';
+import { NoticesPanel } from './NoticesPanel';
 import { ObjectReadinessPanel } from './ObjectReadinessPanel';
 import { PprPanel } from './PprPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  notices: { title: 'Извещения о работах', hint: 'Извещения о начале, окончании, приостановке и возобновлении строительства по СП 48.13330 п. 6.2.3', Icon: Send },
   passport: { title: 'Паспорт элемента', hint: 'Проверки, ВОР, КОКК, АОСР, дефицит материалов и замечания по выбранной конструкции', Icon: FileText },
   ppr: { title: 'ППР · Проект производства работ', hint: '14 разделов, графики движения рабочих и поступления материалов по дням, ПК и ТТК', Icon: ClipboardList },
   readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
@@ -717,6 +719,7 @@ export function DocumentsWorkspace({
   );
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'notices', title: 'Извещения о работах', detail: 'Начало, окончание, приостановка и возобновление · СП 48.13330', Icon: Send },
     { id: 'passport', title: 'Паспорт элемента', detail: 'Проверки, ВОР, КОКК, АОСР и замечания по конструкции', Icon: FileText },
     { id: 'ppr', title: 'ППР', detail: '14 разделов · графики по дням · ПК и ТТК', Icon: ClipboardList },
     { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
@@ -823,6 +826,14 @@ export function DocumentsWorkspace({
             />
           )}
           {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
+          {tab === 'notices' && (
+            <NoticesPanel
+              projectId=""
+              projectName="Проект не выбран"
+              participants={null}
+              onNotify={onNotify}
+            />
+          )}
           {tab === 'passport' && (
             <ElementPassportPanel
               projectName="Проект не выбран"
@@ -881,6 +892,18 @@ export function DocumentsWorkspace({
 
           {tab === 'blanks' && (
             <BlankFormsPanel project={projects.find(p => p.id === projectId)} onNotify={onNotify} />
+          )}
+
+          {tab === 'notices' && (
+            <NoticesPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              objectName={registry?.objects.find(o => o.projectId === projectId)?.name}
+              objectAddress={registry?.objects.find(o => o.projectId === projectId)?.address}
+              participants={participantsTpl}
+              onNotify={onNotify}
+              onChanged={refresh}
+            />
           )}
 
           {tab === 'passport' && (
