@@ -16,6 +16,13 @@ import {
   evaluateGanttSchedule,
 } from '../../core/pto/formsKsAndSchedule';
 import {
+  buildKs11Docx,
+  buildKs11Xlsx,
+  buildKs14Docx,
+  buildKs14Xlsx,
+  buildKsClosingSummary,
+} from '../../core/pto/ksClosingForms';
+import {
   VOR_LABOR_NORMS,
   calculateVorLaborAndDuration,
   type VorWorkKindId,
@@ -66,6 +73,21 @@ export function PtoScheduleAndKsPanel({
   const [overheadPct, setOverheadPct] = useState('12');
   const [profitPct, setProfitPct] = useState('8');
   const [vatPct, setVatPct] = useState('20');
+
+  // Завершающие формы КС-11 и КС-14
+  const [closeObjectName, setCloseObjectName] = useState('');
+  const [closeObjectAddress, setCloseObjectAddress] = useState('');
+  const [closeBasis, setCloseBasis] = useState('Договор подряда (разрешение на строительство) № ___ от ___');
+  const [closeProjectDocs, setCloseProjectDocs] = useState('Рабочая документация по проекту');
+  const [closeStart, setCloseStart] = useState('');
+  const [closeEnd, setCloseEnd] = useState('');
+  const [closeEstimated, setCloseEstimated] = useState('');
+  const [closeActual, setCloseActual] = useState('');
+  const [closeConclusion, setCloseConclusion] = useState('Объект выполнен в соответствии с проектной документацией, требованиями технических регламентов, СП и ГОСТ. Приёмочная комиссия подтверждает готовность объекта к вводу в эксплуатацию.');
+  const [ks11Num, setKs11Num] = useState('1');
+  const [ks11Date, setKs11Date] = useState(() => new Date().toISOString().slice(0, 10));
+  const [ks14Num, setKs14Num] = useState('1');
+  const [ks14Date, setKs14Date] = useState(() => new Date().toISOString().slice(0, 10));
 
   // Envelope calculator (masonry / plaster / roof)
   const [envKind, setEnvKind] = useState<'masonry' | 'plaster-facade' | 'roof'>('masonry');
@@ -125,6 +147,48 @@ export function PtoScheduleAndKsPanel({
     () => buildKsRowsFromAcceptances(workItems, acceptances, periodFrom || undefined, periodTo || undefined),
     [workItems, acceptances, periodFrom, periodTo],
   );
+
+  const projectObject = useMemo(
+    () => registry?.objects.find(o => o.projectId === projectId) ?? null,
+    [registry, projectId],
+  );
+  const projectMeta = useMemo(
+    () => registry?.projects.find(p => p.id === projectId) ?? null,
+    [registry, projectId],
+  );
+
+  useEffect(() => {
+    setCloseObjectName(projectObject?.name || projectName || '');
+    setCloseObjectAddress(projectObject?.address || '');
+  }, [projectId, projectObject?.name, projectObject?.address, projectName]);
+
+  const autoCloseStart = useMemo(() => {
+    const dates = [
+      projectMeta?.createdAt.slice(0, 10),
+      ...acceptances.map(a => a.acceptedDate),
+      ...scheduleTasks.map(t => t.startDate),
+      ...workItems.map(w => w.createdAt.slice(0, 10)),
+    ].filter(Boolean).sort();
+    return dates[0] ?? new Date().toISOString().slice(0, 10);
+  }, [projectMeta, acceptances, scheduleTasks, workItems]);
+
+  const autoCloseEnd = useMemo(() => {
+    const dates = [
+      ...acceptances.map(a => a.acceptedDate),
+      ...scheduleTasks.map(t => t.endDate),
+    ].filter(Boolean).sort();
+    return dates[dates.length - 1] ?? new Date().toISOString().slice(0, 10);
+  }, [acceptances, scheduleTasks]);
+
+  const closingSummary = useMemo(() => buildKsClosingSummary({
+    projectName,
+    objectName: closeObjectName || projectObject?.name || projectName,
+    objectAddress: closeObjectAddress,
+    workItems,
+    acceptances,
+    batches,
+    inspections,
+  }), [projectName, closeObjectName, closeObjectAddress, projectObject?.name, workItems, acceptances, batches, inspections]);
 
   const envPreview = useMemo(() => {
     try {
@@ -394,6 +458,35 @@ export function PtoScheduleAndKsPanel({
     else if (res === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
   };
 
+  const exportClosing = async (form: 'ks11' | 'ks14', format: 'docx' | 'xlsx', share: boolean) => {
+    const estimatedRaw = closeEstimated.trim() ? Number(closeEstimated.replace(',', '.')) : NaN;
+    const actualRaw = closeActual.trim() ? Number(closeActual.replace(',', '.')) : NaN;
+    const args = {
+      summary: closingSummary,
+      actNumber: form === 'ks11' ? (ks11Num.trim() || '1') : (ks14Num.trim() || '1'),
+      actDate: form === 'ks11' ? ks11Date : ks14Date,
+      objectName: closeObjectName.trim() || projectObject?.name || projectName,
+      objectAddress: closeObjectAddress.trim(),
+      basis: closeBasis.trim(),
+      projectDocs: closeProjectDocs.trim(),
+      startDate: closeStart || autoCloseStart,
+      endDate: closeEnd || autoCloseEnd,
+      estimatedCost: Number.isFinite(estimatedRaw) ? estimatedRaw : closingSummary.totals.plannedCost,
+      actualCost: Number.isFinite(actualRaw) ? actualRaw : closingSummary.totals.completedCost,
+      vatPct: Number(vatPct) || 0,
+      conclusion: closeConclusion,
+      participants,
+    };
+    const blob = form === 'ks11'
+      ? (format === 'docx' ? buildKs11Docx(args) : buildKs11Xlsx(args))
+      : (format === 'docx' ? buildKs14Docx(args) : buildKs14Xlsx(args));
+    const safe = projectName.replace(/[^\p{L}\p{N}-]+/gu, '_') || 'project';
+    const fileName = `${form}-${safe}-${args.actNumber.replace(/[^\p{L}\p{N}-]+/gu, '_')}.${format}`;
+    const res = await deliverExportFile(blob, fileName, share, `ПТО ${form.toUpperCase()} · ${args.objectName}`);
+    if (res === 'shared') onNotify(`Файл ${fileName} отправлен.`);
+    else if (res === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
+  };
+
   const pushEnvelopeToVor = async () => {
     if (!projectId || !envPreview) return;
     const now = new Date().toISOString();
@@ -489,6 +582,91 @@ export function PtoScheduleAndKsPanel({
                     <td>{fmt(l.plannedCost, 0)} / {fmt(l.completedCost, 0)}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ЗАВЕРШАЮЩИЕ ФОРМЫ · КС-11 И КС-14</span>
+            <h3>Приёмка законченного строительством объекта и ввод в эксплуатацию</h3>
+            <p className="muted-copy">
+              Сводка по объекту к сдаче: выполненные работы и итоговая стоимость по КС-2 и КС-3, приёмки КС-6а, открытые замечания.
+              Формы КС-11 и КС-14 выгружаются в Word и Excel с перечнем работ и реестром приёмок.
+            </p>
+          </div>
+          <FileText size={19} />
+        </div>
+
+        <div className="metric-grid" style={{ marginTop: 12 }}>
+          <div className="metric-card"><span>Готовность по стоимости</span><b>{fmt(closingSummary.totals.completionByCostPercent, 1)}%</b><small>План ВОР: {fmt(closingSummary.totals.plannedCost, 0)} ₽</small></div>
+          <div className="metric-card"><span>Освоено / к сдаче</span><b>{fmt(closingSummary.totals.completedCost, 0)} ₽</b><small>Выполнено работ: {closingSummary.totals.completedWorksCount}</small></div>
+          <div className="metric-card"><span>Приёмок КС-6а</span><b>{closingSummary.totals.acceptancesCount}</b><small>Позиций ВОР: {closingSummary.totals.workItemsCount}</small></div>
+          <div className="metric-card"><span>Замечаний к сдаче</span><b>{closingSummary.readiness.issues.length}</b><small>{closingSummary.readiness.readyToClose ? 'Готово к закрытию' : 'Есть замечания'}</small></div>
+        </div>
+
+        {closingSummary.readiness.issues.length > 0 ? (
+          <div className="info-banner" style={{ marginTop: 10 }}>
+            <b>Что мешает закрыть объект ({closingSummary.readiness.issues.length}):</b>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {closingSummary.readiness.issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+            </ul>
+          </div>
+        ) : (
+          <div className="info-banner" style={{ marginTop: 10 }}>
+            <b>Объект готов к сдаче:</b> расценки заполнены, выполнение подтверждено приёмками, открытых замечаний и бракованных партий нет.
+          </div>
+        )}
+
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <label className="form-wide">Объект капитального строительства<input value={closeObjectName} onChange={e => setCloseObjectName(e.target.value)} /></label>
+          <label className="form-wide">Адрес объекта<input value={closeObjectAddress} onChange={e => setCloseObjectAddress(e.target.value)} placeholder="Город, улица, № участка / этап" /></label>
+          <label className="form-wide">Основание (договор подряда, разрешение на строительство)<input value={closeBasis} onChange={e => setCloseBasis(e.target.value)} /></label>
+          <label className="form-wide">Проектно-сметная документация<input value={closeProjectDocs} onChange={e => setCloseProjectDocs(e.target.value)} /></label>
+          <label>Начало строительства<input type="date" value={closeStart} onChange={e => setCloseStart(e.target.value)} /><small className="muted-copy">По умолчанию: {autoCloseStart}</small></label>
+          <label>Окончание строительства<input type="date" value={closeEnd} onChange={e => setCloseEnd(e.target.value)} /><small className="muted-copy">По умолчанию: {autoCloseEnd}</small></label>
+          <label>Сметная стоимость по ПСД, ₽ (авто = план ВОР)<input inputMode="decimal" value={closeEstimated} onChange={e => setCloseEstimated(e.target.value)} placeholder={fmt(closingSummary.totals.plannedCost, 2)} /></label>
+          <label>Фактическая стоимость, ₽ (авто = освоено)<input inputMode="decimal" value={closeActual} onChange={e => setCloseActual(e.target.value)} placeholder={fmt(closingSummary.totals.completedCost, 2)} /></label>
+          <label className="form-wide">Заключение приёмочной комиссии<textarea rows={2} value={closeConclusion} onChange={e => setCloseConclusion(e.target.value)} /></label>
+        </div>
+
+        <div className="form-grid" style={{ marginTop: 10 }}>
+          <label>КС-11 · номер<input value={ks11Num} onChange={e => setKs11Num(e.target.value)} placeholder="1" /></label>
+          <label>КС-11 · дата<input type="date" value={ks11Date} onChange={e => setKs11Date(e.target.value)} /></label>
+          <label>КС-14 · номер<input value={ks14Num} onChange={e => setKs14Num(e.target.value)} placeholder="1" /></label>
+          <label>КС-14 · дата<input type="date" value={ks14Date} onChange={e => setKs14Date(e.target.value)} /></label>
+        </div>
+
+        <div className="section-actions" style={{ marginTop: 12 }}>
+          <button className="primary-button" disabled={closingSummary.totals.workItemsCount === 0 && closingSummary.totals.acceptancesCount === 0} onClick={() => void exportClosing('ks11', 'docx', false)}><FileText size={15} /> КС-11 Word (.docx)</button>
+          <button className="secondary-button" disabled={closingSummary.totals.workItemsCount === 0 && closingSummary.totals.acceptancesCount === 0} onClick={() => void exportClosing('ks11', 'xlsx', false)}><FileSpreadsheet size={15} /> КС-11 Excel (.xlsx)</button>
+          <button className="primary-button" disabled={closingSummary.totals.workItemsCount === 0 && closingSummary.totals.acceptancesCount === 0} onClick={() => void exportClosing('ks14', 'docx', false)}><FileText size={15} /> КС-14 Word (.docx)</button>
+          <button className="secondary-button" disabled={closingSummary.totals.workItemsCount === 0 && closingSummary.totals.acceptancesCount === 0} onClick={() => void exportClosing('ks14', 'xlsx', false)}><FileSpreadsheet size={15} /> КС-14 Excel (.xlsx)</button>
+          <button className="secondary-button" disabled={closingSummary.totals.workItemsCount === 0 && closingSummary.totals.acceptancesCount === 0} onClick={() => void exportClosing('ks11', 'docx', true)}><Send size={15} /> КС-11 на ноутбук</button>
+        </div>
+
+        {closingSummary.works.length > 0 && (
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>Шифр</th><th>Работа</th><th>План</th><th>Выполнено (КС-2)</th><th>Цена, ₽</th><th>Стоимость по КС-2/КС-3, ₽</th></tr></thead>
+              <tbody>
+                {closingSummary.works.map(w => (
+                  <tr key={w.code}>
+                    <td><b>{w.code}</b></td>
+                    <td>{w.name}</td>
+                    <td>{fmt(w.plannedQty, 2)} {w.unit}</td>
+                    <td>{fmt(w.completedQty, 2)} {w.unit}</td>
+                    <td>{w.priced ? fmt(w.unitPrice, 2) : <span className="status-pill warning">нет расценки</span>}</td>
+                    <td>{fmt(w.completedAmount, 2)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td colSpan={5}><b>ИТОГО по актам КС-2 / справкам КС-3</b></td>
+                  <td><b>{fmt(closingSummary.totals.completedCost, 2)}</b></td>
+                </tr>
               </tbody>
             </table>
           </div>
