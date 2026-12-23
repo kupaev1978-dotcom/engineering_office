@@ -44,6 +44,12 @@ import {
   type TimberGradeId,
 } from '../../core/structural/loadsAndElements';
 import {
+  SOIL_KIND_LABELS,
+  STRUCTURE_RIGIDITY_LABELS,
+  type SoilKindSp22,
+  type StructureRigiditySp22,
+} from '../../core/structural/soilFoundationSp22';
+import {
   checkFootingBearing,
   checkRcShearAndCracking,
   checkSlabPunchingShear,
@@ -263,6 +269,25 @@ export function DesignerChecksWorkspace({
   const [wdH, setWdH] = useState('42'), [wdB, setWdB] = useState('18'), [wdE, setWdE] = useState('30000'), [wdI, setWdI] = useState('24'), [wdMass, setWdMass] = useState('85'), [wdTopMass, setWdTopMass] = useState('40'), [wdW0, setWdW0] = useState('0.30'), [wdTerr, setWdTerr] = useState<'A' | 'B' | 'C'>('B');
   const [geoP, setGeoP] = useState('180'), [geoD, setGeoD] = useState('1.8'), [geoB, setGeoB] = useState('2.2'), [geoL, setGeoL] = useState('2.4');
   const [e1, setE1] = useState('14'), [h1, setH1] = useState('3.5'), [e2, setE2] = useState('24'), [h2, setH2] = useState('6.0');
+  const [geoAboveGamma, setGeoAboveGamma] = useState('17.5');
+  const [geoAllowS, setGeoAllowS] = useState('100');
+  const [geoG1, setGeoG1] = useState('18.5'), [geoPhi1, setGeoPhi1] = useState('24'), [geoC1, setGeoC1] = useState('10');
+  const [geoG2, setGeoG2] = useState('19.5'), [geoPhi2, setGeoPhi2] = useState('30'), [geoC2, setGeoC2] = useState('4');
+  const [geoSoilKind, setGeoSoilKind] = useState<SoilKindSp22>('silty-sand');
+  const [geoLiquidity, setGeoLiquidity] = useState('0.3');
+  const [geoRigidity, setGeoRigidity] = useState<StructureRigiditySp22>('rigid-lh1_5');
+  const [geoKappa, setGeoKappa] = useState<'tables' | 'tests'>('tables');
+  // R по формуле (5.7) СП 22.13330 — альтернатива ручному вводу в ленте и подошве
+  const [spRMode, setSpRMode] = useState<'manual' | 'sp22'>('manual');
+  const [spRKind, setSpRKind] = useState<SoilKindSp22>('silty-sand');
+  const [spRLiquidity, setSpRLiquidity] = useState('0.3');
+  const [spRRigidity, setSpRRigidity] = useState<StructureRigiditySp22>('rigid-lh1_5');
+  const [spRKappa, setSpRKappa] = useState<'tables' | 'tests'>('tables');
+  const [spRPhi, setSpRPhi] = useState('24');
+  const [spRC, setSpRC] = useState('10');
+  const [spRGamma, setSpRGamma] = useState('18.5');
+  const [spRGammaAbove, setSpRGammaAbove] = useState('17.5');
+  const [spRThickness, setSpRThickness] = useState('6');
   const [pileSide, setPileSide] = useState('300'), [pileLen, setPileLen] = useState('9'), [pileR, setPileR] = useState('3200'), [pileF, setPileF] = useState('38'), [pileCnt, setPileCnt] = useState('4'), [pileN, setPileN] = useState('1600'), [pileM, setPileM] = useState('120'), [pileX, setPileX] = useState('0.5'), [pileSumX2, setPileSumX2] = useState('1.0');
   const [rwH, setRwH] = useState('3.2'), [rwB, setRwB] = useState('2.2'), [rwG, setRwG] = useState('135'), [rwPhi, setRwPhi] = useState('28'), [rwGamma, setRwGamma] = useState('18.5'), [rwQ, setRwQ] = useState('10'), [rwMu, setRwMu] = useState('0.45');
 
@@ -564,17 +589,63 @@ export function DesignerChecksWorkspace({
       }
       if (mod === 'geotech') {
         if (geoKind === 'settlement') {
-          return { ok: true as const, kind: 'settlement' as const, res: calculateSoilSettlement({ pressureKPa: parseNum(geoP), depthM: parseNum(geoD), widthBM: parseNum(geoB), lengthLM: parseNum(geoL), layers: [{ name: 'Слой 1', thicknessM: parseNum(h1), modulusMPa: parseNum(e1), gammaKNM3: 18.5 }, { name: 'Слой 2', thicknessM: parseNum(h2), modulusMPa: parseNum(e2), gammaKNM3: 19.5 }] }) };
+          return {
+            ok: true as const, kind: 'settlement' as const,
+            res: calculateSoilSettlement({
+              pressureKPa: parseNum(geoP),
+              depthM: parseNum(geoD),
+              widthBM: parseNum(geoB),
+              lengthLM: parseNum(geoL),
+              aboveBaseGammaKNM3: parseNum(geoAboveGamma || '17.5'),
+              allowableSettlementMm: parseNum(geoAllowS || '100'),
+              soilKind: geoSoilKind,
+              liquidityIndex: parseNum(geoLiquidity || '0'),
+              structureRigidity: geoRigidity,
+              strengthByTables: geoKappa === 'tables',
+              layers: [
+                { name: 'Слой 1', thicknessM: parseNum(h1), modulusMPa: parseNum(e1), gammaKNM3: parseNum(geoG1 || '18.5'), phiDeg: parseNum(geoPhi1 || '0'), cohesionKPa: parseNum(geoC1 || '0') },
+                { name: 'Слой 2', thicknessM: parseNum(h2), modulusMPa: parseNum(e2), gammaKNM3: parseNum(geoG2 || '19.5'), phiDeg: parseNum(geoPhi2 || '0'), cohesionKPa: parseNum(geoC2 || '0') },
+              ],
+            }),
+          };
         }
         if (geoKind === 'strip') {
-          return { ok: true as const, kind: 'strip' as const, res: checkStripFooting({ linearLoadKNPerM: parseNum(stripN), momentKNMPerM: parseNum(stripM), wallThicknessM: parseNum(stripWall), footingWidthBM: parseNum(stripB), footingHeightMm: parseNum(stripH), embedmentDepthM: parseNum(stripD), soilRKPa: parseNum(stripR) }) };
+          return {
+            ok: true as const, kind: 'strip' as const,
+            res: checkStripFooting({
+              linearLoadKNPerM: parseNum(stripN), momentKNMPerM: parseNum(stripM), wallThicknessM: parseNum(stripWall),
+              footingWidthBM: parseNum(stripB), footingHeightMm: parseNum(stripH), embedmentDepthM: parseNum(stripD),
+              soilRKPa: spRMode === 'sp22' ? undefined : parseNum(stripR),
+              autoResistance: spRMode === 'sp22'
+                ? {
+                  layers: [{ name: 'Слой 1', thicknessM: parseNum(spRThickness), gammaKNM3: parseNum(spRGamma), phiDeg: parseNum(spRPhi), cohesionKPa: parseNum(spRC) }],
+                  aboveBaseGammaKNM3: parseNum(spRGammaAbove), soilKind: spRKind, liquidityIndex: parseNum(spRLiquidity),
+                  structureRigidity: spRRigidity, strengthByTables: spRKappa === 'tables',
+                }
+                : undefined,
+            }),
+          };
         }
         if (geoKind === 'pile') {
           return { ok: true as const, kind: 'pile' as const, res: checkPileFoundation({ pileSideMm: parseNum(pileSide), pileLengthM: parseNum(pileLen), tipResistanceR_KPa: parseNum(pileR), avgShaftFrictionF_KPa: parseNum(pileF), pileCount: parseNum(pileCnt), verticalLoadKN: parseNum(pileN), momentXKNM: parseNum(pileM), maxRowOffsetM: parseNum(pileX), sumX2M2: parseNum(pileSumX2) }) };
         }
       }
       if (mod === 'footing-bearing') {
-        return { ok: true as const, kind: 'footing-bearing' as const, res: checkFootingBearing({ verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy), widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD), soilResistanceKPa: parseNum(nfbR) }) };
+        return {
+          ok: true as const, kind: 'footing-bearing' as const,
+          res: checkFootingBearing({
+            verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy),
+            widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD),
+            soilResistanceKPa: spRMode === 'sp22' ? undefined : parseNum(nfbR),
+            autoResistance: spRMode === 'sp22'
+              ? {
+                layers: [{ name: 'Слой 1', thicknessM: parseNum(spRThickness), gammaKNM3: parseNum(spRGamma), phiDeg: parseNum(spRPhi), cohesionKPa: parseNum(spRC) }],
+                aboveBaseGammaKNM3: parseNum(spRGammaAbove), soilKind: spRKind, liquidityIndex: parseNum(spRLiquidity),
+                structureRigidity: spRRigidity, strengthByTables: spRKappa === 'tables',
+              }
+              : undefined,
+          }),
+        };
       }
       if (mod === 'rc-shear-crack') {
         return { ok: true as const, kind: 'rc-shear-crack' as const, res: checkRcShearAndCracking({ shearForceKN: parseNum(nscQ), serviceMomentKNM: parseNum(nscM), widthMm: parseNum(nscB), heightMm: parseNum(nscH), coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia), stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep), mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim) }) };
@@ -714,6 +785,8 @@ export function DesignerChecksWorkspace({
     ancMode, maMat, maR, maKind, maSteel, maD, maHef, maWall, maCount, maStep, maEdge, maN, maV, maE, maWasher, maRatedN, maRatedV,
     jointKind, bN, bCnt, bDia, bPlanes, bThick, bRbs, bRbp, wForce, wKf, wLen, wRwf, wRwz, bpN, bpM, bpB, bpL, bpT, bpC, bpRb, bpRy,
     geoKind, geoP, geoD, geoB, geoL, e1, h1, e2, h2, stripN, stripM, stripWall, stripB, stripH, stripD, stripR,
+    geoAboveGamma, geoAllowS, geoG1, geoPhi1, geoC1, geoG2, geoPhi2, geoC2, geoSoilKind, geoLiquidity, geoRigidity, geoKappa,
+    spRMode, spRKind, spRLiquidity, spRRigidity, spRKappa, spRPhi, spRC, spRGamma, spRGammaAbove, spRThickness,
     pileSide, pileLen, pileR, pileF, pileCnt, pileN, pileM, pileX, pileSumX2, rwH, rwB, rwG, rwPhi, rwGamma, rwQ, rwMu,
     timGrade, timB, timH, timL, timQ, timN, timLef,
     advKind, pdScheme, pdH, pdE, pdI, pdN, pdQ, pdTopH, plSup, plL, plQ, plE, plI, plWel, plWpl, plRy, wdH, wdB, wdE, wdI, wdMass, wdTopMass, wdW0, wdTerr,
@@ -824,6 +897,8 @@ export function DesignerChecksWorkspace({
       title = `СП 22/63 Ленточный фундамент b=${stripB} м`;
       results = [
         { key: 'pMax', label: 'Макс. давление p_max', value: computed.res.pMaxKPa, unitId: 'kPa', precision: 1 },
+        { key: 'R', label: 'Расчётное сопротивление R', value: computed.res.soilResistanceKPa, unitId: 'kPa', precision: 1 },
+        { key: 'Rsrc', label: 'Источник R', value: computed.res.resistanceSource === 'sp22' ? 'по формуле (5.7) СП 22' : 'вручную' },
         { key: 'As', label: 'Поперечная арматура ленты', value: computed.res.requiredAsMm2PerM, unitId: 'mm2', precision: 0 },
         { key: 'passes', label: 'Основание проходит', value: computed.res.passes },
       ];
@@ -859,7 +934,17 @@ export function DesignerChecksWorkspace({
       title = `СП 22 Осадка фундамента ${geoB}×${geoL} м`;
       results = [
         { key: 'S', label: 'Осадка послойным суммированием', value: computed.res.settlementMm, unitId: 'mm', precision: 1 },
+        { key: 'Slim', label: 'Предельная осадка S_u', value: computed.res.allowableSettlementMm, unitId: 'mm', precision: 1 },
         { key: 'Hc', label: 'Глубина сжимаемой толщи', value: computed.res.compressibleDepthM, unitId: 'm', precision: 2 },
+        { key: 'pnet', label: 'Природное давление σ_zg,0 и дополнительное p_0', value: `${fmt(computed.res.sigmaZg0KPa, 1)} / ${fmt(computed.res.pNetKPa, 1)}`, unitId: 'kPa' },
+        ...(computed.res.designResistanceR !== null
+          ? [
+            { key: 'R', label: 'Расчётное сопротивление R (ф. 5.7)', value: computed.res.designResistanceR ?? 0, unitId: 'kPa', precision: 1 },
+            { key: 'Rpass', label: 'Давление p ≤ R', value: computed.res.resistancePasses === true },
+          ]
+          : []),
+        { key: 'SDeff', label: 'Осадка S ≤ S_u', value: computed.res.settlementPasses },
+        { key: 'passes', label: 'Осадка и давление в норме', value: computed.res.passes },
       ];
     } else if (computed.kind === 'pile') {
       title = `СП 24 Свайный ростверк (${pileCnt} сваи)`;
@@ -874,6 +959,8 @@ export function DesignerChecksWorkspace({
         { key: 'pAvg', label: 'Среднее давление p', value: computed.res.pAvgKPa, unitId: 'kPa', precision: 1 },
         { key: 'pMax', label: 'Краевое давление p_max', value: computed.res.pMaxKPa, unitId: 'kPa', precision: 1 },
         { key: 'pMin', label: 'Мин. давление p_min', value: computed.res.pMinKPa, unitId: 'kPa', precision: 1 },
+        { key: 'R', label: 'Расчётное сопротивление R', value: computed.res.soilResistanceKPa, unitId: 'kPa', precision: 1 },
+        { key: 'Rsrc', label: 'Источник R', value: computed.res.resistanceSource === 'sp22' ? 'по формуле (5.7) СП 22' : 'вручную' },
         { key: 'passes', label: 'Основание проходит', value: computed.res.passes },
       ];
     } else if (computed.kind === 'rc-shear-crack') {
@@ -1207,7 +1294,15 @@ export function DesignerChecksWorkspace({
       kind: 'footing-bearing',
       args: {
         verticalLoadKN: parseNum(nfbN), momentXKNM: parseNum(nfbMx), momentYKNM: parseNum(nfbMy),
-        widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD), soilResistanceKPa: parseNum(nfbR),
+        widthBM: parseNum(nfbB), lengthLM: parseNum(nfbL), depthM: parseNum(nfbD),
+        soilResistanceKPa: spRMode === 'sp22' ? undefined : parseNum(nfbR),
+        autoResistance: spRMode === 'sp22'
+          ? {
+            layers: [{ name: 'Слой 1', thicknessM: parseNum(spRThickness), gammaKNM3: parseNum(spRGamma), phiDeg: parseNum(spRPhi), cohesionKPa: parseNum(spRC) }],
+            aboveBaseGammaKNM3: parseNum(spRGammaAbove), soilKind: spRKind, liquidityIndex: parseNum(spRLiquidity),
+            structureRigidity: spRRigidity, strengthByTables: spRKappa === 'tables',
+          }
+          : undefined,
       },
     };
   };
@@ -2077,10 +2172,35 @@ export function DesignerChecksWorkspace({
               <label>Глубина d, м<input inputMode="decimal" value={geoD} onChange={e => setGeoD(e.target.value)} /></label>
               <label>Ширина B, м<input inputMode="decimal" value={geoB} onChange={e => setGeoB(e.target.value)} /></label>
               <label>Длина L, м<input inputMode="decimal" value={geoL} onChange={e => setGeoL(e.target.value)} /></label>
-              <label>Слой 1 E1, МПа<input inputMode="decimal" value={e1} onChange={e => setE1(e.target.value)} /></label>
-              <label>Толщина h1, м<input inputMode="decimal" value={h1} onChange={e => setH1(e.target.value)} /></label>
-              <label>Слой 2 E2, МПа<input inputMode="decimal" value={e2} onChange={e => setE2(e.target.value)} /></label>
-              <label>Толщина h2, м<input inputMode="decimal" value={h2} onChange={e => setH2(e.target.value)} /></label>
+              <label>γ′ выше подошвы, кН/м³<input inputMode="decimal" value={geoAboveGamma} onChange={e => setGeoAboveGamma(e.target.value)} /></label>
+              <label>Предельная осадка S_u, мм<input inputMode="decimal" value={geoAllowS} onChange={e => setGeoAllowS(e.target.value)} /></label>
+              <label>Слой 1: E1, МПа<input inputMode="decimal" value={e1} onChange={e => setE1(e.target.value)} /></label>
+              <label>Слой 1: толщина h1, м<input inputMode="decimal" value={h1} onChange={e => setH1(e.target.value)} /></label>
+              <label>Слой 1: γ1, кН/м³<input inputMode="decimal" value={geoG1} onChange={e => setGeoG1(e.target.value)} /></label>
+              <label>Слой 1: φ1, град<input inputMode="decimal" value={geoPhi1} onChange={e => setGeoPhi1(e.target.value)} /></label>
+              <label>Слой 1: c1, кПа<input inputMode="decimal" value={geoC1} onChange={e => setGeoC1(e.target.value)} /></label>
+              <label>Слой 2: E2, МПа<input inputMode="decimal" value={e2} onChange={e => setE2(e.target.value)} /></label>
+              <label>Слой 2: толщина h2, м<input inputMode="decimal" value={h2} onChange={e => setH2(e.target.value)} /></label>
+              <label>Слой 2: γ2, кН/м³<input inputMode="decimal" value={geoG2} onChange={e => setGeoG2(e.target.value)} /></label>
+              <label>Слой 2: φ2, град<input inputMode="decimal" value={geoPhi2} onChange={e => setGeoPhi2(e.target.value)} /></label>
+              <label>Слой 2: c2, кПа<input inputMode="decimal" value={geoC2} onChange={e => setGeoC2(e.target.value)} /></label>
+              <label>Вид грунта под подошвой (табл. 5.4)
+                <select value={geoSoilKind} onChange={e => setGeoSoilKind(e.target.value as SoilKindSp22)}>
+                  {(Object.keys(SOIL_KIND_LABELS) as SoilKindSp22[]).map(k => <option key={k} value={k}>{SOIL_KIND_LABELS[k]}</option>)}
+                </select>
+              </label>
+              <label>Показатель текучести I_L<input inputMode="decimal" value={geoLiquidity} onChange={e => setGeoLiquidity(e.target.value)} /></label>
+              <label>Конструктивная схема
+                <select value={geoRigidity} onChange={e => setGeoRigidity(e.target.value as StructureRigiditySp22)}>
+                  {(Object.keys(STRUCTURE_RIGIDITY_LABELS) as StructureRigiditySp22[]).map(r => <option key={r} value={r}>{STRUCTURE_RIGIDITY_LABELS[r]}</option>)}
+                </select>
+              </label>
+              <label>Коэффициент k (для R)
+                <select value={geoKappa} onChange={e => setGeoKappa(e.target.value as 'tables' | 'tests')}>
+                  <option value="tables">1,1 — характеристики по таблицам</option>
+                  <option value="tests">1,0 — по испытаниям</option>
+                </select>
+              </label>
             </div>
           ) : geoKind === 'strip' ? (
             <div className="form-grid">
@@ -2090,7 +2210,22 @@ export function DesignerChecksWorkspace({
               <label>Ширина ленты b, м<input inputMode="decimal" value={stripB} onChange={e => setStripB(e.target.value)} /></label>
               <label>Высота подошвы h, мм<input inputMode="numeric" value={stripH} onChange={e => setStripH(e.target.value)} /></label>
               <label>Глубина заложения d, м<input inputMode="decimal" value={stripD} onChange={e => setStripD(e.target.value)} /></label>
-              <label>Расч. сопротивление грунта R, кПа<input inputMode="decimal" value={stripR} onChange={e => setStripR(e.target.value)} /></label>
+              <label>Расчёт R<select value={spRMode} onChange={e => setSpRMode(e.target.value as 'manual' | 'sp22')}><option value="manual">Вручную</option><option value="sp22">По формуле (5.7) СП 22</option></select></label>
+              {spRMode === 'manual' ? (
+                <label>Расч. сопротивление грунта R, кПа<input inputMode="decimal" value={stripR} onChange={e => setStripR(e.target.value)} /></label>
+              ) : (
+                <>
+                  <label>φ_II, град<input inputMode="decimal" value={spRPhi} onChange={e => setSpRPhi(e.target.value)} /></label>
+                  <label>c_II, кПа<input inputMode="decimal" value={spRC} onChange={e => setSpRC(e.target.value)} /></label>
+                  <label>γ ниже подошвы, кН/м³<input inputMode="decimal" value={spRGamma} onChange={e => setSpRGamma(e.target.value)} /></label>
+                  <label>γ′ выше подошвы, кН/м³<input inputMode="decimal" value={spRGammaAbove} onChange={e => setSpRGammaAbove(e.target.value)} /></label>
+                  <label>Толщина слоя в Z_R, м<input inputMode="decimal" value={spRThickness} onChange={e => setSpRThickness(e.target.value)} /></label>
+                  <label>Вид грунта (табл. 5.4)<select value={spRKind} onChange={e => setSpRKind(e.target.value as SoilKindSp22)}>{(Object.keys(SOIL_KIND_LABELS) as SoilKindSp22[]).map(k => <option key={k} value={k}>{SOIL_KIND_LABELS[k]}</option>)}</select></label>
+                  <label>Показатель текучести I_L<input inputMode="decimal" value={spRLiquidity} onChange={e => setSpRLiquidity(e.target.value)} /></label>
+                  <label>Схема здания<select value={spRRigidity} onChange={e => setSpRRigidity(e.target.value as StructureRigiditySp22)}>{(Object.keys(STRUCTURE_RIGIDITY_LABELS) as StructureRigiditySp22[]).map(r => <option key={r} value={r}>{STRUCTURE_RIGIDITY_LABELS[r]}</option>)}</select></label>
+                  <label>Коэффициент k<select value={spRKappa} onChange={e => setSpRKappa(e.target.value as 'tables' | 'tests')}><option value="tables">1,1 — по таблицам</option><option value="tests">1,0 — по испытаниям</option></select></label>
+                </>
+              )}
             </div>
           ) : geoKind === 'pile' ? (
             <div className="form-grid">
@@ -2116,6 +2251,28 @@ export function DesignerChecksWorkspace({
             </div>
           )}
         </>
+      )}
+
+      {mod === 'geotech' && geoKind === 'settlement' && computed.ok && computed.kind === 'settlement' && (
+        <div className="metric-grid" style={{ marginTop: 12 }}>
+          <div className="metric-card">
+            <span>Осадка S (послойное суммирование)</span>
+            <b>{fmt(computed.res.settlementMm, 1)} мм</b>
+            <small>{computed.res.settlementPasses ? '≤' : '>'} S_u = {fmt(computed.res.allowableSettlementMm, 1)} мм · H_c = {fmt(computed.res.compressibleDepthM, 2)} м</small>
+          </div>
+          {computed.res.designResistanceR !== null && (
+            <div className="metric-card">
+              <span>Расчётное сопротивление R (ф. 5.7 СП 22)</span>
+              <b>{fmt(computed.res.designResistanceR, 1)} кПа</b>
+              <small>p = {fmt(parseNum(geoP), 1)} кПа {computed.res.resistancePasses ? '≤' : '>'} R · σ_zg,0 = {fmt(computed.res.sigmaZg0KPa, 1)} кПа</small>
+            </div>
+          )}
+          <div className="metric-card">
+            <span>II группа предельных состояний</span>
+            <b>{computed.res.passes ? 'В НОРМЕ' : 'НЕ ПРОХОДИТ'}</b>
+            <small>S ≤ S_u{computed.res.designResistanceR !== null ? ' · p ≤ R' : ' · R не рассчитано'}</small>
+          </div>
+        </div>
       )}
 
       {mod === 'timber-sp64' && (
@@ -2492,7 +2649,22 @@ export function DesignerChecksWorkspace({
           <label>Ширина подошвы B, м<input inputMode="decimal" value={nfbB} onChange={e => setNfbB(e.target.value)} /></label>
           <label>Длина подошвы L, м<input inputMode="decimal" value={nfbL} onChange={e => setNfbL(e.target.value)} /></label>
           <label>Глубина заложения d, м<input inputMode="decimal" value={nfbD} onChange={e => setNfbD(e.target.value)} /></label>
-          <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={nfbR} onChange={e => setNfbR(e.target.value)} /></label>
+          <label>Расчёт R<select value={spRMode} onChange={e => setSpRMode(e.target.value as 'manual' | 'sp22')}><option value="manual">Вручную</option><option value="sp22">По формуле (5.7) СП 22</option></select></label>
+          {spRMode === 'manual' ? (
+            <label>Расчётное сопротивление грунта R, кПа<input inputMode="decimal" value={nfbR} onChange={e => setNfbR(e.target.value)} /></label>
+          ) : (
+            <>
+              <label>φ_II, град<input inputMode="decimal" value={spRPhi} onChange={e => setSpRPhi(e.target.value)} /></label>
+              <label>c_II, кПа<input inputMode="decimal" value={spRC} onChange={e => setSpRC(e.target.value)} /></label>
+              <label>γ ниже подошвы, кН/м³<input inputMode="decimal" value={spRGamma} onChange={e => setSpRGamma(e.target.value)} /></label>
+              <label>γ′ выше подошвы, кН/м³<input inputMode="decimal" value={spRGammaAbove} onChange={e => setSpRGammaAbove(e.target.value)} /></label>
+              <label>Толщина слоя в Z_R, м<input inputMode="decimal" value={spRThickness} onChange={e => setSpRThickness(e.target.value)} /></label>
+              <label>Вид грунта (табл. 5.4)<select value={spRKind} onChange={e => setSpRKind(e.target.value as SoilKindSp22)}>{(Object.keys(SOIL_KIND_LABELS) as SoilKindSp22[]).map(k => <option key={k} value={k}>{SOIL_KIND_LABELS[k]}</option>)}</select></label>
+              <label>Показатель текучести I_L<input inputMode="decimal" value={spRLiquidity} onChange={e => setSpRLiquidity(e.target.value)} /></label>
+              <label>Схема здания<select value={spRRigidity} onChange={e => setSpRRigidity(e.target.value as StructureRigiditySp22)}>{(Object.keys(STRUCTURE_RIGIDITY_LABELS) as StructureRigiditySp22[]).map(r => <option key={r} value={r}>{STRUCTURE_RIGIDITY_LABELS[r]}</option>)}</select></label>
+              <label>Коэффициент k<select value={spRKappa} onChange={e => setSpRKappa(e.target.value as 'tables' | 'tests')}><option value="tables">1,1 — по таблицам</option><option value="tests">1,0 — по испытаниям</option></select></label>
+            </>
+          )}
         </div>
       )}
 

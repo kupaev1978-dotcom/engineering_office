@@ -2,6 +2,11 @@ import type { CalculationStep } from '../calculations/model';
 import type { ConcreteClassId } from '../field/rebar';
 import { CONCRETE_RBT_MPA } from '../field/rebar';
 import { CONCRETE_RB_MPA } from './beamBending';
+import {
+  calculateDesignResistanceR,
+  type DesignResistanceRResult,
+  type SoilResistanceAutoArgs,
+} from './soilFoundationSp22';
 
 export type SteelBucklingCurve = 'a' | 'b' | 'c';
 
@@ -53,6 +58,10 @@ export interface FootingBearingResult {
   pAvgKPa: number;
   pMaxKPa: number;
   pMinKPa: number;
+  /** Расчётное сопротивление грунта основания R, кПа (ручное или по формуле (5.7) СП 22.13330). */
+  soilResistanceKPa: number;
+  /** Источник R: ручной ввод или расчёт по СП 22. */
+  resistanceSource: 'manual' | 'sp22';
   edgeLimitKPa: number;
   upliftDetected: boolean;
   passes: boolean;
@@ -465,7 +474,10 @@ export function checkFootingBearing(args: {
   widthBM: number;
   lengthLM: number;
   depthM: number;
-  soilResistanceKPa: number;
+  /** Ручное значение R, кПа (если не задан autoResistance). */
+  soilResistanceKPa?: number;
+  /** Расчёт R по формуле (5.7) СП 22.13330 — альтернатива ручному вводу. */
+  autoResistance?: SoilResistanceAutoArgs;
   averageUnitWeightKNM3?: number;
 }): FootingBearingResult {
   positive(args.verticalLoadKN, 'Вертикальная нагрузка N, кН');
@@ -474,8 +486,24 @@ export function checkFootingBearing(args: {
   positive(args.widthBM, 'Ширина подошвы B, м');
   positive(args.lengthLM, 'Длина подошвы L, м');
   nonNeg(args.depthM, 'Глубина заложения d, м');
-  positive(args.soilResistanceKPa, 'Расчётное сопротивление грунта R, кПа');
   const gammaMean = args.averageUnitWeightKNM3 ?? 20;
+
+  let rResult: DesignResistanceRResult | null = null;
+  let soilR: number;
+  if (args.autoResistance) {
+    rResult = calculateDesignResistanceR({
+      ...args.autoResistance,
+      widthBM: Math.min(args.widthBM, args.lengthLM),
+      depthM: args.depthM,
+    });
+    soilR = rResult.R;
+  } else {
+    if (args.soilResistanceKPa === undefined) {
+      throw new RangeError('Расчётное сопротивление грунта R, кПа: задайте значение или включите расчёт по формуле СП 22.');
+    }
+    positive(args.soilResistanceKPa, 'Расчётное сопротивление грунта R, кПа');
+    soilR = args.soilResistanceKPa;
+  }
 
   const areaM2 = args.widthBM * args.lengthLM;
   const totalLoadWithBackfillKN = args.verticalLoadKN + gammaMean * areaM2 * args.depthM;
@@ -485,21 +513,27 @@ export function checkFootingBearing(args: {
   const deltaP = Math.abs(args.momentXKNM) / wx + Math.abs(args.momentYKNM) / wy;
   const pMaxKPa = pAvgKPa + deltaP;
   const pMinKPa = pAvgKPa - deltaP;
-  const edgeLimitKPa = 1.2 * args.soilResistanceKPa;
+  const edgeLimitKPa = 1.2 * soilR;
   const upliftDetected = pMinKPa < 0;
-  const passes = pAvgKPa <= args.soilResistanceKPa && pMaxKPa <= edgeLimitKPa && !upliftDetected;
+  const passes = pAvgKPa <= soilR && pMaxKPa <= edgeLimitKPa && !upliftDetected;
 
   const warnings: string[] = [
     'Вес фундамента и грунта на уступах принят по среднему удельному весу 20 кН/м³; расчёт осадки выполняется отдельно.',
   ];
+  if (!rResult) {
+    warnings.push(`R = ${soilR.toFixed(1)} кПа принято вручную (при наличии φ_II, c_II, γ и I_L переключите расчёт R по формуле (5.7) СП 22.13330).`);
+  } else {
+    warnings.push(...rResult.warnings);
+  }
   if (upliftDetected) {
     warnings.push(`Обнаружен отрыв подошвы (pmin = ${pMinKPa.toFixed(1)} кПа < 0): перераспределение сжимающих напряжений повышает фактическое pmax.`);
   }
-  if (pAvgKPa > args.soilResistanceKPa || pMaxKPa > edgeLimitKPa) {
+  if (pAvgKPa > soilR || pMaxKPa > edgeLimitKPa) {
     warnings.push('Давление под подошвой превышает R или 1.2R: увеличьте размеры подошвы B × L.');
   }
 
   const steps: CalculationStep[] = [
+    ...(rResult ? rResult.steps : []),
     {
       stepTitle: 'Площадь подошвы фундамента',
       formula: 'A = B·L',
@@ -528,7 +562,7 @@ export function checkFootingBearing(args: {
     {
       stepTitle: 'Проверка давления под подошвой',
       formula: 'p ≤ R;  p_max ≤ 1,2·R;  p_min ≥ 0',
-      substitution: `${pAvgKPa.toFixed(1)} ≤ ${args.soilResistanceKPa} кПа; ${pMaxKPa.toFixed(1)} ≤ ${edgeLimitKPa.toFixed(1)} кПа; ${pMinKPa.toFixed(1)} ≥ 0`,
+      substitution: `${pAvgKPa.toFixed(1)} ≤ ${soilR.toFixed(1)} кПа; ${pMaxKPa.toFixed(1)} ≤ ${edgeLimitKPa.toFixed(1)} кПа; ${pMinKPa.toFixed(1)} ≥ 0`,
       result: passes ? 'выполняется' : 'не выполняется',
       clauseRef: 'СП 22.13330 п. 5.6.26',
     },
@@ -540,6 +574,8 @@ export function checkFootingBearing(args: {
     pAvgKPa,
     pMaxKPa,
     pMinKPa,
+    soilResistanceKPa: soilR,
+    resistanceSource: rResult ? 'sp22' : 'manual',
     edgeLimitKPa,
     upliftDetected,
     passes,
