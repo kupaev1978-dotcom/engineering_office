@@ -365,7 +365,7 @@ export function DesignerChecksWorkspace({
   const [masHollow, setMasHollow] = useState(true), [masWet, setMasWet] = useState(false);
   const [masWallT, setMasWallT] = useState('380'), [masWallLen, setMasWallLen] = useState('1200');
   const [masFreeLen, setMasFreeLen] = useState('4.5'), [masGroup, setMasGroup] = useState<MasonryGroup>('I');
-  const [masOpenings, setMasOpenings] = useState('0.8'), [masLongReinf, setMasLongReinf] = useState(false), [masTopUnbraced, setMasTopUnbraced] = useState(false);
+  const [masOpenings, setMasOpenings] = useState('0.8'), [masLongReinf, setMasLongReinf] = useState(false), [masTopUnbraced, setMasTopUnbraced] = useState(false), [masNonLoadBearing, setMasNonLoadBearing] = useState(false);
   const [masMIn, setMasMIn] = useState('18'), [masMOut, setMasMOut] = useState('12');
   const [masMeshD, setMasMeshD] = useState('4'), [masMeshC, setMasMeshC] = useState('100'), [masMeshS, setMasMeshS] = useState('200');
   const [masMeshRs, setMasMeshRs] = useState('263'), [masVoids, setMasVoids] = useState('8');
@@ -763,7 +763,7 @@ export function DesignerChecksWorkspace({
               freeLengthM: masFreeLen.trim() ? parseNum(masFreeLen) : undefined,
               support: masSupport, mortarGrade: parseNum(masMortar), masonryGroup: masGroup,
               openingsRatio: masOpenings.trim() ? parseNum(masOpenings) : undefined,
-              longitudinalReinforcement: masLongReinf, topUnbraced: masTopUnbraced,
+              longitudinalReinforcement: masLongReinf, topUnbraced: masTopUnbraced, nonLoadBearing: masNonLoadBearing,
               axialForceKN: parseNum(masN), momentInPlaneKNM: parseNum(masMIn || '0'), momentOutOfPlaneKNM: parseNum(masMOut || '0'),
             }),
           };
@@ -2906,10 +2906,10 @@ export function DesignerChecksWorkspace({
                     {MASONRY_BRICK_GRADES.map(g => <option key={g} value={String(g)}>{g}</option>)}
                   </select>
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <label className="checkbox-inline">
                   <input type="checkbox" checked={masHollow} onChange={e => setMasHollow(e.target.checked)} /> Пустотелый кирпич (n = 0,5)
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <label className="checkbox-inline">
                   <input type="checkbox" checked={masWet} onChange={e => setMasWet(e.target.checked)} /> Влажное состояние (μ = 0,6)
                 </label>
               </div>
@@ -2953,11 +2953,14 @@ export function DesignerChecksWorkspace({
                 <label>Продольная сила N, кН<input inputMode="decimal" value={masN} onChange={e => setMasN(e.target.value)} /></label>
                 <label>Момент в плоскости стены M, кН·м<input inputMode="decimal" value={masMIn} onChange={e => setMasMIn(e.target.value)} /></label>
                 <label>Момент из плоскости стены M, кН·м<input inputMode="decimal" value={masMOut} onChange={e => setMasMOut(e.target.value)} /></label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <label className="checkbox-inline">
                   <input type="checkbox" checked={masLongReinf} onChange={e => setMasLongReinf(e.target.checked)} /> Армирование в швах (β +20 %)
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <label className="checkbox-inline">
                   <input type="checkbox" checked={masTopUnbraced} onChange={e => setMasTopUnbraced(e.target.checked)} /> Верх не закреплён (β −30 %)
+                </label>
+                <label className="checkbox-inline">
+                  <input type="checkbox" checked={masNonLoadBearing} onChange={e => setMasNonLoadBearing(e.target.checked)} /> Ненесущая стена (k = 1,2…1,8 по табл. 9.4)
                 </label>
               </div>
               <div className="thermal-zone-note" style={{ marginTop: 8 }}>
@@ -3028,16 +3031,17 @@ export function DesignerChecksWorkspace({
                 </>
               )}
               {computed.res.check === 'wall-stability' && (
-                <>Стена {masWallT}×{masWallLen} мм: β = {fmt(computed.res.slendernessRatio, 1)} ≤ β_u = {fmt(computed.res.slendernessLimit, 1)} · N_ult в плоскости{' '}
+                <>Стена {masWallT}×{masWallLen} мм: β = {fmt(computed.res.slendernessRatio, 1)} {computed.res.slendernessRatio <= computed.res.slendernessLimit ? '≤' : '>'} β_u = {fmt(computed.res.slendernessLimit, 1)} · N_ult в плоскости{' '}
                   {fmt(computed.res.inPlaneCapacityKN, 1)} кН, из плоскости {fmt(computed.res.outOfPlaneCapacityKN, 1)} кН · использование{' '}
                   {fmt(computed.res.utilization * 100, 0)} % · <b>{computed.res.passes ? 'СТЕНА ПРОХОДИТ' : 'СТЕНА НЕ ПРОХОДИТ'}</b>
                 </>
               )}
               {computed.res.check === 'reinforced' && (
-                <>Армированная кладка: μ = {fmt(computed.res.percentMu, 3)} % ≤ {fmt(computed.res.meshLimitPercent, 2)} % · R_sk ={' '}
+                <>Армированная кладка: μ = {fmt(computed.res.percentMu, 3)} % · предельное μ при центральном сжатии = {fmt(computed.res.meshLimitPercent, 2)} % · R_sk ={' '}
                   {fmt(computed.res.resistanceSkMPa, 2)} МПа (α_sk = {fmt(computed.res.alphaElasticSk, 0)}) · N_ult ={' '}
                   <b>{fmt(computed.res.capacityKN, 1)} кН</b> · использование {fmt(computed.res.utilization * 100, 0)} % ·{' '}
                   <b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b>
+                  {!computed.res.meshApplicable && ' · Условия применения сетчатого армирования не выполнены.'}
                 </>
               )}
             </div>

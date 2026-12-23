@@ -241,11 +241,11 @@ describe('СП 15.13330.2020 · срез кладки и устойчивост�
     expect(res.inPlaneOmega).toBeCloseTo(1 + (18 * 1000 / 420) / 1200, 6);
     // Из плоскости: λ_h = 2970/380 = 7,82 → φ = 0,9237 при α = 1000
     expect(res.outOfPlanePhi).toBeCloseTo(0.9237, 3);
-    // β = H/h = 8,68; β_u = 25·1,2·0,8 = 24
+    // β = H/h = 8,68; для несущей стены k = A_п/A_b = 0,8 (табл. 9.4 п. 2), β_u = 25·0,8 = 20
     expect(res.slendernessRatio).toBeCloseTo(3300 / 380, 3);
     expect(res.baseSlendernessLimit).toBeCloseTo(25, 6);
-    expect(res.slendernessLimit).toBeCloseTo(24, 6);
-    expect(res.freeLengthLimitRatio).toBeCloseTo(28.8, 6);
+    expect(res.slendernessLimit).toBeCloseTo(20, 6);
+    expect(res.freeLengthLimitRatio).toBeCloseTo(24, 6);
     expect(res.outOfPlaneCapacityKN).toBeLessThan(res.inPlaneCapacityKN);
     expect(res.capacityKN).toBeCloseTo(res.outOfPlaneCapacityKN, 6);
     expect(res.passes).toBe(true);
@@ -259,9 +259,9 @@ describe('СП 15.13330.2020 · срез кладки и устойчивост�
       thicknessMm: 120, lengthMm: 1000, storeyHeightM: 3.6, support: 'pinned',
       mortarGrade: 50, masonryGroup: 'I', axialForceKN: 80, momentOutOfPlaneKNM: 0,
     });
-    // β = 30 при пределе 25·(1,8 − 20/150·0,6) = 25·1,72 = 43
+    // Несущая стена без проёмов и свободной длины: k = 1 (повышение за малую толщину — только для ненесущих)
     expect(slender.slendernessRatio).toBeCloseTo(30, 6);
-    expect(slender.slendernessLimit).toBeCloseTo(25 * 1.72, 6);
+    expect(slender.slendernessLimit).toBeCloseTo(25, 6);
     expect(slender.warnings.some(w => w.includes('случайный эксцентриситет'))).toBe(true);
 
     const tooSlender = checkMasonryWallStability({
@@ -269,11 +269,19 @@ describe('СП 15.13330.2020 · срез кладки и устойчивост�
       thicknessMm: 120, lengthMm: 1000, storeyHeightM: 6.0, support: 'pinned',
       mortarGrade: 10, masonryGroup: 'III', axialForceKN: 50,
     });
-    // β = 50 при пределе 15·1,72 = 25,8 → геометрия не проходит
+    // β = 50 при пределе 15 → геометрия не проходит
     expect(tooSlender.slendernessRatio).toBeCloseTo(50, 6);
-    expect(tooSlender.slendernessLimit).toBeCloseTo(15 * 1.72, 6);
+    expect(tooSlender.slendernessLimit).toBeCloseTo(15, 6);
     expect(tooSlender.passes).toBe(false);
     expect(tooSlender.warnings.some(w => w.includes('предельное отношение β'))).toBe(true);
+
+    // Ненесущая стена той же толщины получает k = 1,8 − (120 − 100)/150·0,6 = 1,72 (табл. 9.4 п. 1)
+    const partition = checkMasonryWallStability({
+      material: 'brick-ceramic', resistanceMPa: 1.5,
+      thicknessMm: 120, lengthMm: 1000, storeyHeightM: 3.6, support: 'pinned',
+      mortarGrade: 50, masonryGroup: 'I', axialForceKN: 30, nonLoadBearing: true,
+    });
+    expect(partition.slendernessLimit).toBeCloseTo(25 * 1.72, 6);
   });
 
   it('считает армированную сетками кладку как несущую по п. 7.31–7.32', () => {
@@ -319,8 +327,12 @@ describe('СП 15.13330.2020 · срез кладки и устойчивост�
       axialForceKN: 200, momentKNM: 60, // e₀ = 300 мм > 0,17h
     });
     expect(outOfCore.meshApplicable).toBe(false);
-    expect(outOfCore.passes).toBe(false);
+    // Сетка не учитывается — сечение проверено как неармированное (R = 1,5 МПа)
+    expect(outOfCore.resistanceSkMPa).toBeCloseTo(1.5, 6);
+    expect(outOfCore.capacityKN).toBeGreaterThan(200);
+    expect(outOfCore.passes).toBe(true);
     expect(outOfCore.warnings.some(w => w.includes('не применяется'))).toBe(true);
+    expect(outOfCore.warnings.some(w => w.includes('не учтено'))).toBe(true);
 
     const slender = checkMasonryReinforcedCompression({
       material: 'brick-ceramic', resistanceMPa: 1.5,
@@ -340,6 +352,21 @@ describe('СП 15.13330.2020 · срез кладки и устойчивост�
     });
     expect(thin.percentMu).toBeLessThan(0.1);
     expect(thin.warnings.some(w => w.includes('менее 0,1 %'))).toBe(true);
+
+    // Раствор ниже М50: по п. 7.31 сетка не учитывается — сечение проверяется как неармированное,
+    // вердикт определяется несущей способностью, а не самим фактом неприменимости сетки.
+    const lowMortar = checkMasonryReinforcedCompression({
+      material: 'brick-ceramic', resistanceMPa: 1.5,
+      wireDiameterMm: 4, cellMm: 100, layerStepMm: 200, steelRsMPa: 263,
+      mortarGrade: 25,
+      widthMm: 1200, heightMm: 380, wallHeightM: 3.3, support: 'floor',
+      axialForceKN: 420, momentKNM: 25,
+    });
+    expect(lowMortar.meshApplicable).toBe(false);
+    expect(lowMortar.resistanceSkMPa).toBeCloseTo(1.5, 6);
+    expect(lowMortar.warnings.some(w => w.includes('М50'))).toBe(true);
+    expect(lowMortar.warnings.some(w => w.includes('не учтено'))).toBe(true);
+    expect(lowMortar.passes).toBe(lowMortar.utilization <= 1);
   });
 
   it('держит каталоги марок и групп кладки для выпадающих списков', () => {

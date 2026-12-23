@@ -850,6 +850,8 @@ export function checkMasonryWallStability(args: {
   longitudinalReinforcement?: boolean;
   /** Верхнее сечение не закреплено (β уменьшается на 30 %, п. 9.24). */
   topUnbraced?: boolean;
+  /** Ненесущая стена или перегородка (коэффициент k = 1,2…1,8 за малую толщину, табл. 9.4 п. 1). */
+  nonLoadBearing?: boolean;
   axialForceKN: number;
   /** Момент в плоскости стены, кН·м (ветер, сейсмика, перекос). */
   momentInPlaneKNM?: number;
@@ -903,18 +905,12 @@ export function checkMasonryWallStability(args: {
     throw new RangeError('Эксцентриситет из плоскости стены e₀ ≥ h/2 — сечение полностью растянуто; увеличьте толщину стены или проверьте M и N.');
   }
   const phiOut = masonryPhi(material.alphaElastic, l0Mm / h);
-  let outOfPlaneCapacityKN: number;
-  if (eOutMm <= 1e-6) {
-    // п. 7.11 и 7.1: центральное сжатие в плоскости, перпендикулярной к плоскости момента.
-    outOfPlaneCapacityKN = (mg * phiOut * args.resistanceMPa * areaMm2) / 1000;
-  } else {
-    const hcOutMm = Math.max(1, h - 2 * eOutMm);
-    const phiCOut = masonryPhi(material.alphaElastic, (args.storeyHeightM * 1000) / hcOutMm);
-    const phi1Out = (phiOut + phiCOut) / 2;
-    const omegaOut = 1 + Math.min(eOutRatio, 0.45);
-    const areaOutMm2 = areaMm2 * Math.max(0.05, 1 - 2 * eOutRatio);
-    outOfPlaneCapacityKN = (mg * phi1Out * args.resistanceMPa * areaOutMm2 * omegaOut) / 1000;
-  }
+  const hcOutMm = Math.max(1, h - 2 * eOutMm);
+  const phiCOut = eOutMm > 0 ? masonryPhi(material.alphaElastic, (args.storeyHeightM * 1000) / hcOutMm) : phiOut;
+  const phi1Out = (phiOut + phiCOut) / 2;
+  const omegaOut = 1 + Math.min(eOutRatio, 0.45);
+  const areaOutMm2 = areaMm2 * Math.max(0.05, 1 - 2 * eOutRatio);
+  const outOfPlaneCapacityKN = (mg * phi1Out * args.resistanceMPa * areaOutMm2 * omegaOut) / 1000;
   const outOfPlaneUtilization = args.axialForceKN / outOfPlaneCapacityKN;
 
   // 3. Предельное отношение β = H/h по п. 9.20–9.24.
@@ -926,12 +922,16 @@ export function checkMasonryWallStability(args: {
   if (baseLimit === null) {
     warnings.push(`Для группы кладки ${group} при марке раствора ${num(mortarGrade, 0)} предельное отношение β по табл. 9.3 не установлено — такая кладка для несущих стен не применяется; проверьте проект.`);
   } else {
-    // k по табл. 9.4: толщина (1,2 при ≥ 25 см, 1,8 при ≤ 10 см), проёмы, свободная длина.
-    const thicknessK = h >= 250 ? 1.2 : h <= 100 ? 1.8 : 1.8 - ((h - 100) / 150) * 0.6;
+    // Табл. 9.4: повышение за малую толщину (1,2 при ≥ 25 см, 1,8 при ≤ 10 см) — только для стен
+    // без нагрузки от перекрытий (п. 1); для несущих стен оно не применяется.
+    const thicknessK = args.nonLoadBearing
+      ? (h >= 250 ? 1.2 : h <= 100 ? 1.8 : 1.8 - ((h - 100) / 150) * 0.6)
+      : 1;
     const openingK = args.openingsRatio !== undefined && args.openingsRatio > 0 ? Math.min(1, args.openingsRatio) : 1;
     const freeLengthM = args.freeLengthM ?? 0;
-    const freeLengthK = freeLengthM > 3.5 * args.storeyHeightM ? 0.8 : freeLengthM > 2.5 * args.storeyHeightM ? 0.9 : 1;
-    const k = Math.max(0.6, thicknessK * openingK * freeLengthK);
+    const freeLengthK = freeLengthM > 3.5 * args.storeyHeightM ? 0.8 : freeLengthM >= 2.5 * args.storeyHeightM ? 0.9 : 1;
+    const kp = h >= 900 ? 0.75 : h >= 700 ? 0.7 : h >= 500 ? 0.65 : 0.6;
+    const k = Math.max(kp, thicknessK * openingK * freeLengthK);
     betaLimit = baseLimit * k;
     if (args.longitudinalReinforcement) betaLimit *= 1.2;
     if (args.topUnbraced) betaLimit *= 0.7;
@@ -959,17 +959,20 @@ export function checkMasonryWallStability(args: {
     stepTitle: 'Устойчивость в плоскости стены (внецентренное сжатие)',
     formula: 'N ≤ mg·φ₁·R·A_c·ω;  A_c = A·(1 − 2e₀/b);  ω = 1 + e₀/b;  φ₁ = (φ + φ_c)/2',
     substitution: `e₀ = ${num(eInMm, 1)} мм (e₀/b = ${num(eInRatio, 3)}); λ = ${num(l0Mm / b, 1)}; φ = ${num(phiIn, 3)}; φ_c = ${num(phiCIn, 3)}; `
-      + `φ₁ = ${num(phi1In, 3)}; ω = ${num(omegaIn, 3)}; A_c = ${num(compressedAreaInMm2, 0)} мм²`,
+      + `φ₁ = ${num(phi1In, 3)}; ω = ${num(omegaIn, 3)}; A_c = ${num(compressedAreaInMm2, 0)} мм²; `
+      + `m_g = ${num(mg, 3)}; R = ${num(args.resistanceMPa, 3)} МПа`,
     result: `N_ult = ${num(inPlaneCapacityKN, 1)} кН`,
     clauseRef: 'СП 15.13330.2020 п. 7.7 (7.4–7.6), табл. 7.2',
   });
   steps.push({
     stepTitle: 'Устойчивость из плоскости стены',
     formula: 'N ≤ mg·φ·R·A (п. 7.1, 7.11) или N ≤ mg·φ₁·R·A_c·ω при e₀ > 0',
-    substitution: `λ_h = ${num(l0Mm / h, 1)}; φ = ${num(phiOut, 3)}; e₀ = ${num(eOutMm, 1)} мм `
-      + `(${mOut > 0 ? 'из плоскости момента' : 'центральное сжатие'}${randomEccMm > 0 ? ', включая случайный 20 мм по п. 7.9' : ''})`,
+    substitution: `λ_h = ${num(l0Mm / h, 1)}; φ = ${num(phiOut, 3)}; e₀ = ${num(eOutMm, 1)} мм`
+      + `${randomEccMm > 0 ? ' (включая случайный эксцентриситет 20 мм по п. 7.9)' : ''}; `
+      + `φ₁ = ${num(phi1Out, 3)}; ω = ${num(omegaOut, 3)}; A_c = ${num(areaOutMm2, 0)} мм²; `
+      + `m_g = ${num(mg, 3)}; R = ${num(args.resistanceMPa, 3)} МПа`,
     result: `N_ult = ${num(outOfPlaneCapacityKN, 1)} кН`,
-    clauseRef: 'СП 15.13330.2020 п. 7.1, 7.9, 7.11',
+    clauseRef: 'СП 15.13330.2020 п. 7.1, 7.7, 7.9, 7.11',
   });
   steps.push({
     stepTitle: 'Предельное отношение высоты стены к толщине β = H/h',
@@ -992,7 +995,7 @@ export function checkMasonryWallStability(args: {
   steps.push({
     stepTitle: 'Проверка прочности и устойчивости стены',
     formula: 'N ≤ min(N_ult,в плоскости; N_ult,из плоскости)',
-    substitution: `${num(args.axialForceKN, 1)} кН ${passes ? '≤' : '>'} ${num(capacityKN, 1)} кН `
+    substitution: `${num(args.axialForceKN, 1)} кН ${utilization <= 1 ? '≤' : '>'} ${num(capacityKN, 1)} кН `
       + `(использование ${num(utilization * 100, 0)} %${geometryPasses ? '' : '; предельное отношение β не выполнено'})`,
     result: passes ? 'выполняется' : 'не выполняется',
     clauseRef: 'СП 15.13330.2020 п. 7.1, 7.7, 9.20',
@@ -1005,8 +1008,11 @@ export function checkMasonryWallStability(args: {
   if (eOutRatio > 0.17) {
     warnings.push('Эксцентриситет из плоскости выходит за пределы ядра сечения (e₀ > 0,17h) — в расчёт введена только сжатая часть площади A_c (п. 7.7); при e₀ > 0,7·y требуется расчёт по раскрытию трещин (п. 7.8, 8.3).');
   }
-  if (freeLengthM > 0 && !geometryPasses) {
-    warnings.push('Не выполнено предельное отношение β = H/h или условие свободной длины стены (п. 9.20–9.24) — увеличьте толщину стены либо устройте поперечные стены или пилястры.');
+  if (!betaPasses && baseLimit !== null) {
+    warnings.push(`Превышено предельное отношение β = H/h: ${num(beta, 1)} > ${num(betaLimit, 1)} (п. 9.20–9.24).`);
+  }
+  if (!freeLengthPasses || !jointPasses) {
+    warnings.push('Не выполнено условие свободной длины стены (п. 9.21, 9.23).');
   }
 
   return {
@@ -1108,7 +1114,13 @@ export function checkMasonryReinforcedCompression(args: {
   const resistanceSkEccentric = eccentricityRatio > 0
     ? Math.min(2 * args.resistanceMPa, args.resistanceMPa + (voidsCoefficient * rs * percentMu * eccentricTerm) / 100)
     : resistanceSkCentral;
-  const resistanceSkUsed = eccentricityRatio > 0 ? resistanceSkEccentric : resistanceSkCentral;
+  const meshApplicable = !outOfCore && slenderness <= 15 && percentMu >= 0.1
+    && (args.mortarGrade ?? 50) >= 50 && (args.courseHeightMm ?? 0) <= 150
+    && percentMu <= meshLimitPercent / (eccentricityRatio > 0 ? eccentricTerm : 1) + 1e-9;
+  // Если условия п. 7.31–7.32 не выполнены, сетка не учитывается: сечение считается как неармированное.
+  const resistanceSkUsed = meshApplicable
+    ? (eccentricityRatio > 0 ? resistanceSkEccentric : resistanceSkCentral)
+    : args.resistanceMPa;
 
   // α_sk = α·R_u/R_sku по (6.4); R_u = k·R, R_sku = k·R + 2·R_sn·μ/100 по (6.6).
   const ultimateFactor = args.ultimateFactor ?? 2;
@@ -1125,8 +1137,7 @@ export function checkMasonryReinforcedCompression(args: {
 
   const capacityKN = (mg * phi1 * resistanceSkUsed * compressedAreaMm2 * omega) / 1000;
   const utilization = args.axialForceKN / capacityKN;
-  const meshApplicable = !outOfCore && slenderness <= 15 && percentMu >= 0.1;
-  const passes = utilization <= 1 && meshApplicable;
+  const passes = utilization <= 1;
 
   const steps: CalculationStep[] = [
     {
@@ -1151,7 +1162,7 @@ export function checkMasonryReinforcedCompression(args: {
         + `R_sk = ${num(args.resistanceMPa, 2)} + ${num(voidsCoefficient)}·${num(rs, 0)}·${num(percentMu, 3)}/100 = ${num(resistanceSkCentral, 2)} МПа, `
         + `предел 2R = ${num(2 * args.resistanceMPa, 2)} МПа`
         + (eccentricityRatio > 0 ? `; R_skb = ${num(resistanceSkEccentric, 2)} МПа` : ''),
-      result: `R_sk(b) = ${num(resistanceSkUsed, 2)} МПа`,
+      result: `R_sk(b) = ${num(resistanceSkUsed, 2)} МПа${meshApplicable ? '' : ' (сетка не учтена — как неармированное)'}`,
       clauseRef: 'СП 15.13330.2020 п. 7.31 (7.23), п. 7.32 (7.27)',
     },
     {
@@ -1197,8 +1208,11 @@ export function checkMasonryReinforcedCompression(args: {
   if (slenderness > 15) {
     warnings.push('λ_h > 15 — по примечанию 1 к п. 7.32 сетчатое армирование при внецентренном сжатии не применяется.');
   }
-  if (percentMu > meshLimitPercent + 1e-9) {
-    warnings.push(`Процент армирования ${num(percentMu, 3)} % превышает предел μ ≤ 50·R/R_s = ${num(meshLimitPercent, 2)} % (п. 7.31) — уменьшите диаметр либо увеличьте ячейку или шаг сеток.`);
+  if (!meshApplicable) {
+    warnings.push('Условия применения сетчатого армирования (п. 7.31–7.32) не выполнены — армирование в расчёте не учтено, сечение проверено как неармированное.');
+  }
+  if (percentMu > meshLimitPercent / (eccentricityRatio > 0 ? eccentricTerm : 1) + 1e-9) {
+    warnings.push(`Процент армирования ${num(percentMu, 3)} % превышает допустимый предел ${num(meshLimitPercent / (eccentricityRatio > 0 ? eccentricTerm : 1), 2)} % (п. 7.31–7.32).`);
   }
 
   return {
