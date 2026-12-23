@@ -42,6 +42,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     ptoWorkItems, fieldInspections, fieldAttachments,
     concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements,
     executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments,
+    idTransferActs,
   ] = await Promise.all([
     database.calculations.where('projectId').equals(projectId).toArray(),
     database.calculationRevisions.toArray(),
@@ -81,6 +82,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     database.ttkTemplates.where('projectId').equals(projectId).toArray(),
     database.kokkInspections.where('projectId').equals(projectId).toArray(),
     database.pprDocuments.where('projectId').equals(projectId).toArray(),
+    database.idTransferActs.where('projectId').equals(projectId).toArray(),
   ]);
 
   const calcIds = new Set(allCalcs.map(c => c.id));
@@ -134,6 +136,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     ttkTemplates,
     kokkInspections,
     pprDocuments,
+    idTransferActs,
   };
 
   const attachmentEntries: Array<{ path: string; data: Uint8Array }> = [];
@@ -257,7 +260,7 @@ export async function mergeProjectPackage(file: Blob): Promise<ProjectMergeRepor
     database.workAcceptances, database.materialBatches, database.geodeticMeasurements,
     database.executiveActs, database.projectParticipants,
     database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups,
-    database.ttkTemplates, database.kokkInspections, database.pprDocuments,
+    database.ttkTemplates, database.kokkInspections, database.pprDocuments, database.idTransferActs,
   ], async () => {
     await mergeTable(database.projects, pkg.registry.projects);
     await mergeTable(database.objects, pkg.registry.objects);
@@ -301,6 +304,13 @@ export async function mergeProjectPackage(file: Blob): Promise<ProjectMergeRepor
     await mergeTable(database.ttkTemplates, pkg.ttkTemplates);
     await mergeTable(database.kokkInspections, pkg.kokkInspections);
     await mergeTable(database.pprDocuments, pkg.pprDocuments);
+    for (const transfer of pkg.idTransferActs) {
+      const existing = await database.idTransferActs.get(transfer.projectId);
+      const decision = shouldReplace(existing ? { id: existing.projectId, revision: existing.revision, updatedAt: existing.updatedAt } : undefined, { id: transfer.projectId, revision: transfer.revision, updatedAt: transfer.updatedAt });
+      if (decision === 'add') { await database.idTransferActs.put(transfer); added += 1; }
+      else if (decision === 'update') { await database.idTransferActs.put(transfer); updated += 1; }
+      else skippedOlder += 1;
+    }
     for (const tpl of pkg.projectParticipants) {
       const existing = await database.projectParticipants.get(tpl.projectId);
       const decision = shouldReplace(existing ? { id: existing.projectId, revision: existing.revision, updatedAt: existing.updatedAt } : undefined, { id: tpl.projectId, revision: tpl.revision, updatedAt: tpl.updatedAt });

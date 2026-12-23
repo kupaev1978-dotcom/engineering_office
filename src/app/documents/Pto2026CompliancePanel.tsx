@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, FilePlus2, FileSpreadsheet, FileText, Layers, ShieldCheck, TrafficCone } from 'lucide-react';
 import type { ConstructionElement } from '../../core/projects/model';
-import type { ExecutiveActRecord } from '../../core/pto/acts';
+import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { ConcretePourLog } from '../../core/pto/concreteMaturity';
 import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
-import type { FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from '../../core/pto/model';
+import type { FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from '../../core/pto/model';
 import type { KokkInspectionRecord } from '../../core/pto/ttkKokk';
 import type { MaterialBatchRecord } from '../../core/pto/workLogs';
 import {
@@ -14,8 +14,10 @@ import {
   buildGost70108InventoryXlsx,
   buildIdTrafficLightMatrix,
 } from '../../core/pto/gost70108Compliance';
+import { buildIdCompletenessReport } from '../../core/pto/idPackage';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { IdTransferPanel } from './IdTransferPanel';
 
 export function Pto2026CompliancePanel({
   projectId,
@@ -29,6 +31,8 @@ export function Pto2026CompliancePanel({
   inspections,
   acts,
   workItems,
+  attachments,
+  participants,
   onNotify,
   onChanged,
   onOpenActsTab,
@@ -44,6 +48,8 @@ export function Pto2026CompliancePanel({
   inspections: FieldInspectionRecord[];
   acts: ExecutiveActRecord[];
   workItems: WorkVolumeItem[];
+  attachments: FieldAttachment[];
+  participants: ProjectParticipantsTemplate | null;
   onNotify: (msg: string) => void;
   onChanged: () => Promise<void> | void;
   onOpenActsTab: () => void;
@@ -86,6 +92,13 @@ export function Pto2026CompliancePanel({
   );
 
   const totalPages = useMemo(() => inventory.reduce((s, i) => s + i.pagesEstimate, 0), [inventory]);
+
+  const idReport = useMemo(
+    () => buildIdCompletenessReport({
+      acts, workItems, batches, attachments, inspections, geodeticPoints, pourLogs, weldingLogs,
+    }),
+    [acts, workItems, batches, attachments, inspections, geodeticPoints, pourLogs, weldingLogs],
+  );
 
   const toggleAosr = (id: string) => {
     setSelectedAosrIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -280,6 +293,15 @@ export function Pto2026CompliancePanel({
           <ShieldCheck size={13} style={{ verticalAlign: 'text-bottom' }} /> <CheckCircle2 size={13} style={{ verticalAlign: 'text-bottom' }} /> Реестр формируется автоматически по ГОСТ Р 70108-2025 из АОСР, АООК, КОКК, ИГС, ЖБР, ЖСР, ЖВК и ВОР проекта.
         </div>
       </section>
+
+      <IdTransferPanel
+        projectId={projectId}
+        projectName={projectName}
+        report={idReport}
+        participants={participants}
+        onNotify={onNotify}
+        onChanged={onChanged}
+      />
     </div>
   );
 }

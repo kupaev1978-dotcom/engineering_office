@@ -939,6 +939,8 @@ export function DocumentsWorkspace({
               inspections={inspections}
               acts={executiveActsList}
               workItems={workItems}
+              attachments={attachments}
+              participants={participantsTpl}
               onNotify={onNotify}
               onChanged={refresh}
               onOpenActsTab={() => setTab('acts')}

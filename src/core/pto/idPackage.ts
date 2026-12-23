@@ -95,6 +95,8 @@ export function buildDraftActFromInspection(args: {
 }
 
 export interface IdRegistryEntry {
+  /** Стабильный ключ документа для статусов передачи (акт: id, партия: id и т.п.). */
+  key: string;
   index: number;
   category: 'Акт ИД' | 'Паспорт / сертификат' | 'Геодезия' | 'Прогрев бетона' | 'Сварка';
   numberAndDate: string;
@@ -128,6 +130,7 @@ export function buildIdCompletenessReport(args: {
   for (const act of args.acts) {
     const meta = getActTemplateMeta(act.templateId);
     entries.push({
+      key: `act:${act.id}`,
       index: idx++,
       category: 'Акт ИД',
       numberAndDate: `№ ${act.actNumber} от ${act.actDate}`,
@@ -139,6 +142,7 @@ export function buildIdCompletenessReport(args: {
   for (const batch of args.batches) {
     const certs = args.attachments.filter(a => a.ownerKind === 'batch' && a.ownerId === batch.id);
     entries.push({
+      key: `batch:${batch.id}`,
       index: idx++,
       category: 'Паспорт / сертификат',
       numberAndDate: `${batch.batchNumber || 'б/н'} от ${batch.deliveryDate}`,
@@ -150,6 +154,7 @@ export function buildIdCompletenessReport(args: {
   if (args.geodeticPoints.length > 0) {
     const failed = args.geodeticPoints.filter(g => !evaluateGeodeticPoint(g).passes).length;
     entries.push({
+      key: 'geo:summary',
       index: idx++,
       category: 'Геодезия',
       numberAndDate: `${args.geodeticPoints.length} точек`,
@@ -161,6 +166,7 @@ export function buildIdCompletenessReport(args: {
   for (const pour of args.pourLogs) {
     const ev = evaluateConcreteMaturity(pour);
     entries.push({
+      key: `pour:${pour.id}`,
       index: idx++,
       category: 'Прогрев бетона',
       numberAndDate: pour.pourDate,
@@ -172,6 +178,7 @@ export function buildIdCompletenessReport(args: {
   if (args.weldingLogs.length > 0) {
     const rework = args.weldingLogs.filter(w => w.result === 'rework').length;
     entries.push({
+      key: 'weld:summary',
       index: idx++,
       category: 'Сварка',
       numberAndDate: `${args.weldingLogs.length} стыков`,

@@ -6,6 +6,7 @@ import type { MaterialBatchRecord, WorkAcceptanceEntry } from '../../core/pto/wo
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttkKokk';
 import type { PprDocumentRecord } from '../../core/pto/ppr';
+import type { IdTransferRecord } from '../../core/pto/idTransfer';
 
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
@@ -141,6 +142,14 @@ export const ptoRepository = {
   getParticipantsTemplate: (projectId: string) => database.projectParticipants.get(projectId),
 
   saveParticipantsTemplate: (template: ProjectParticipantsTemplate) => database.projectParticipants.put(template),
+
+  getIdTransfer: (projectId: string) => database.idTransferActs.get(projectId),
+
+  listIdTransfers: () => database.idTransferActs.toArray(),
+
+  saveIdTransfer: (record: IdTransferRecord) => database.idTransferActs.put(record),
+
+  deleteIdTransfer: (projectId: string) => database.idTransferActs.delete(projectId),
 
   listSchedule: (projectId?: string) =>
     projectId

@@ -4,6 +4,7 @@ import { ProjectsWorkspace } from './projects/ProjectsWorkspace';
 import { EMPTY_PROJECT_REGISTRY, type ProjectRegistry } from '../core/projects/model';
 import { PLATFORM_VERSION } from '../core/identity';
 import { buildSiteAlerts, type SiteAlert } from '../core/pto/alerts';
+import { buildIdCompletenessReport } from '../core/pto/idPackage';
 import { projectRepository } from '../infrastructure/database/projectRepository';
 import { calculationRepository } from '../infrastructure/database/calculationRepository';
 import { geometryRepository } from '../infrastructure/database/geometryRepository';
@@ -364,7 +365,7 @@ export function App() {
 
   const refreshCounts = async (projId = activeProjectId) => {
     try {
-      const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries] = await Promise.all([
+      const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries, executiveActs, weldingLogs, idTransfers] = await Promise.all([
         calculationRepository.list(),
         ptoRepository.listWorkItems(),
         ptoRepository.listInspections(),
@@ -373,11 +374,29 @@ export function App() {
         ptoRepository.listBatches(),
         solidRepository.list(),
         geometryRepository.list(),
+        ptoRepository.listActs(),
+        ptoRepository.listWeldingLogs(),
+        ptoRepository.listIdTransfers(),
       ]);
       setCalculationCount(calculations.length);
       setWorkItemCount(workItems.length);
       setInspectionCount(inspections.length);
-      setAlerts(projId ? buildSiteAlerts({ projectId: projId, inspections, pourLogs, workItems, geodeticPoints, batches, solids, geometries, calculations }) : []);
+      const idTransfer = projId
+        ? {
+          record: idTransfers.find(t => t.projectId === projId) ?? null,
+          report: buildIdCompletenessReport({
+            acts: executiveActs.filter(a => a.projectId === projId),
+            workItems: workItems.filter(w => w.projectId === projId),
+            batches: batches.filter(b => b.projectId === projId),
+            attachments: [],
+            inspections: inspections.filter(i => i.projectId === projId),
+            geodeticPoints: geodeticPoints.filter(g => g.projectId === projId),
+            pourLogs: pourLogs.filter(p => p.projectId === projId),
+            weldingLogs: weldingLogs.filter(w => w.projectId === projId),
+          }),
+        }
+        : null;
+      setAlerts(projId ? buildSiteAlerts({ projectId: projId, inspections, pourLogs, workItems, geodeticPoints, batches, solids, geometries, calculations, idTransfer }) : []);
     } catch (error) {
       // Сводка по базе — вспомогательная: её сбой не должен ломать экран и давать необработанный отказ.
       console.error('Не удалось обновить сводку по локальной базе', error);
@@ -457,7 +476,7 @@ export function App() {
   const demoAction = () => go('projects');
 
   const saveRegistry = async (restored: Awaited<ReturnType<typeof readBackup>>) => {
-    await database.transaction('rw', [database.projects, database.objects, database.buildings, database.levels, database.elements, database.calculations, database.calculationRevisions, database.normDocuments, database.normProfiles, database.geometryModels, database.geometryRevisions, database.drawings2D, database.drawingRevisions, database.sectionModels, database.sectionRevisions, database.materials, database.solidModels, database.solidRevisions, database.loadCases, database.loadActions, database.loadCaseRevisions, database.loadActionRevisions, database.loadCombinations, database.loadCombinationRevisions, database.structuralModels, database.structuralModelRevisions, database.structuralLoadAssignments, database.structuralLoadAssignmentRevisions, database.ptoWorkItems, database.fieldInspections, database.fieldAttachments, database.concretePourLogs, database.workAcceptances, database.materialBatches, database.geodeticMeasurements, database.executiveActs, database.projectParticipants, database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups, database.ttkTemplates, database.kokkInspections, database.pprDocuments], async () => {
+    await database.transaction('rw', [database.projects, database.objects, database.buildings, database.levels, database.elements, database.calculations, database.calculationRevisions, database.normDocuments, database.normProfiles, database.geometryModels, database.geometryRevisions, database.drawings2D, database.drawingRevisions, database.sectionModels, database.sectionRevisions, database.materials, database.solidModels, database.solidRevisions, database.loadCases, database.loadActions, database.loadCaseRevisions, database.loadActionRevisions, database.loadCombinations, database.loadCombinationRevisions, database.structuralModels, database.structuralModelRevisions, database.structuralLoadAssignments, database.structuralLoadAssignmentRevisions, database.ptoWorkItems, database.fieldInspections, database.fieldAttachments, database.concretePourLogs, database.workAcceptances, database.materialBatches, database.geodeticMeasurements, database.executiveActs, database.projectParticipants, database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups, database.ttkTemplates, database.kokkInspections, database.pprDocuments, database.idTransferActs], async () => {
       await Promise.all([database.projects.clear(), database.objects.clear(), database.buildings.clear(), database.levels.clear(), database.elements.clear()]);
       const registry = restored.registry;
       if (registry.projects.length) await database.projects.bulkPut(registry.projects);
@@ -465,7 +484,7 @@ export function App() {
       if (registry.buildings.length) await database.buildings.bulkPut(registry.buildings);
       if (registry.levels.length) await database.levels.bulkPut(registry.levels);
       if (registry.elements.length) await database.elements.bulkPut(registry.elements);
-      await Promise.all([database.calculations.clear(), database.calculationRevisions.clear(), database.normDocuments.clear(), database.normProfiles.clear(), database.geometryModels.clear(), database.geometryRevisions.clear(), database.drawings2D.clear(), database.drawingRevisions.clear(), database.sectionModels.clear(), database.sectionRevisions.clear(), database.materials.clear(), database.solidModels.clear(), database.solidRevisions.clear(), database.loadCases.clear(), database.loadActions.clear(), database.loadCaseRevisions.clear(), database.loadActionRevisions.clear(), database.loadCombinations.clear(), database.loadCombinationRevisions.clear(), database.structuralModels.clear(), database.structuralModelRevisions.clear(), database.structuralLoadAssignments.clear(), database.structuralLoadAssignmentRevisions.clear(), database.ptoWorkItems.clear(), database.fieldInspections.clear(), database.fieldAttachments.clear(), database.concretePourLogs.clear(), database.workAcceptances.clear(), database.materialBatches.clear(), database.geodeticMeasurements.clear(), database.executiveActs.clear(), database.projectParticipants.clear(), database.ptoScheduleItems.clear(), database.weldingLogs.clear(), database.drawingMarkups.clear(), database.ttkTemplates.clear(), database.kokkInspections.clear(), database.pprDocuments.clear()]);
+      await Promise.all([database.calculations.clear(), database.calculationRevisions.clear(), database.normDocuments.clear(), database.normProfiles.clear(), database.geometryModels.clear(), database.geometryRevisions.clear(), database.drawings2D.clear(), database.drawingRevisions.clear(), database.sectionModels.clear(), database.sectionRevisions.clear(), database.materials.clear(), database.solidModels.clear(), database.solidRevisions.clear(), database.loadCases.clear(), database.loadActions.clear(), database.loadCaseRevisions.clear(), database.loadActionRevisions.clear(), database.loadCombinations.clear(), database.loadCombinationRevisions.clear(), database.structuralModels.clear(), database.structuralModelRevisions.clear(), database.structuralLoadAssignments.clear(), database.structuralLoadAssignmentRevisions.clear(), database.ptoWorkItems.clear(), database.fieldInspections.clear(), database.fieldAttachments.clear(), database.concretePourLogs.clear(), database.workAcceptances.clear(), database.materialBatches.clear(), database.geodeticMeasurements.clear(), database.executiveActs.clear(), database.projectParticipants.clear(), database.ptoScheduleItems.clear(), database.weldingLogs.clear(), database.drawingMarkups.clear(), database.ttkTemplates.clear(), database.kokkInspections.clear(), database.pprDocuments.clear(), database.idTransferActs.clear()]);
       if (restored.calculations.length) await database.calculations.bulkPut(restored.calculations);
       if (restored.calculationRevisions.length) await database.calculationRevisions.bulkPut(restored.calculationRevisions);
       if (restored.normDocuments.length) await database.normDocuments.bulkPut(restored.normDocuments);
@@ -504,6 +523,7 @@ export function App() {
       if (restored.ttkTemplates.length) await database.ttkTemplates.bulkPut(restored.ttkTemplates);
       if (restored.kokkInspections.length) await database.kokkInspections.bulkPut(restored.kokkInspections);
       if (restored.pprDocuments.length) await database.pprDocuments.bulkPut(restored.pprDocuments);
+      if (restored.idTransferActs.length) await database.idTransferActs.bulkPut(restored.idTransferActs);
     });
     setProjectRegistry(restored.registry);
     await refreshCounts(restored.registry.projects[0]?.id ?? '');

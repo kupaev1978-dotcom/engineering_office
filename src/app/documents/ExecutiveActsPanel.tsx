@@ -31,6 +31,7 @@ import {
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { IdTransferPanel } from './IdTransferPanel';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -591,6 +592,15 @@ export function ExecutiveActsPanel({
           );
         })()}
       </section>
+
+      <IdTransferPanel
+        projectId={project.id}
+        projectName={project.name}
+        report={idReport}
+        participants={tpl}
+        onNotify={onNotify}
+        onChanged={onChanged}
+      />
 
       <section className="surface-card settings-section">
         <div className="card-title">

@@ -6,6 +6,8 @@ import type { SolidModel } from '../geometry/solids/model';
 import type { GeometryModel } from '../geometry/model';
 import type { CalculationTask } from '../calculations/model';
 import { findStaleCalculationTasks, findStaleWorkItems } from './operations';
+import type { IdCompletenessReport } from './idPackage';
+import { buildIdTransferView, type IdTransferRecord } from './idTransfer';
 
 export interface SiteAlert {
   id: string;
@@ -25,6 +27,8 @@ export function buildSiteAlerts(args: {
   solids?: readonly SolidModel[];
   geometries?: readonly GeometryModel[];
   calculations?: readonly CalculationTask[];
+  /** Опись ИД и акт приёма-передачи: непереданные и непринятые документы попадают в сигналы. */
+  idTransfer?: { record: IdTransferRecord | null; report: IdCompletenessReport } | null;
   todayIso?: string;
 }): SiteAlert[] {
   const today = args.todayIso ?? new Date().toISOString().slice(0, 10);
@@ -129,6 +133,29 @@ export function buildSiteAlerts(args: {
         targetPage: 'calculations',
         title: `Устарела геометрия в расчёте: ${sc.task.title}`,
         detail: `Модель «${sc.sourceName}» обновлена (р${sc.referencedRevision} → р${sc.latestRevision})`,
+      });
+    }
+  }
+
+  if (args.idTransfer) {
+    const view = buildIdTransferView({ report: args.idTransfer.report, record: args.idTransfer.record });
+    const pending = view.summary.notTransferred;
+    if (pending.length > 0) {
+      alerts.push({
+        id: 'id-transfer-pending',
+        severity: 'warning',
+        targetPage: 'documents',
+        title: `Не передано документов ИД: ${pending.length}`,
+        detail: pending.slice(0, 3).map(r => `${r.numberAndDate} — ${r.title}`).join('; ') + (pending.length > 3 ? '…' : ''),
+      });
+    } else if (view.summary.total > 0 && view.summary.notAccepted.length > 0) {
+      const transferredOnly = view.rows.filter(r => r.status === 'transferred');
+      alerts.push({
+        id: 'id-transfer-not-accepted',
+        severity: 'info',
+        targetPage: 'documents',
+        title: `Документы переданы, но не приняты заказчиком: ${transferredOnly.length}`,
+        detail: transferredOnly.slice(0, 3).map(r => `${r.numberAndDate} — ${r.title}`).join('; ') + (transferredOnly.length > 3 ? '…' : ''),
       });
     }
   }
