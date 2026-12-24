@@ -2,6 +2,7 @@ import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
 import type { ProjectParticipantsTemplate } from './acts';
 import type { WorkScheduleTask, WorkVolumeItem } from './model';
 import type { TtkTemplate } from './ttkKokk';
+import type { ShiftReportRecord } from './shiftReport';
 
 const DAY_MS = 86_400_000;
 
@@ -46,11 +47,12 @@ export const PPR_SECTIONS: readonly PprSectionDef[] = [
   { id: 'acknowledgement', number: 14, title: 'Лист ознакомления с ППР', hint: 'Должности, ФИО, дата ознакомления и подписи' },
 ];
 
-export type PprDocumentKind = 'general' | 'work-kind';
+export type PprDocumentKind = 'general' | 'work-kind' | 'shift-report';
 
 export const PPR_KIND_LABELS: Record<PprDocumentKind, string> = {
   general: 'ППР на объект (общий)',
   'work-kind': 'ППР на отдельный вид работ (по ТТК)',
+  'shift-report': 'Отчёт за смену',
 };
 
 export interface PprSectionContent {
@@ -72,6 +74,8 @@ export interface PprDocumentRecord {
   /** Выбранные ТТК для общего ППР (разделы 9 и 10). */
   ttkTemplateIds: string[];
   sections: PprSections;
+  /** Снимок отчёта прораба за смену (для документов с видом shift-report). */
+  shiftReport?: ShiftReportRecord;
   createdAt: string;
   updatedAt: string;
   revision: number;
@@ -119,6 +123,13 @@ export function validatePprDocument(doc: PprDocumentRecord): { valid: boolean; e
   const errors: string[] = [];
   if (!doc.id?.trim() || !doc.projectId?.trim()) errors.push('Укажите проект и идентификатор ППР.');
   if (!doc.title?.trim()) errors.push('Укажите название ППР (например, «ППР на устройство монолитных перекрытий»).');
+  if (doc.kind === 'shift-report') {
+    if (!doc.shiftReport || !doc.shiftReport.date?.trim() || doc.shiftReport.projectId !== doc.projectId) {
+      errors.push('Сохранённый отчёт за смену не содержит даты или проекта.');
+    }
+    if (!Number.isInteger(doc.revision) || doc.revision < 1) errors.push('Некорректная ревизия отчёта за смену.');
+    return { valid: errors.length === 0, errors };
+  }
   if (enabledPprSections(doc).length === 0) errors.push('Включите хотя бы один раздел ППР.');
   if (doc.kind === 'work-kind' && !doc.ttkTemplateId && !doc.workKindName?.trim()) {
     errors.push('Для ППР на вид работ выберите ТТК или укажите вид работ.');

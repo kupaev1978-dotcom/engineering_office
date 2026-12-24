@@ -71,7 +71,7 @@ export function PprPanel({
       ptoRepository.listPprDocs(projectId),
       ptoRepository.listSchedule(projectId),
     ]);
-    setDocs(saved.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+    setDocs(saved.filter(doc => doc.kind !== 'shift-report').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     setTasks(schedule.sort((a, b) => a.startDate.localeCompare(b.startDate)));
   };
 

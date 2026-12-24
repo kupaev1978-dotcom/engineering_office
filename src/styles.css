@@ -705,3 +705,42 @@ body { overflow-x: clip; }
 .status-alerts-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; }
 [data-theme="site-light"] .alert-line-button:hover { border-color: #0369a1; }
 [data-theme="site-light"] .alert-line-jump { color: #0369a1; }
+
+
+/* 3.5.0 Отчёт прораба за смену */
+.shift-report-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+button.shift-report-item { cursor: pointer; }
+button.shift-report-item:hover { border-color: #38bdf8; }
+.shift-report-item b { font-size: 13px; color: #eef5fc; }
+.shift-report-item small { font-size: 11.5px; color: #9eb3c8; }
+.shift-report-jump { font-size: 10.5px; font-weight: 600; color: #7dd3fc; }
+.shift-signature-lines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+.shift-signature-lines > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border, #30445a);
+  border-radius: 10px;
+  background: rgba(15, 28, 43, 0.35);
+}
+.shift-signature-lines b { font-size: 12px; }
+.shift-signature-lines span { font-size: 14px; font-weight: 600; border-bottom: 1px solid #64748b; padding-bottom: 4px; }
+.shift-signature-lines small { font-size: 11px; color: #9eb3c8; }
+[data-theme="site-light"] .shift-report-item b { color: #0f172a; }
+[data-theme="site-light"] .shift-report-item small { color: #475569; }
+[data-theme="site-light"] .shift-report-jump { color: #0369a1; }
+[data-theme="site-light"] button.shift-report-item:hover { border-color: #0369a1; }
+[data-theme="site-light"] .shift-signature-lines > div { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .shift-signature-lines small { color: #475569; }
+@media (max-width: 600px) {
+  .shift-signature-lines { grid-template-columns: minmax(0, 1fr); }
+}

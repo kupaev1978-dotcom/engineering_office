@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Eraser,
+  FileCheck2,
   Flame,
   HardHat,
   MapPin,
@@ -393,6 +394,13 @@ export function SiteTodayHub({
     }
   };
 
+  // --- 6. Быстрый переход к отчёту прораба за смену ---
+  const openShiftReport = () => {
+    try { window.localStorage.setItem('eo-doc-target-tab', 'shift-report'); } catch { /* ignore */ }
+    onNavigate('documents');
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent('eo-doc-tab', { detail: 'shift-report' })), 60);
+  };
+
   return (
     <section className="surface-card site-today-hub">
       <div className="card-title">
@@ -452,6 +460,10 @@ export function SiteTodayHub({
         <button type="button" className={`site-tap-btn ${panel === 'kokk' ? 'active' : ''}`} onClick={() => setPanel(p => (p === 'kokk' ? 'none' : 'kokk'))}>
           <ClipboardCheck size={22} />
           <span><b>Карта КОКК ({BUILTIN_TTK_TEMPLATES.length} ТТК)</b><small>Входной / операц. / приёмоч. → АОСР</small></span>
+        </button>
+        <button type="button" className="site-tap-btn" onClick={openShiftReport}>
+          <FileCheck2 size={22} />
+          <span><b>Отчёт за смену</b><small>Работы, КС-6а, бетон, замечания → Word/PDF</small></span>
         </button>
       </div>
 

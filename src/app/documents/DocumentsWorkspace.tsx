@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FilePlus2, FileText, Flame, HardHat, Import, LayoutGrid, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FileCheck2, FilePlus2, FileText, Flame, HardHat, Import, LayoutGrid, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -76,11 +76,13 @@ import { ObjectReadinessPanel } from './ObjectReadinessPanel';
 import { PprPanel } from './PprPanel';
 import { TestReportsPanel } from './TestReportsPanel';
 import { InstallLogPanel } from './InstallLogPanel';
+import { ShiftReportPanel } from './ShiftReportPanel';
 
-type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install';
+type DocTab = 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
+  'shift-report': { title: 'Отчёт за смену', hint: 'Сводка за день: выполненные работы, приёмки КС-6а, заливки и прогрев, замечания, протоколы, геодезия, извещения, журналы сварки и монтажа · Word/PDF', Icon: FileCheck2 },
   install: { title: 'Журнал монтажных работ', hint: 'Монтаж сборных ЖБ и стальных конструкций: строповка, временное закрепление, отметки и допуски СП 70, геодезический контроль', Icon: HardHat },
   tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
   notices: { title: 'Извещения о работах', hint: 'Извещения о начале, окончании, приостановке и возобновлении строительства по СП 48.13330 п. 6.2.3', Icon: Send },
@@ -127,10 +129,10 @@ export function DocumentsWorkspace({
   const tab: DocTab | '' = screen;
   const setTab = (next: DocTab) => nav.go('documents', next);
 
-  // Переход на конкретный экран по запросу из другого модуля («На объекте сегодня» и т.п.)
+  // Переход на конкретный экран по запросу из другого модуля («На объекте сегодня», отчёт за смену и т.п.)
   useEffect(() => {
     const apply = (target: string | null | undefined) => {
-      if (target === 'ttk-kokk') nav.go('documents', 'ttk-kokk');
+      if (target && target in DOC_SCREEN_META) nav.go('documents', target);
     };
     try {
       const stored = window.localStorage.getItem('eo-doc-target-tab');
@@ -751,6 +753,7 @@ export function DocumentsWorkspace({
   );
 
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
+    { id: 'shift-report', title: 'Отчёт за смену', detail: 'Сводка за день · Word/PDF · сохранение в документы', Icon: FileCheck2 },
     { id: 'install', title: 'Журнал монтажных работ', detail: 'ЖБ и стальные конструкции · строповка · допуски СП 70 · геодезия', Icon: HardHat },
     { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
     { id: 'notices', title: 'Извещения о работах', detail: 'Начало, окончание, приостановка и возобновление · СП 48.13330', Icon: Send },
@@ -826,6 +829,16 @@ export function DocumentsWorkspace({
             onNotify={onNotify}
             onChanged={refresh}
           />
+          )}
+          {tab === 'shift-report' && (
+            <ShiftReportPanel
+              projectId=""
+              projectName="Проект не выбран"
+              projects={[]}
+              participants={null}
+              onSelectProject={() => undefined}
+              onNotify={onNotify}
+            />
           )}
           {tab === 'readiness' && (
             <ObjectReadinessPanel
@@ -908,6 +921,19 @@ export function DocumentsWorkspace({
       ) : (
         <>
           {screenMeta && projectStrip}
+
+          {tab === 'shift-report' && (
+            <ShiftReportPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              projects={projects}
+              objectName={registry?.objects.find(o => o.projectId === projectId)?.name}
+              objectAddress={registry?.objects.find(o => o.projectId === projectId)?.address}
+              participants={participantsTpl}
+              onSelectProject={setProjectId}
+              onNotify={onNotify}
+            />
+          )}
 
           {tab === 'ppr' && (
             <PprPanel
