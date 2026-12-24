@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileSpreadsheet,
+  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, Edit3, FileCheck2, FilePlus2, FileSpreadsheet,
   FileText, FolderArchive, Plus, Send, Share2, Trash2, Upload, Users,
 } from 'lucide-react';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
@@ -41,7 +41,8 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { IdTransferPanel } from './IdTransferPanel';
-import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
+import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
+import { signActByAllParties } from '../../core/pto/signing';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -357,6 +358,7 @@ export function ExecutiveActsPanel({
     const record: ExecutiveActRecord = {
       ...baseRecord,
       signatures: mergedSignatures,
+      signing: existing?.signing,
       status: mergedSummary.allSigned ? 'signed' : status,
     };
 
@@ -457,22 +459,9 @@ export function ExecutiveActsPanel({
         if (!selectedActIds.includes(act.id)) continue;
         const currentSummary = getActSignatureSummary(act);
         if (act.status === 'signed' && currentSummary.allSigned) continue;
-        const baseSignatures = resolveActSignatures(act);
-        const nextSignatures = { ...baseSignatures } as ActPartySignatures;
-        for (const role of ACT_SIGNATORY_ROLES) {
-          nextSignatures[role] = {
-            ...nextSignatures[role],
-            signed: true,
-            signedDate: nextSignatures[role].signedDate || today,
-          };
-        }
-        await ptoRepository.saveAct({
-          ...act,
-          signatures: nextSignatures,
-          status: 'signed',
-          updatedAt: now,
-          revision: act.revision + 1,
-        });
+        const next = signActByAllParties(act, { actor: 'Пакетное подписание', signedDate: today, now });
+        if (next === act) continue;
+        await ptoRepository.saveAct(next);
         changed += 1;
       }
       await loadActs();
@@ -784,6 +773,9 @@ export function ExecutiveActsPanel({
                     <label>Дата подписания
                       <input type="date" value={sig.signedDate ?? ''} onChange={e => updateSignature(role, { signedDate: e.target.value || null })} />
                     </label>
+                    <label>Срок подписания
+                      <input type="date" value={sig.dueDate ?? ''} onChange={e => updateSignature(role, { dueDate: e.target.value || null })} />
+                    </label>
                     <label className="checkbox-inline">
                       <input
                         type="checkbox"
@@ -897,6 +889,12 @@ export function ExecutiveActsPanel({
                           <span className={`status-pill ${actSignature.allSigned ? 'verified' : 'warning'}`}>{actSignature.statusLabel}</span>
                           {' '}· Оригиналы: {actSignature.originalsReceivedCount}/{actSignature.totalCount}
                         </small>
+                        {act.signing?.status === 'returned' && !actSignature.allSigned && (
+                          <small style={{ display: 'block' }}>
+                            <span className="status-pill danger">Возвращён на доработку</span>
+                            {act.signing.returnComment ? ` ${act.signing.returnComment}` : ''}
+                          </small>
+                        )}
                         {!actSignature.allSigned && (
                           <small className="muted-copy" style={{ display: 'block' }}>{actSignature.missingLabel}</small>
                         )}
@@ -921,6 +919,16 @@ export function ExecutiveActsPanel({
                     </button>
                     <button className="secondary-button compact-button" onClick={() => printAct(act)}>
                       <FileText size={15} /> Печать А4
+                    </button>
+                    <button
+                      className="secondary-button compact-button"
+                      title="Открыть маршрут подписания и согласования"
+                      onClick={() => {
+                        requestRecordFocus({ kind: 'act', id: act.id, projectId: project.id });
+                        nav.go('documents', 'signing');
+                      }}
+                    >
+                      <Edit3 size={15} /> Подписание
                     </button>
                     <button className="secondary-button compact-button" onClick={() => editAct(act)}>
                       Изменить

@@ -1,3 +1,5 @@
+import type { ActSigningProcess } from './signing';
+
 export type ActFormTemplateId =
   | 'aosr-344'
   | 'aosr-rd11'
@@ -157,6 +159,10 @@ export interface ActPartySignature {
   originalReceived: boolean;
   signer: string;
   basis: string;
+  /** Назначенный срок подписания стороной (напоминания о просрочке). */
+  dueDate?: string | null;
+  /** Код электронной подписи, если сторона подписала через приложение. */
+  esignCode?: string | null;
 }
 
 export type ActPartySignatures = Record<ActSignatoryRole, ActPartySignature>;
@@ -198,6 +204,8 @@ export interface ExecutiveActRecord {
   status: 'draft' | 'signed';
   /** Отметки подписания сторон; у старых актов может отсутствовать. */
   signatures?: Partial<ActPartySignatures>;
+  /** Маршрут подписания и согласования: журнал действий и возврат на доработку. */
+  signing?: ActSigningProcess;
   createdAt: string;
   updatedAt: string;
   revision: number;
@@ -259,6 +267,8 @@ export function ensureActSignatures(source: ActPartyDetails, stored?: Partial<Ac
       originalReceived: Boolean(saved?.originalReceived),
       signer: saved?.signer?.trim() || defaults[role].signer,
       basis: saved?.basis?.trim() || defaults[role].basis,
+      dueDate: saved?.dueDate?.trim() || null,
+      esignCode: saved?.esignCode?.trim() || null,
     };
   }
   return out;

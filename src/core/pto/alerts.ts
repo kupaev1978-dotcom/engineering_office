@@ -9,6 +9,7 @@ import { findStaleCalculationTasks, findStaleWorkItems } from './operations';
 import type { IdCompletenessReport } from './idPackage';
 import { buildIdTransferView, type IdTransferRecord } from './idTransfer';
 import { getActSignatureSummary, getActTemplateMeta, type ExecutiveActRecord } from './acts';
+import { buildActSigningView } from './signing';
 import { resolveLinkedActs, TEST_REPORT_KIND_LABELS, type TestReportRecord } from './testReports';
 import type { ProjectSearchKind } from '../search/projectSearch';
 
@@ -186,10 +187,56 @@ export function buildSiteAlerts(args: {
   if (args.acts) {
     for (const act of projectActs) {
       if (getActSignatureSummary(act).allSigned) continue;
+      const meta = getActTemplateMeta(act.templateId);
+      const signingView = buildActSigningView(act, today);
+
+      if (signingView.status === 'returned') {
+        alerts.push({
+          id: `act-returned-${act.id}`,
+          severity: 'critical',
+          targetPage: 'documents',
+          screen: 'signing',
+          focus: { kind: 'act', id: act.id },
+          title: `Акт № ${act.actNumber} возвращён на доработку`,
+          detail: `${signingView.returnedByLabel ? `${signingView.returnedByLabel}: ` : ''}${shortText(signingView.returnComment || 'причина не указана')} · ${shortText(act.workDescription)}`,
+        });
+        continue;
+      }
+
+      if (signingView.overdueCount > 0) {
+        const overdueParties = signingView.parties.filter(party => party.overdue);
+        alerts.push({
+          id: `act-sign-overdue-${act.id}`,
+          severity: 'critical',
+          overdue: true,
+          targetPage: 'documents',
+          screen: 'signing',
+          focus: { kind: 'act', id: act.id },
+          title: `Просрочена подпись акта № ${act.actNumber}: ${overdueParties.length} стор.`,
+          detail: `${overdueParties.map(party => `${party.shortLabel} (${party.signer || 'ответственный не назначен'}, срок ${party.dueDate})`).join('; ')} · ${shortText(act.workDescription)}`,
+        });
+        continue;
+      }
+
+      if (signingView.dueSoonCount > 0) {
+        const soonParties = signingView.parties.filter(party => party.dueSoon);
+        const nearestDays = Math.min(...soonParties.map(party => party.daysLeft ?? 0));
+        const when = nearestDays <= 0 ? 'сегодня' : nearestDays === 1 ? 'через 1 день' : `через ${nearestDays} дн.`;
+        alerts.push({
+          id: `act-sign-soon-${act.id}`,
+          severity: 'warning',
+          targetPage: 'documents',
+          screen: 'signing',
+          focus: { kind: 'act', id: act.id },
+          title: `Истекает срок подписи акта № ${act.actNumber}`,
+          detail: `${soonParties.map(party => party.shortLabel).join(', ')} · срок ${soonParties[0]?.dueDate ?? ''} (${when}) · ${shortText(act.workDescription)}`,
+        });
+        continue;
+      }
+
       const actDate = act.actDate.trim() || act.updatedAt.slice(0, 10);
       const age = daysBetween(actDate, today);
       if (age === null || age <= 3) continue;
-      const meta = getActTemplateMeta(act.templateId);
       alerts.push({
         id: `act-unsigned-${act.id}`,
         severity: 'warning',

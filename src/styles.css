@@ -787,3 +787,54 @@ button.shift-report-item:hover { border-color: #38bdf8; }
 [data-theme="site-light"] .kit-progress > span { background: #0369a1; }
 [data-theme="site-light"] .kit-blocker:hover,
 [data-theme="site-light"] .kit-requirement:hover { border-color: #0369a1; }
+
+
+/* 3.7.0 Маршрут подписания и согласования документов */
+.signing-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 11.5px; color: #9eb3c8; }
+.signing-overdue-text { color: #ff9d95; font-weight: 600; }
+.signing-progress { margin-top: 8px; max-width: 320px; }
+.signing-route { display: grid; gap: 12px; margin-top: 12px; }
+.signing-returned-banner { margin-top: 0; border-color: #7a3a40; }
+.signing-deadline-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.signing-deadline-row label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text-secondary, #9ba7b7); flex: 1 1 220px; }
+.signing-deadline-row input { min-height: 42px; border: 1px solid var(--border, #303b4b); border-radius: 10px; background: var(--surface-2, #111b29); color: var(--text, #edf2f8); padding: 8px 11px; font: inherit; }
+.signing-parties { gap: 10px; }
+.signing-party { padding: 12px; border: 1px solid var(--border, #30445a); border-radius: 12px; background: rgba(15, 28, 43, .35); display: grid; gap: 8px; }
+.signing-party-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.signing-party-head b { display: block; font-size: 13px; }
+.signing-party-head small { display: block; font-size: 11.5px; color: #9eb3c8; margin-top: 3px; }
+.signing-esign-line { font-size: 11.5px; color: #8be3bc; }
+.signing-party-fields { margin-top: 2px; }
+.signing-party-actions { margin-top: 2px; }
+.signing-return-box { padding: 10px; border: 1px solid #7a3a40; border-radius: 10px; display: grid; gap: 8px; }
+.signing-return-box label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text-secondary, #9ba7b7); }
+.signing-return-box textarea { width: 100%; border: 1px solid var(--border, #303b4b); border-radius: 10px; background: var(--surface-2, #111b29); color: var(--text, #edf2f8); padding: 8px 11px; font: inherit; resize: vertical; }
+.signing-qr-block { display: grid; gap: 8px; }
+.signing-verify-code { font-size: 11.5px; color: #9eb3c8; }
+.signing-verify-code b { color: #eef5fc; letter-spacing: .5px; }
+.signing-qr-panel { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--border, #30445a); border-radius: 12px; background: rgba(15, 28, 43, .35); }
+.signing-qr-panel img { border-radius: 8px; background: #fff; padding: 4px; width: 150px; height: 150px; flex: none; }
+.signing-qr-meta { display: grid; gap: 8px; flex: 1 1 220px; min-width: 0; }
+.signing-qr-meta code { display: block; padding: 8px; border-radius: 8px; background: rgba(10, 17, 28, .55); color: #cfe3f5; font-size: 11px; word-break: break-all; line-height: 1.5; }
+.signing-log { padding-top: 10px; border-top: 1px solid var(--border, #2c3f54); display: grid; gap: 6px; }
+.signing-log ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 5px; font-size: 12px; color: #b6c8da; line-height: 1.45; }
+.signing-log li b { color: #eef5fc; font-weight: 600; }
+.signing-reminder b { font-size: 13px; }
+[data-theme="site-light"] .signing-status-line,
+[data-theme="site-light"] .signing-party-head small,
+[data-theme="site-light"] .signing-verify-code,
+[data-theme="site-light"] .signing-log ol { color: #475569; }
+[data-theme="site-light"] .signing-overdue-text { color: #b91c1c; }
+[data-theme="site-light"] .signing-party { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .signing-party-head b,
+[data-theme="site-light"] .signing-log li b,
+[data-theme="site-light"] .signing-verify-code b { color: #0f172a; }
+[data-theme="site-light"] .signing-esign-line { color: #047857; }
+[data-theme="site-light"] .signing-qr-panel { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .signing-qr-meta code { background: #e2e8f0; color: #0f172a; }
+[data-theme="site-light"] .signing-returned-banner,
+[data-theme="site-light"] .signing-return-box { border-color: #fca5a5; }
+@media (max-width: 620px) {
+  .signing-party-head { flex-direction: column; }
+  .signing-qr-panel { flex-direction: column; align-items: center; }
+}
