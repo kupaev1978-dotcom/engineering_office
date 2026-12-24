@@ -690,3 +690,18 @@ body { overflow-x: clip; }
   0%, 30% { background-color: rgba(56, 189, 248, 0.28); box-shadow: inset 3px 0 0 #38bdf8; }
   100% { background-color: transparent; box-shadow: inset 3px 0 0 transparent; }
 }
+
+
+/* 3.4.0 Сигналы о незакрытых документах: кликабельные строки и переход к записи */
+.alert-line-button {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.alert-line-button:hover { border-color: #38bdf8; }
+.alert-line-jump { font-size: 10.5px; font-weight: 600; color: #7dd3fc; }
+.status-alerts-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; }
+[data-theme="site-light"] .alert-line-button:hover { border-color: #0369a1; }
+[data-theme="site-light"] .alert-line-jump { color: #0369a1; }

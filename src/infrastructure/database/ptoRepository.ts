@@ -111,6 +111,16 @@ export const ptoRepository = {
       ? database.fieldAttachments.where('projectId').equals(projectId).toArray()
       : database.fieldAttachments.toArray(),
 
+  /** Возвращает те из ownerId, для которых в базе есть вложение (без чтения самих файлов). */
+  listAttachmentOwnerIds: async (ownerIds: readonly string[]): Promise<string[]> => {
+    if (ownerIds.length === 0) return [];
+    const found = await Promise.all(ownerIds.map(async ownerId => {
+      const keys = await database.fieldAttachments.where('ownerId').equals(ownerId).primaryKeys();
+      return keys.length > 0 ? ownerId : null;
+    }));
+    return found.filter((id): id is string => id !== null);
+  },
+
   saveAttachment: (attachment: FieldAttachment) => database.fieldAttachments.put(attachment),
 
   deleteAttachment: (id: string) => database.fieldAttachments.delete(id),

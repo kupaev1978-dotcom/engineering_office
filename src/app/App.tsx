@@ -107,6 +107,8 @@ function OverviewDashboard({
   inspectionCount,
   storageUsageText,
   alerts,
+  onOpenAlert,
+  onOpenAlerts,
 }: {
   workspace: Workspace;
   registry: ProjectRegistry;
@@ -122,9 +124,14 @@ function OverviewDashboard({
   inspectionCount: number;
   storageUsageText: string;
   alerts: SiteAlert[];
+  onOpenAlert: (alert: SiteAlert) => void;
+  onOpenAlerts: () => void;
 }) {
   const meta = pageMeta.overview;
   const WIcon = workspaceInfo[workspace].icon;
+  const overdueAlertCount = alerts.filter(a => a.overdue).length;
+  const criticalAlertCount = alerts.filter(a => a.severity === 'critical').length;
+  const warningAlertCount = alerts.filter(a => a.severity === 'warning').length;
   return (
     <>
       <div className="page-heading">
@@ -176,16 +183,32 @@ function OverviewDashboard({
           {alerts.length === 0 ? (
             <>
               <div className="status-line"><span className="status-dot" /> Просроченных замечаний и критических отклонений нет</div>
+              <div className="status-line"><span className="status-dot" /> Незакрытых документов и долгов по приёмке нет</div>
               <div className="status-line"><span className="status-dot" /> Локальная база IndexedDB v{DATABASE_SCHEMA_VERSION} активна</div>
               <div className="status-line"><span className="status-dot" /> Доступен обмен проектами без перезаписи</div>
             </>
           ) : (
-            alerts.slice(0, 4).map(a => (
-              <div className={`alert-line ${a.severity}`} key={a.id}>
-                <b>{a.title}</b>
-                <small>{a.detail}</small>
+            <>
+              <div className="status-line">
+                <span className="status-dot" />
+                Сигналов: {alerts.length} · просрочено: {overdueAlertCount} · критично: {criticalAlertCount} · предупреждений: {warningAlertCount}
               </div>
-            ))
+              {alerts.slice(0, 4).map(a => (
+                <button
+                  type="button"
+                  className={`alert-line alert-line-button ${a.severity}`}
+                  key={a.id}
+                  onClick={() => onOpenAlert(a)}
+                >
+                  <b>{a.title}</b>
+                  <small>{a.detail}</small>
+                  <span className="alert-line-jump">Открыть запись →</span>
+                </button>
+              ))}
+              <button type="button" className="text-button status-alerts-link" onClick={onOpenAlerts}>
+                Все сигналы ({alerts.length}) <ChevronRight size={14} />
+              </button>
+            </>
           )}
           <div className="status-note">Справочные коэффициенты СП/ГОСТ требуют сверки с рабочим проектом.</div>
         </section>
@@ -369,7 +392,7 @@ export function App() {
 
   const refreshCounts = async (projId = activeProjectId) => {
     try {
-      const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries, executiveActs, weldingLogs, idTransfers] = await Promise.all([
+      const [calculations, workItems, inspections, pourLogs, geodeticPoints, batches, solids, geometries, executiveActs, weldingLogs, idTransfers, testReports, acceptances] = await Promise.all([
         calculationRepository.list(),
         ptoRepository.listWorkItems(),
         ptoRepository.listInspections(),
@@ -381,10 +404,28 @@ export function App() {
         ptoRepository.listActs(),
         ptoRepository.listWeldingLogs(),
         ptoRepository.listIdTransfers(),
+        ptoRepository.listTestReports(),
+        ptoRepository.listAcceptances(),
       ]);
       setCalculationCount(calculations.length);
       setWorkItemCount(workItems.length);
       setInspectionCount(inspections.length);
+      let batchScanOwnerIds: string[] | undefined;
+      if (projId) {
+        const batchIds = batches
+          .filter(batch => batch.projectId === projId && batch.status !== 'rejected')
+          .map(batch => batch.id);
+        if (batchIds.length === 0) {
+          batchScanOwnerIds = [];
+        } else {
+          try {
+            batchScanOwnerIds = await ptoRepository.listAttachmentOwnerIds(batchIds);
+          } catch {
+            // Без списка сканов сигнал о партиях не строим, чтобы не давать ложных срабатываний.
+            batchScanOwnerIds = undefined;
+          }
+        }
+      }
       const idTransfer = projId
         ? {
           record: idTransfers.find(t => t.projectId === projId) ?? null,
@@ -400,7 +441,22 @@ export function App() {
           }),
         }
         : null;
-      setAlerts(projId ? buildSiteAlerts({ projectId: projId, inspections, pourLogs, workItems, geodeticPoints, batches, solids, geometries, calculations, idTransfer }) : []);
+      setAlerts(projId ? buildSiteAlerts({
+        projectId: projId,
+        inspections,
+        pourLogs,
+        workItems,
+        geodeticPoints,
+        batches,
+        solids,
+        geometries,
+        calculations,
+        acts: executiveActs,
+        testReports,
+        acceptances,
+        batchScanOwnerIds,
+        idTransfer,
+      }) : []);
     } catch (error) {
       // Сводка по базе — вспомогательная: её сбой не должен ломать экран и давать необработанный отказ.
       console.error('Не удалось обновить сводку по локальной базе', error);
@@ -489,6 +545,20 @@ export function App() {
   const openSearchSection = (pageId: string) => {
     if (pageId in pageMeta) navigate(pageId as Page);
   };
+  const openAlert = (alert: SiteAlert) => {
+    setAlertsOpen(false);
+    setSidebarOpen(false);
+    setSearchOpen(false);
+    if (alert.focus) {
+      requestRecordFocus({
+        kind: alert.focus.kind,
+        id: alert.focus.id,
+        projectId: activeProjectId,
+        elementId: alert.focus.kind === 'element' ? alert.focus.id : null,
+      });
+    }
+    go(alert.targetPage, alert.screen);
+  };
   const demoAction = () => go('projects');
 
   const saveRegistry = async (restored: Awaited<ReturnType<typeof readBackup>>) => {
@@ -569,6 +639,9 @@ export function App() {
   const current = pageMeta[page];
   const WorkspaceIcon = workspaceInfo[workspace].icon;
   const storageUsageText = storageEstimate?.usage !== undefined ? formatBytesMb(storageEstimate.usage) : 'Локально';
+  const overdueAlertCount = alerts.filter(a => a.overdue).length;
+  const criticalAlertCount = alerts.filter(a => a.severity === 'critical').length;
+  const warningAlertCount = alerts.filter(a => a.severity === 'warning').length;
 
   return (
     <AppNavProvider value={{ page, screen: route.screen, go, back }}>
@@ -650,7 +723,11 @@ export function App() {
               {theme === 'site-light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>
             <div className="online-indicator"><span /> Локальная работа</div>
-            <button className="icon-button bell-button" aria-label="Оперативные сигналы" onClick={() => setAlertsOpen(v => !v)}>
+            <button
+              className="icon-button bell-button"
+              aria-label={alerts.length > 0 ? `Оперативные сигналы: ${alerts.length}` : 'Оперативные сигналы'}
+              onClick={() => setAlertsOpen(v => !v)}
+            >
               <Bell size={18} />
               {alerts.length > 0 && <em className="alert-badge">{alerts.length}</em>}
             </button>
@@ -675,7 +752,7 @@ export function App() {
                page === 'calculations' ? <CalculationsWorkspace projects={projectRegistry.projects} activeProjectId={activeProjectId} onNotify={notify} onTasksChanged={() => void refreshCounts()} /> :
                page === 'norms' ? <NormsWorkspace onNotify={notify} /> :
                page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} /> :
-               <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} />}
+               <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} />}
             </Suspense>
             </ErrorBoundary>
           )}
@@ -703,16 +780,28 @@ export function App() {
               <button className="icon-button" aria-label="Закрыть" onClick={() => setAlertsOpen(false)}><X size={18} /></button>
             </div>
             {alerts.length === 0 ? (
-              <p className="muted-copy">По активному проекту нет просроченных замечаний, рисков замораживания бетона, превышений геодезии и перерасходов материалов.</p>
+              <p className="muted-copy">По активному проекту нет просроченных замечаний, рисков замораживания бетона, превышений геодезии, перерасходов материалов и незакрытых документов.</p>
             ) : (
-              <div className="geometry-list">
-                {alerts.map(a => (
-                  <div className={`alert-line ${a.severity}`} key={a.id}>
-                    <b>{a.title}</b>
-                    <small>{a.detail}</small>
-                  </div>
-                ))}
-              </div>
+              <>
+                <p className="muted-copy" style={{ marginBottom: 10 }}>
+                  Активных сигналов: {alerts.length} · просрочено: {overdueAlertCount} · критично: {criticalAlertCount} · предупреждений: {warningAlertCount}.
+                  Нажмите на сигнал, чтобы открыть запись.
+                </p>
+                <div className="geometry-list">
+                  {alerts.map(a => (
+                    <button
+                      type="button"
+                      className={`alert-line alert-line-button ${a.severity}`}
+                      key={a.id}
+                      onClick={() => openAlert(a)}
+                    >
+                      <b>{a.title}</b>
+                      <small>{a.detail}</small>
+                      <span className="alert-line-jump">Открыть запись →</span>
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             <div className="project-modal-actions" style={{ marginTop: 14 }}>
               <button className="secondary-button" onClick={() => setAlertsOpen(false)}>Закрыть</button>
