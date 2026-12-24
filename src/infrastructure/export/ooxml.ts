@@ -395,10 +395,14 @@ export function triggerBlobDownload(blob: Blob, fileName: string) {
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
+  // На iOS Safari blob без download открывается в текущей вкладке и уводит SPA
+  // в просмотрщик файла, поэтому открываем в новой вкладке и не спешим освобождать URL.
+  a.target = '_blank';
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** Отправляет файл через системное меню Share (AirDrop / мессенджер / почта с iPhone) либо скачивает локально. */

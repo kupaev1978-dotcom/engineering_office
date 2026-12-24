@@ -263,38 +263,50 @@ export function DocumentsWorkspace({
       setWorkItems([]); setAcceptances([]); setInspections([]); setAttachments([]); setPourLogs([]); setBatches([]); setGeodeticPoints([]); setWeldingLogs([]); setCustomTtkTemplates([]); setKokkList([]); setExecutiveActsList([]); setProjectSolids([]); setProjectCalculations([]); setParticipantsTpl(null);
       return;
     }
-    const [w, acc, ins, att, pours, bt, geo, weld, ttks, kokks, actsRows, sols, tpl, calcs] = await Promise.all([
-      ptoRepository.listWorkItems(projectId),
-      ptoRepository.listAcceptances(projectId),
-      ptoRepository.listInspections(projectId),
-      ptoRepository.listAttachments(projectId),
-      ptoRepository.listPourLogs(projectId),
-      ptoRepository.listBatches(projectId),
-      ptoRepository.listGeodetic(projectId),
-      ptoRepository.listWeldingLogs(projectId),
-      ptoRepository.listTtkTemplates(projectId),
-      ptoRepository.listKokkInspections(projectId),
-      ptoRepository.listActs(projectId),
-      solidRepository.list(projectId),
-      ptoRepository.getParticipantsTemplate(projectId),
-      calculationRepository.list(),
-    ]);
-    const sortedW = w.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    setWorkItems(sortedW);
-    setAccItemId(curr => sortedW.some(x => x.id === curr) ? curr : sortedW[0]?.id ?? '');
-    setAcceptances(acc.sort((a, b) => b.acceptedDate.localeCompare(a.acceptedDate)));
-    setInspections(ins.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    setAttachments(att);
-    setPourLogs(pours.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    setBatches(bt.sort((a, b) => b.deliveryDate.localeCompare(a.deliveryDate)));
-    setGeodeticPoints(geo.sort((a, b) => a.axisLabel.localeCompare(b.axisLabel)));
-    setWeldingLogs(weld.sort((a, b) => b.weldDate.localeCompare(a.weldDate)));
-    setCustomTtkTemplates(ttks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    setKokkList(kokks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    setExecutiveActsList(actsRows.sort((a, b) => b.actDate.localeCompare(a.actDate)));
-    setProjectSolids(sols);
-    setProjectCalculations(calcs.filter(c => c.projectId === projectId));
-    setParticipantsTpl(tpl ?? null);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const [w, acc, ins, att, pours, bt, geo, weld, ttks, kokks, actsRows, sols, tpl, calcs] = await Promise.all([
+          ptoRepository.listWorkItems(projectId),
+          ptoRepository.listAcceptances(projectId),
+          ptoRepository.listInspections(projectId),
+          ptoRepository.listAttachments(projectId),
+          ptoRepository.listPourLogs(projectId),
+          ptoRepository.listBatches(projectId),
+          ptoRepository.listGeodetic(projectId),
+          ptoRepository.listWeldingLogs(projectId),
+          ptoRepository.listTtkTemplates(projectId),
+          ptoRepository.listKokkInspections(projectId),
+          ptoRepository.listActs(projectId),
+          solidRepository.list(projectId),
+          ptoRepository.getParticipantsTemplate(projectId),
+          calculationRepository.list(),
+        ]);
+        const sortedW = w.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        setWorkItems(sortedW);
+        setAccItemId(curr => sortedW.some(x => x.id === curr) ? curr : sortedW[0]?.id ?? '');
+        setAcceptances(acc.sort((a, b) => b.acceptedDate.localeCompare(a.acceptedDate)));
+        setInspections(ins.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+        setAttachments(att);
+        setPourLogs(pours.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+        setBatches(bt.sort((a, b) => b.deliveryDate.localeCompare(a.deliveryDate)));
+        setGeodeticPoints(geo.sort((a, b) => a.axisLabel.localeCompare(b.axisLabel)));
+        setWeldingLogs(weld.sort((a, b) => b.weldDate.localeCompare(a.weldDate)));
+        setCustomTtkTemplates(ttks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+        setKokkList(kokks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+        setExecutiveActsList(actsRows.sort((a, b) => b.actDate.localeCompare(a.actDate)));
+        setProjectSolids(sols);
+        setProjectCalculations(calcs.filter(c => c.projectId === projectId));
+        setParticipantsTpl(tpl ?? null);
+        return;
+      } catch (error) {
+        // При холодном старте IndexedDB иногда отвечает с задержкой — одна повторная попытка.
+        if (attempt === 0) {
+          await new Promise(resolve => window.setTimeout(resolve, 250));
+          continue;
+        }
+        throw error;
+      }
+    }
   };
 
   const launchSmartAosr = (draft: SmartAosrDraft) => {

@@ -6,11 +6,24 @@ import { compareCalculationRevisions, createCalculationTask, getCalculationVerif
 import { runVerificationBenchmarkSuite, type VerificationBenchmarkSuiteReport } from '../../core/calculations/verificationBenchmarks';
 import { buildCalculationDocx, buildCalculationXlsx, buildProjectCalculationsXlsx } from '../../core/calculations/calculationExport';
 import { findStaleCalculationTasks } from '../../core/pto/operations';
+import { PLATFORM_VERSION } from '../../core/identity';
 import { formatQuantity } from '../../core/units/model';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { geometryRepository } from '../../infrastructure/database/geometryRepository';
 import { solidRepository } from '../../infrastructure/database/solidRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+
+const CALC_MODULE_LABELS: Record<string, string> = {
+  geometry: 'Геометрия',
+  'geometry-linked': 'Геометрия (связанные данные)',
+  'reinforced-concrete': 'Железобетон',
+  steel: 'Стальные конструкции',
+  'pto-volumes': 'Объёмы работ (ПТО)',
+};
+
+function moduleLabel(moduleId: string): string {
+  return CALC_MODULE_LABELS[moduleId] ?? moduleId;
+}
 
 function formatCalcValue(value: number | string | boolean | null, precision = 3): string {
   if (value === null) return '—';
@@ -50,18 +63,26 @@ export function CalculationsWorkspace({
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
-    try {
-      const [rows, geometries, solids] = await Promise.all([
-        calculationRepository.list(),
-        geometryRepository.list(),
-        solidRepository.list(),
-      ]);
-      setTasks(rows);
-      setSelectedTaskId(curr => (rows.some(r => r.id === curr) ? curr : rows[0]?.id ?? ''));
-      const stale = findStaleCalculationTasks(rows, geometries, solids);
-      setStaleTaskMap(new Map(stale.map(s => [s.task.id, `Модель «${s.sourceName}» р${s.referencedRevision} → р${s.latestRevision}`])));
-    } catch {
-      onNotify('Не удалось загрузить расчётные задачи.');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const [rows, geometries, solids] = await Promise.all([
+          calculationRepository.list(),
+          geometryRepository.list(),
+          solidRepository.list(),
+        ]);
+        setTasks(rows);
+        setSelectedTaskId(curr => (rows.some(r => r.id === curr) ? curr : rows[0]?.id ?? ''));
+        const stale = findStaleCalculationTasks(rows, geometries, solids);
+        setStaleTaskMap(new Map(stale.map(s => [s.task.id, `Модель «${s.sourceName}» р${s.referencedRevision} → р${s.latestRevision}`])));
+        return;
+      } catch {
+        // При холодном старте IndexedDB иногда отвечает с задержкой — одна повторная попытка без пугающего тоста.
+        if (attempt === 0) {
+          await new Promise(resolve => window.setTimeout(resolve, 250));
+          continue;
+        }
+        onNotify('Не удалось загрузить расчётные задачи.');
+      }
     }
   };
 
@@ -92,7 +113,7 @@ export function CalculationsWorkspace({
     if (!projectId || !title.trim()) { onNotify('Выберите проект и укажите название задачи.'); return; }
     setBusy(true);
     try {
-      const task = createCalculationTask({ projectId, workspace: 'constructor', moduleId, title, engineId: 'engineering-office.core', engineVersion: '0.1.0' });
+      const task = createCalculationTask({ projectId, workspace: 'constructor', moduleId, title, engineId: 'engineering-office.core', engineVersion: PLATFORM_VERSION });
       await calculationRepository.save(task);
       setTitle('');
       await refresh();
@@ -182,7 +203,7 @@ export function CalculationsWorkspace({
     const resultRows = (snap?.results ?? []).map(r => `<tr><td>${escapeHtml(r.label)}</td><td><b>${escapeHtml(formatCalcValue(r.value, r.precision ?? 3))}</b> ${escapeHtml(r.unitId ?? '')}</td></tr>`).join('');
     const stepRows = (snap?.steps ?? []).map(s => `<tr><td>${escapeHtml(s.stepTitle)}</td><td><code>${escapeHtml(s.formula)}</code>${s.substitution ? `<br/><small>${escapeHtml(s.substitution)}</small>` : ''}</td><td><b>${escapeHtml(s.result)}</b></td><td>${escapeHtml(s.clauseRef ?? '—')}</td></tr>`).join('');
     const messages = (snap?.messages ?? []).map(m => `<li>[${escapeHtml(m.severity.toUpperCase())}] ${escapeHtml(m.message)}</li>`).join('');
-    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escapeHtml(task.title)}</title><style>@page{size:A4;margin:14mm}body{font-family:Arial,sans-serif;color:#111;font-size:11pt;line-height:1.45}h1{font-size:15pt;margin:0 0 6px}h2{font-size:12pt;margin:16px 0 6px;border-bottom:1px solid #ccc;padding-bottom:3px}.meta{color:#444;font-size:9.5pt;margin-bottom:10px}.ver-box{padding:7px 10px;border-radius:4px;font-size:9.5pt;margin-bottom:12px;border:1px solid ${ver.state === 'verified-rd' ? '#16a34a' : '#d97706'};background:${ver.state === 'verified-rd' ? '#f0fdf4' : '#fffbeb'}}table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#f3f5f8}.hash{font-family:monospace;font-size:8.5pt;word-break:break-all;color:#555}</style></head><body><h1>${escapeHtml(task.title)}</h1><div class="meta">ГОСТ Р 21.101-2026 (СПДС) · Проект: ${escapeHtml(projectName)} · Модуль: ${escapeHtml(task.moduleId)} · Ядро: ${escapeHtml(task.engineId)} v${escapeHtml(task.engineVersion)} · Ревизия: ${task.revision}${snap ? ` · Снимок: ${new Date(snap.capturedAt).toLocaleString('ru-RU')}` : ''}</div><div class="ver-box"><b>Статус: ${escapeHtml(ver.label)}.</b> ${escapeHtml(ver.detail)}</div><h2>Исходные данные</h2><table><thead><tr><th>Параметр</th><th>Значение</th></tr></thead><tbody>${inputRows || '<tr><td colspan="2">Нет зафиксированных входов</td></tr>'}</tbody></table>${snap ? `<h2>Результаты расчёта</h2><table><thead><tr><th>Показатель</th><th>Значение</th></tr></thead><tbody>${resultRows || '<tr><td colspan="2">Нет результатов</td></tr>'}</tbody></table>` : '<p>Задача находится в статусе черновика и ещё не рассчитана.</p>'}${stepRows ? `<h2>Пошаговое решение и ссылки на нормы</h2><table><thead><tr><th>Шаг</th><th>Формула</th><th>Итог</th><th>Норма</th></tr></thead><tbody>${stepRows}</tbody></table>` : ''}${messages ? `<h2>Предупреждения и допущения</h2><ul>${messages}</ul>` : ''}${snap ? `<p class="hash">SHA-256 исходных данных: ${escapeHtml(snap.inputHash)}</p>` : ''}<script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escapeHtml(task.title)}</title><style>@page{size:A4;margin:14mm}body{font-family:Arial,sans-serif;color:#111;font-size:11pt;line-height:1.45}h1{font-size:15pt;margin:0 0 6px}h2{font-size:12pt;margin:16px 0 6px;border-bottom:1px solid #ccc;padding-bottom:3px}.meta{color:#444;font-size:9.5pt;margin-bottom:10px}.ver-box{padding:7px 10px;border-radius:4px;font-size:9.5pt;margin-bottom:12px;border:1px solid ${ver.state === 'verified-rd' ? '#16a34a' : '#d97706'};background:${ver.state === 'verified-rd' ? '#f0fdf4' : '#fffbeb'}}table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#f3f5f8}.hash{font-family:monospace;font-size:8.5pt;word-break:break-all;color:#555}</style></head><body><h1>${escapeHtml(task.title)}</h1><div class="meta">ГОСТ Р 21.101-2026 (СПДС) · Проект: ${escapeHtml(projectName)} · Модуль: ${escapeHtml(moduleLabel(task.moduleId))} · Ядро: ${escapeHtml(task.engineId)} v${escapeHtml(task.engineVersion)} · Ревизия: ${task.revision}${snap ? ` · Снимок: ${new Date(snap.capturedAt).toLocaleString('ru-RU')}` : ''}</div><div class="ver-box"><b>Статус: ${escapeHtml(ver.label)}.</b> ${escapeHtml(ver.detail)}</div><h2>Исходные данные</h2><table><thead><tr><th>Параметр</th><th>Значение</th></tr></thead><tbody>${inputRows || '<tr><td colspan="2">Нет зафиксированных входов</td></tr>'}</tbody></table>${snap ? `<h2>Результаты расчёта</h2><table><thead><tr><th>Показатель</th><th>Значение</th></tr></thead><tbody>${resultRows || '<tr><td colspan="2">Нет результатов</td></tr>'}</tbody></table>` : '<p>Задача находится в статусе черновика и ещё не рассчитана.</p>'}${stepRows ? `<h2>Пошаговое решение и ссылки на нормы</h2><table><thead><tr><th>Шаг</th><th>Формула</th><th>Итог</th><th>Норма</th></tr></thead><tbody>${stepRows}</tbody></table>` : ''}${messages ? `<h2>Предупреждения и допущения</h2><ul>${messages}</ul>` : ''}${snap ? `<p class="hash">SHA-256 исходных данных: ${escapeHtml(snap.inputHash)}</p>` : ''}<script>window.onload=()=>window.print()<\/script></body></html>`);
     w.document.close();
   };
 
@@ -225,7 +246,7 @@ export function CalculationsWorkspace({
                   return (
                   <tr key={task.id} className={selectedTaskId === task.id ? 'selected-row' : ''} onClick={() => setSelectedTaskId(task.id)}>
                     <td>{task.title}{staleTaskMap.has(task.id) && <small style={{ display: 'block', color: '#f59e0b' }}>⚠ {staleTaskMap.get(task.id)}</small>}</td>
-                    <td>{task.moduleId}</td>
+                    <td>{moduleLabel(task.moduleId)}</td>
                     <td><span className={`status-pill ${ver.badgeClass}`} title={ver.detail}>{ver.label}</span></td>
                     <td>{task.engineId} · {task.engineVersion}</td>
                     <td>{task.revision}</td>
@@ -251,7 +272,7 @@ export function CalculationsWorkspace({
               <span className="kicker">СНИМОК ЗАДАЧИ · РЕВ. {selected.revision}</span>
               <h3>{selected.title}</h3>
               <p className="muted-copy">
-                {projects.find(p => p.id === selected.projectId)?.name ?? 'Проект'} · {selected.engineId} v{selected.engineVersion}
+                Проект задачи: {projects.find(p => p.id === selected.projectId)?.name ?? 'Проект'} · {moduleLabel(selected.moduleId)} · {selected.engineId} v{selected.engineVersion}
               </p>
             </div>
             <div className="section-actions">
@@ -362,7 +383,7 @@ export function CalculationsWorkspace({
       <section className="surface-card settings-section">
         <div className="card-title">
           <div>
-            <span className="kicker">ВЕРИФИКАЦИЯ ЯДРА 2.5.5</span>
+            <span className="kicker">ВЕРИФИКАЦИЯ ЯДРА · НАБОР ЭТАЛОНОВ 2.5.5</span>
             <h3>Эталонные контрольные примеры (СП 50, балки Бернулли, МКЭ рамы, фермы, СП 16)</h3>
           </div>
           <button

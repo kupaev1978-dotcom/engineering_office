@@ -37,140 +37,14 @@ import {
   type KokkInspectionRecord,
   type KokkStage,
   type TtkCategoryId,
-  type TtkSchematicKind,
   type TtkTemplate,
 } from '../../core/pto/ttkKokk';
+import { buildTtkSchematicSvg } from '../../core/pto/ttkKokkSchematic';
 import { buildKokkPrintHtml, buildKokkReportDocx } from '../../core/pto/ttkKokkExport';
 import { loadSiteWalkContext } from '../../core/field/siteContext';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
-
-function TtkSchematicSvg({ kind }: { kind: TtkSchematicKind }) {
-  return (
-    <svg viewBox="0 0 360 130" className="structural-svg" style={{ maxHeight: 130 }} role="img" aria-label="Схема операционного контроля">
-      {kind === 'excavation' && (
-        <>
-          <polyline points="20,25 75,25 110,100 250,100 285,25 340,25" fill="none" stroke="#38bdf8" strokeWidth={2.5} />
-          <line x1="110" y1="100" x2="250" y2="100" stroke="#facc15" strokeWidth={3} />
-          <line x1="20" y1="25" x2="75" y2="25" stroke="#ef4444" strokeDasharray="4 3" />
-          <text x="180" y="92" textAnchor="middle" fill="#facc15" fontSize="11">Дно: перебор 0 мм · K_упл ≥ 0.95</text>
-          <text x="78" y="65" fill="#38bdf8" fontSize="10.5">Откос 1:m</text>
-          <text x="290" y="18" fill="#ef4444" fontSize="10">Зона без отвала ≥1.5м</text>
-        </>
-      )}
-      {(kind === 'piles-base' || kind === 'steel-erection') && (
-        <>
-          <rect x="60" y="90" width="240" height="25" fill="#334155" stroke="#94a3b8" />
-          <rect x="155" y="18" width="50" height="72" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
-          <line x1="180" y1="10" x2="180" y2="115" stroke="#facc15" strokeDasharray="4 4" />
-          <rect x="90" y="31" width="60" height="36" rx="4" fill="#1e3a5f" stroke="#38bdf8" />
-          <text x="146" y="46" textAnchor="end" fill="#f8fafc" fontSize="10.5">Вертикаль</text>
-          <text x="146" y="59" textAnchor="end" fill="#f8fafc" fontSize="10.5">≤ h/1000</text>
-          <text x="220" y="84" fill="#4ade80" fontSize="10">База/оголовок ±5…20 мм</text>
-        </>
-      )}
-      {(kind === 'rebar-monolith' || kind === 'formwork' || kind === 'concreting-curing') && (
-        <>
-          <rect x="45" y="22" width="270" height="86" fill="#1e293b" stroke="#94a3b8" strokeWidth={2} />
-          <line x1="55" y1="36" x2="205" y2="36" stroke="#38bdf8" strokeWidth={3} />
-          <line x1="150" y1="42" x2="305" y2="42" stroke="#facc15" strokeWidth={3} />
-          <line x1="55" y1="90" x2="305" y2="90" stroke="#38bdf8" strokeWidth={3} />
-          <circle cx="95" cy="99" r="6" fill="#10b981" />
-          <circle cx="265" cy="99" r="6" fill="#10b981" />
-          <text x="178" y="61" textAnchor="middle" fill="#facc15" fontSize="10.5">Нахлёст l_lap ≥ проекта (−0 мм)</text>
-          <text x="180" y="122" textAnchor="middle" fill="#4ade80" fontSize="10.5">Защитный слой −3/+10 мм · Фиксаторы 4–6 шт/м²</text>
-        </>
-      )}
-      {kind === 'welding-akz' && (
-        <>
-          <rect x="70" y="20" width="24" height="90" fill="#475569" stroke="#cbd5e1" />
-          <rect x="94" y="82" width="190" height="28" fill="#475569" stroke="#cbd5e1" />
-          <polygon points="94,82 94,64 112,82" fill="#f97316" />
-          <text x="122" y="64" fill="#f97316" fontSize="11" fontWeight="700">Катет k_f (УШС-3): −0/+1.5 мм</text>
-          <text x="190" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10.5">Sa2½ · Точка росы +3 °C · ТСП АКЗ/ОГН</text>
-        </>
-      )}
-      {(kind === 'waterproofing' || kind === 'roofing' || kind === 'facade-thermal') && (
-        <>
-          <rect x="30" y="75" width="300" height="30" fill="#334155" stroke="#94a3b8" />
-          <rect x="30" y="54" width="170" height="21" fill="#0284c7" fillOpacity="0.65" stroke="#38bdf8" />
-          <rect x="165" y="45" width="165" height="21" fill="#10b981" fillOpacity="0.65" stroke="#4ade80" />
-          <text x="182" y="34" textAnchor="middle" fill="#facc15" fontSize="11">Нахлёст шва ≥ 80–150 мм · Разбежка ≥ 200 мм</text>
-          <text x="180" y="120" textAnchor="middle" fill="#cbd5e1" fontSize="10">Дюбели / примыкания / Г-вырезы без стыка на углу</text>
-        </>
-      )}
-      {(kind === 'masonry' || kind === 'precast-joints' || kind === 'screed-finishing' || kind === 'mep-testing') && (
-        <>
-          <rect x="40" y="60" width="280" height="40" fill="#334155" stroke="#94a3b8" />
-          <line x1="50" y1="50" x2="310" y2="50" stroke="#facc15" strokeWidth={4} />
-          <text x="180" y="36" textAnchor="middle" fill="#facc15" fontSize="11">Контрольная 2-м рейка / уровень / опрессовка 1.5·P</text>
-          <text x="180" y="118" textAnchor="middle" fill="#38bdf8" fontSize="10.5">Просвет ≤ 2–4 мм · Шов 2–3 мм / 10–12 мм · Уклон</text>
-        </>
-      )}
-      {kind === 'landscaping' && (
-        <>
-          <rect x="20" y="86" width="320" height="26" fill="#334155" stroke="#94a3b8" />
-          <rect x="20" y="70" width="320" height="16" fill="#64748b" stroke="#94a3b8" />
-          <rect x="20" y="58" width="320" height="12" fill="#3a4a5e" stroke="#94a3b8" />
-          <text x="180" y="46" textAnchor="middle" fill="#facc15" fontSize="11">Просвет под 3-м правилом ≤ 5 мм · K_упл ≥ 0.98</text>
-          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Щебень 2 слоя · t смеси ≥ 130 °C · уклон к дождеприёмнику</text>
-        </>
-      )}
-      {kind === 'tower-crane' && (
-        <>
-          <rect x="150" y="12" width="34" height="90" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
-          <line x1="167" y1="12" x2="167" y2="104" stroke="#facc15" strokeDasharray="4 4" />
-          <line x1="167" y1="22" x2="310" y2="22" stroke="#f97316" strokeWidth={3} />
-          <line x1="184" y1="60" x2="290" y2="60" stroke="#94a3b8" strokeDasharray="3 3" />
-          <circle cx="310" cy="22" r="5" fill="#f97316" />
-          <text x="240" y="52" textAnchor="middle" fill="#facc15" fontSize="10.5">R зоны + 5 м + ½ L груза</text>
-          <text x="167" y="120" textAnchor="middle" fill="#38bdf8" fontSize="10.5">Вертикаль α ≤ h/1000 · ОГП 110% / 125% · ветер ≤ 10 м/с</text>
-        </>
-      )}
-      {kind === 'ground-heat' && (
-        <>
-          <rect x="30" y="74" width="300" height="14" fill="#64748b" stroke="#94a3b8" />
-          <rect x="30" y="88" width="300" height="18" fill="#334155" stroke="#94a3b8" />
-          <polyline points="40,64 70,64 70,56 100,56 100,64 130,64 130,56 160,56 160,64 190,64 190,56 220,56 220,64 250,64 250,56 280,56 280,64 320,64" fill="none" stroke="#f97316" strokeWidth={2.4} />
-          <circle cx="180" cy="106" r="4" fill="#facc15" />
-          <text x="180" y="42" textAnchor="middle" fill="#facc15" fontSize="10.5">Шаг трубы 150–200 мм · опрессовка 6 бар до стяжки</text>
-          <text x="180" y="124" textAnchor="middle" fill="#38bdf8" fontSize="10">Датчик в гофре · защитный слой 30–50 мм над трубой</text>
-        </>
-      )}
-      {kind === 'exterior-networks' && (
-        <>
-          <rect x="30" y="50" width="300" height="14" fill="#64748b" stroke="#94a3b8" />
-          <polyline points="60,50 90,104 270,104 300,50" fill="#3a4a5e" stroke="#94a3b8" />
-          <line x1="80" y1="94" x2="280" y2="94" stroke="#38bdf8" strokeWidth={4} />
-          <rect x="160" y="58" width="40" height="44" fill="#1e3a5f" stroke="#facc15" />
-          <text x="180" y="38" textAnchor="middle" fill="#facc15" fontSize="10.5">Уклон по РД · подушка и обсыпка</text>
-          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Испытание 1.5·P · K_упл ≥ 0.95 · шурфы сетей</text>
-        </>
-      )}
-      {kind === 'bored-piles' && (
-        <>
-          <rect x="20" y="26" width="320" height="18" fill="#64748b" stroke="#94a3b8" />
-          <rect x="150" y="44" width="60" height="70" fill="#1e3a5f" stroke="#38bdf8" strokeWidth={2} />
-          <rect x="162" y="50" width="36" height="58" fill="#334155" stroke="#facc15" strokeDasharray="4 3" />
-          <rect x="20" y="108" width="320" height="14" fill="#334155" stroke="#94a3b8" />
-          <line x1="180" y1="20" x2="180" y2="108" stroke="#f97316" strokeDasharray="3 3" />
-          <text x="180" y="18" textAnchor="middle" fill="#facc15" fontSize="10.5">Вертикаль ≤ 1/100 · забой не менее проекта</text>
-          <text x="180" y="126" textAnchor="middle" fill="#38bdf8" fontSize="10">ВПТ заглубление ≥ 1 м · кубы каждую сваю/смену</text>
-        </>
-      )}
-      {kind === 'pitched-roof' && (
-        <>
-          <polyline points="30,96 180,34 330,96" fill="none" stroke="#f97316" strokeWidth={3} />
-          <polyline points="60,96 180,48 300,96" fill="none" stroke="#38bdf8" strokeWidth={2} />
-          <rect x="90" y="70" width="180" height="10" fill="#fde68a" stroke="#94a3b8" />
-          <text x="180" y="24" textAnchor="middle" fill="#facc15" fontSize="10.5">Вентзазор ≥ 40 мм · перекрытие швов утеплителя</text>
-          <text x="180" y="122" textAnchor="middle" fill="#38bdf8" fontSize="10">Снегозадержание по РД · страховка при уклоне &gt; 20%</text>
-        </>
-      )}
-    </svg>
-  );
-}
 
 export function TtkKokkPanel({
   project,
@@ -225,6 +99,8 @@ export function TtkKokkPanel({
     () => getTtkTemplateById(selectedTplId, customTemplates) ?? BUILTIN_TTK_TEMPLATES[0],
     [selectedTplId, customTemplates],
   );
+
+  const selectedSchematic = useMemo(() => buildTtkSchematicSvg(selectedTemplate), [selectedTemplate]);
 
   const activeKokk = useMemo(
     () => kokkList.find(k => k.id === activeKokkId) ?? kokkList[0] ?? null,
@@ -475,9 +351,21 @@ export function TtkKokkPanel({
                 </div>
               )}
             </div>
-            <div className="structural-diagram-card" style={{ marginTop: 0 }}>
-              <div className="structural-diagram-bar"><span>Схема контроля качества ({selectedTemplate.checks.length} контрольных точек)</span></div>
-              <TtkSchematicSvg kind={selectedTemplate.svgSchematicType} />
+            <div className="structural-diagram-card ttk-schematic-card" style={{ marginTop: 0 }}>
+              <div className="structural-diagram-bar"><span>Схема контроля качества · {selectedTemplate.checks.length} контрольных точек</span></div>
+              <div className="ttk-schematic-svg" dangerouslySetInnerHTML={{ __html: selectedSchematic.svg }} />
+              <ol className="kokk-scheme-legend" aria-label="Контрольные точки схемы контроля качества">
+                {selectedTemplate.checks.map((c, i) => (
+                  <li key={c.id}>
+                    <span className={`kokk-scheme-num stage-${c.stage}`}>{i + 1}</span>
+                    <div>
+                      <b>{c.parameter}</b>
+                      <small>{/^допуск\s/i.test(c.tolerance) ? c.tolerance : `Допуск: ${c.tolerance}`}</small>
+                      <small>{KOKK_STAGE_LABELS[c.stage]} · {c.methodAndTool} · {c.frequency} · {c.responsibleRole}</small>
+                    </div>
+                  </li>
+                ))}
+              </ol>
             </div>
           </div>
         </div>

@@ -9,3 +9,8 @@ export interface LoadActionRevision { id: string; loadActionId: string; revision
 export const LOAD_CASE_KIND_LABELS: Record<LoadCaseKind, string> = { permanent: 'Постоянное', variable: 'Временное', snow: 'Снеговое', wind: 'Ветровое', seismic: 'Сейсмическое', other: 'Другое' };
 export const LOAD_DISTRIBUTION_LABELS: Record<LoadDistribution, string> = { point: 'Сосредоточенная', line: 'Линейная', area: 'Распределённая по площади' };
 export const LOAD_UNIT_BY_DISTRIBUTION: Record<LoadDistribution, LoadUnit> = { point: 'kN', line: 'kN/m', area: 'kN/m2' };
+export const LOAD_UNIT_LABELS: Record<LoadUnit, string> = { kN: 'кН', 'kN/m': 'кН/м', 'kN/m2': 'кН/м²' };
+/** Единицы нагрузок для интерфейса: кН, кН/м, кН/м² (в данных хранятся как kN, kN/m, kN/m2). */
+export function formatLoadUnit(unit: string): string {
+  return LOAD_UNIT_LABELS[unit as LoadUnit] ?? unit;
+}

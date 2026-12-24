@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Project } from '../../core/projects/model';
 import type { LoadAction, LoadCase } from '../../core/loads/model';
+import { formatLoadUnit } from '../../core/loads/model';
 import type { StructuralModel } from '../../core/structural/model';
 import type { StructuralLoadAssignment } from '../../core/structural/loadAssignments';
 import { validateStructuralLoadAssignment } from '../../core/structural/loadAssignments';
@@ -79,14 +80,14 @@ export function StructuralLoadAssignmentsWorkspace({ projects, activeProjectId, 
         <label>Проект<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Расчётная схема<select value={modelId} onChange={event => setModelId(event.target.value)}><option value="">— выберите —</option>{models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Загружение<select value={caseId} onChange={event => setCaseId(event.target.value)}><option value="">— выберите —</option>{cases.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label>Воздействие<select value={actionId} onChange={event => setActionId(event.target.value)}><option value="">— выберите —</option>{actions.map(item => <option key={item.id} value={item.id}>{item.name} · {item.value} {item.unit}</option>)}</select></label>
+        <label>Воздействие<select value={actionId} onChange={event => setActionId(event.target.value)}><option value="">— выберите —</option>{actions.map(item => <option key={item.id} value={item.id}>{item.name} · {item.value} {formatLoadUnit(item.unit)}</option>)}</select></label>
         <label className="form-wide">Цель назначения<select value={targetId} onChange={event => setTargetId(event.target.value)}><option value="">— выберите —</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <button className="primary-button" disabled={busy || !model || !action || !targetId || action.distribution === 'area'} onClick={() => void create()}>Назначить нагрузку</button>
       </div>
       {action?.distribution === 'area' && <p className="status-note">Площадное воздействие нельзя напрямую назначить одномерному стержню. Сначала потребуется задать грузовую ширину и отдельное правило преобразования.</p>}
       <h4>Сохранённые назначения</h4>
       {assigned.length === 0 ? <p className="muted-copy">Для выбранной схемы назначений пока нет.</p> : <div className="table-wrap"><table className="data-table"><thead><tr><th>Воздействие</th><th>Цель</th><th>Значение</th><th>Направление</th><th></th></tr></thead><tbody>
-        {assigned.map(item => <tr key={item.id}><td>{item.sourceName}</td><td>{item.targetKind === 'node' ? 'Узел' : 'Стержень'} · {model?.nodes.find(node => node.id === item.targetId)?.name ?? model?.members.find(member => member.id === item.targetId)?.name ?? 'цель недоступна'}</td><td>{item.sign > 0 ? '+' : '−'}{item.value} {item.unit}</td><td>{item.axis.toUpperCase()}</td><td><button className="text-button" onClick={() => void structuralLoadAssignmentRepository.delete(item.id).then(refresh).then(() => onNotify('Назначение удалено.')).catch(() => onNotify('Не удалось удалить назначение.'))}>Удалить</button></td></tr>)}
+        {assigned.map(item => <tr key={item.id}><td>{item.sourceName}</td><td>{item.targetKind === 'node' ? 'Узел' : 'Стержень'} · {model?.nodes.find(node => node.id === item.targetId)?.name ?? model?.members.find(member => member.id === item.targetId)?.name ?? 'цель недоступна'}</td><td>{item.sign > 0 ? '+' : '−'}{item.value} {formatLoadUnit(item.unit)}</td><td>{item.axis.toUpperCase()}</td><td><button className="text-button" onClick={() => void structuralLoadAssignmentRepository.delete(item.id).then(refresh).then(() => onNotify('Назначение удалено.')).catch(() => onNotify('Не удалось удалить назначение.'))}>Удалить</button></td></tr>)}
       </tbody></table></div>}
     </>}
   </section>;

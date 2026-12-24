@@ -403,3 +403,49 @@
 
 [data-theme="site-light"] .readiness-cell.readiness-empty, [data-theme="site-light"] .readiness-swatch.readiness-empty { background: #f1f5f9; color: #94a3b8; border-color: #cbd5e1; }
 [data-theme="site-light"] .readiness-card { background: #f8fafc; border-color: #cbd5e1; }
+
+
+
+/* 3.2.0 Стабильность вёрстки на телефоне: схемы КОКК и защита от горизонтального выезда */
+html, body { max-width: 100%; }
+body { overflow-x: clip; }
+.main-area, .page-content, .settings-section, .surface-card,
+.content-grid, .form-grid, .metric-grid, .table-wrap,
+.card-title, .field-inline-head, .section-actions, .thermal-search-box, .site-quick-drawer { min-width: 0; }
+.content-grid > *, .form-grid > *, .metric-grid > *, .card-title > *, .field-inline-head > * { min-width: 0; }
+.table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.top-header { min-width: 0; }
+.header-left, .header-actions { min-width: 0; }
+.mobile-brand { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.ttk-schematic-card { overflow: hidden; }
+.ttk-schematic-svg { padding: 10px 10px 0; overflow: hidden; }
+.ttk-schematic-svg svg { display: block; width: 100%; height: auto; max-width: 100%; }
+.kokk-scheme-legend { list-style: none; margin: 0; padding: 10px 14px 14px; display: grid; gap: 8px; border-top: 1px solid #22354a; }
+.kokk-scheme-legend li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
+.kokk-scheme-legend li > div { min-width: 0; overflow-wrap: anywhere; }
+.kokk-scheme-num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #0b1622; background: #38bdf8; }
+.kokk-scheme-num.stage-operational { background: #fbbf24; }
+.kokk-scheme-num.stage-acceptance { background: #34d399; }
+.kokk-scheme-legend b { display: block; color: #e8f1fa; font-weight: 600; }
+.kokk-scheme-legend small { display: block; color: #94a3b8; margin-top: 2px; }
+
+@media (max-width: 1050px) {
+  .content-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .header-project-select { min-width: 0; max-width: 112px; flex: 0 1 auto; }
+  .top-header { gap: 5px; }
+  .header-actions { gap: 5px; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-actions button { min-width: 0; max-width: 100%; }
+  .quick-chip { max-width: 100%; white-space: normal; }
+  .data-table { min-width: 560px; }
+  .ttk-schematic-svg { padding: 6px 6px 0; }
+  .kokk-scheme-legend { padding: 10px 10px 12px; }
+}
+
+[data-theme="site-light"] .kokk-scheme-legend { border-top-color: #cbd5e1; color: #334155; }
+[data-theme="site-light"] .kokk-scheme-legend b { color: #0f172a; }
+[data-theme="site-light"] .kokk-scheme-legend small { color: #475569; }
