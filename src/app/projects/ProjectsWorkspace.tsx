@@ -11,6 +11,7 @@ import { loadRepository } from '../../infrastructure/database/loadRepository';
 import { createStarterProjectTemplate } from '../../infrastructure/projects/starterTemplate';
 import { removeEntity, saveBuilding, saveElement, saveLevel, saveObject, saveProject, type RegistryEntity } from '../../core/projects/operations';
 import { DomainValidationError } from '../../core/projects/operations';
+import { pluralizeRu } from '../../core/units/model';
 
 const elementTypeLabels: Record<ElementDraft['elementType'], string> = {
   column: 'Колонна', beam: 'Балка', slab: 'Плита', wall: 'Стена', foundation: 'Фундамент', stair: 'Лестница', other: 'Другое',
@@ -135,7 +136,7 @@ export function ProjectsWorkspace({ registry, onChange }: { registry: ProjectReg
         {!selectedProject || elements.length === 0 ? <div className="project-column-hint">Здесь будут колонны, балки, плиты, стены и другие элементы проекта.</div> : <div className="element-list">{elements.map(element => { const building = registry.buildings.find(item => item.id === element.buildingId); const level = registry.levels.find(item => item.id === element.levelId); return <EntityRow key={element.id} title={`${element.code} · ${element.name}`} subtitle={`${elementTypeLabels[element.elementType]}${building ? ` · ${building.name}` : ''}${level ? ` · ${level.name}` : ''}`} onEdit={() => setDialog({ kind: 'element', entity: element })} onDelete={() => remove('element', element.id, element.code)}/>; })}</div> }
       </section>
     </div>
-    <div className="project-summary-strip"><div><Layers3 size={17}/><span><b>{registry.projects.length}</b> проектов</span></div><div><Building2 size={17}/><span><b>{registry.objects.length}</b> объектов</span></div><div><MapPin size={17}/><span><b>{registry.buildings.length}</b> зданий</span></div><div><Layers3 size={17}/><span><b>{registry.levels.length}</b> уровней</span></div><div><Check size={17}/><span><b>{registry.elements.length}</b> элементов</span></div></div>
+    <div className="project-summary-strip"><div><Layers3 size={17}/><span><b>{registry.projects.length}</b> {pluralizeRu(registry.projects.length, 'проект', 'проекта', 'проектов')}</span></div><div><Building2 size={17}/><span><b>{registry.objects.length}</b> {pluralizeRu(registry.objects.length, 'объект', 'объекта', 'объектов')}</span></div><div><MapPin size={17}/><span><b>{registry.buildings.length}</b> {pluralizeRu(registry.buildings.length, 'здание', 'здания', 'зданий')}</span></div><div><Layers3 size={17}/><span><b>{registry.levels.length}</b> {pluralizeRu(registry.levels.length, 'уровень', 'уровня', 'уровней')}</span></div><div><Check size={17}/><span><b>{registry.elements.length}</b> {pluralizeRu(registry.elements.length, 'элемент', 'элемента', 'элементов')}</span></div></div>
     {dialog && <EntityDialog kind={dialog.kind} initial={dialog.entity} projectId={selectedProject?.id} objectId={selectedObject?.id} buildingId={selectedBuilding?.id} registry={registry} onClose={() => setDialog(null)} onSave={save}/>}
   </div>;
 }

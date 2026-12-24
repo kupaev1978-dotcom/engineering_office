@@ -221,7 +221,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
               <article className="geometry-item" key={p.id}>
                 <div className="geometry-item-head">
                   <div><b>{p.name}</b><small>{p.jurisdiction} · документов: {p.documentIds.length}</small></div>
-                  <button className="mini-icon-button danger" onClick={() => void normativeRepository.deleteProfile(p.id).then(refresh)}><Trash2 size={14} /></button>
+                  <button className="mini-icon-button danger" title="Удалить профиль" aria-label="Удалить профиль" onClick={() => void normativeRepository.deleteProfile(p.id).then(refresh)}><Trash2 size={14} /></button>
                 </div>
                 {p.description && <p className="muted-copy" style={{ margin: '6px 0 0' }}>{p.description}</p>}
               </article>

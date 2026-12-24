@@ -803,7 +803,7 @@ export function PtoScheduleAndKsPanel({
                     </td>
                     <td>{fmt(t.laborManHours, 0)} чел.-ч ({t.crewsNeeded} чел./см.)<small className="muted-copy">{fmt(t.machineHours, 0)} маш.-ч</small></td>
                     <td><span className={`status-pill ${t.isDelayed ? 'superseded' : 'verified'}`}>{t.isDelayed ? `Отставание ${t.lagPercent}%` : 'В графике'}</span></td>
-                    <td><button className="mini-icon-button danger" onClick={() => void ptoRepository.deleteSchedule(t.id).then(refreshSchedule)}><Trash2 size={14} /></button></td>
+                    <td><button className="mini-icon-button danger" title="Удалить задачу графика" aria-label="Удалить задачу графика" onClick={() => void ptoRepository.deleteSchedule(t.id).then(refreshSchedule)}><Trash2 size={14} /></button></td>
                   </tr>
                 ))}
               </tbody>

@@ -1209,7 +1209,7 @@ export function DocumentsWorkspace({
                                     <td><b>{fmt(a.quantity, 3)}</b> {wItem?.unitLabel ?? ''}</td>
                                     <td>{a.actRef || '—'}</td>
                                     <td>{a.performer || '—'}</td>
-                                    <td><button className="mini-icon-button danger" onClick={() => void ptoRepository.deleteAcceptance(a.id).then(refresh)}><Trash2 size={13} /></button></td>
+                                    <td><button className="mini-icon-button danger" title="Удалить приёмку" aria-label="Удалить приёмку" onClick={() => void ptoRepository.deleteAcceptance(a.id).then(refresh)}><Trash2 size={13} /></button></td>
                                   </tr>
                                 );
                               })}
@@ -1249,7 +1249,7 @@ export function DocumentsWorkspace({
                       <div className="photo-thumb" key={idx}>
                         <img src={`data:${p.mimeType};base64,${p.dataBase64}`} alt={p.fileName} />
                         <small>{p.fileName} ({Math.round(p.bytes.length / 1024)} КБ)</small>
-                        <button className="mini-icon-button danger" onClick={() => setPendingPhotos(old => old.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
+                        <button className="mini-icon-button danger" title="Убрать фото" aria-label="Убрать фото" onClick={() => setPendingPhotos(old => old.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
                       </div>
                     ))}
                   </div>
@@ -1459,7 +1459,7 @@ export function DocumentsWorkspace({
                                   {Object.entries(BATCH_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                 </select>
                               </td>
-                              <td><button className="mini-icon-button danger" onClick={() => void ptoRepository.deleteBatch(b.id).then(refresh)}><Trash2 size={14} /></button></td>
+                              <td><button className="mini-icon-button danger" title="Удалить партию" aria-label="Удалить партию" onClick={() => void ptoRepository.deleteBatch(b.id).then(refresh)}><Trash2 size={14} /></button></td>
                             </tr>
                           );
                         })}
@@ -1507,7 +1507,7 @@ export function DocumentsWorkspace({
                                 <option value="rework">Исправление</option>
                               </select>
                             </td>
-                            <td><button className="mini-icon-button danger" onClick={() => void ptoRepository.deleteWeldingLog(w.id).then(refresh)}><Trash2 size={14} /></button></td>
+                            <td><button className="mini-icon-button danger" title="Удалить запись сварки" aria-label="Удалить запись сварки" onClick={() => void ptoRepository.deleteWeldingLog(w.id).then(refresh)}><Trash2 size={14} /></button></td>
                           </tr>
                         ))}
                       </tbody>
@@ -1582,7 +1582,7 @@ export function DocumentsWorkspace({
                               <td>{pt.dhMm}</td>
                               <td>{pt.allowedPlanMm} / {pt.allowedElevMm} мм</td>
                               <td><span className={`status-pill ${ev.passes ? 'verified' : 'warning'}`}>{ev.passes ? 'В допуске' : 'Превышение'}</span></td>
-                              <td><button className="mini-icon-button danger" onClick={() => void ptoRepository.deleteGeodetic(pt.id).then(refresh)}><Trash2 size={14} /></button></td>
+                              <td><button className="mini-icon-button danger" title="Удалить замер" aria-label="Удалить замер" onClick={() => void ptoRepository.deleteGeodetic(pt.id).then(refresh)}><Trash2 size={14} /></button></td>
                             </tr>
                           );
                         })}

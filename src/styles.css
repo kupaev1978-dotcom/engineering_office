@@ -88,7 +88,7 @@
 .quick-grid > .quick-action { min-width: 0; }
 .quick-action > span:last-of-type { min-width: 0; }
 .quick-action b,
-.quick-action small { overflow-wrap: anywhere; word-break: break-word; hyphens: auto; }
+.quick-action small { overflow-wrap: anywhere; }
 .status-line { font-size: 12.5px; }
 .status-note, .backup-description, .backup-footnote, .setting-row span { font-size: 12px; }
 .setting-row b { font-size: 13px; }
@@ -442,6 +442,11 @@ body { overflow-x: clip; }
   .section-actions button { min-width: 0; max-width: 100%; }
   .section-actions .compact-button { white-space: normal; text-align: center; line-height: 1.25; }
   .quick-chip { max-width: 100%; white-space: normal; }
+  .nav-tools kbd { display: none; }
+  /* Полоса вкладок модулей на телефоне: одна строка с горизонтальной прокруткой вместо многоэтажной простыни */
+  .field-tab-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 2px 2px 6px; margin-bottom: 12px; }
+  .field-tab-bar::-webkit-scrollbar { display: none; }
+  .field-tab-btn { flex: 0 0 auto; white-space: nowrap; min-height: 40px; padding: 7px 11px; font-size: 12.5px; }
   .data-table { min-width: 560px; }
   .ttk-schematic-svg { padding: 6px 6px 0; }
   .kokk-scheme-legend { padding: 10px 10px 12px; }

@@ -696,7 +696,7 @@ export function ExecutiveActsPanel({
               <div className="photo-thumb" key={idx}>
                 {p.mimeType.startsWith('image/') ? <img src={`data:${p.mimeType};base64,${p.dataBase64}`} alt={p.fileName} /> : <FileText size={28} />}
                 <small>{p.fileName}</small>
-                <button className="mini-icon-button danger" onClick={() => setPendingFiles(old => old.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
+                <button className="mini-icon-button danger" title="Убрать файл" aria-label="Убрать файл" onClick={() => setPendingFiles(old => old.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
               </div>
             ))}
           </div>

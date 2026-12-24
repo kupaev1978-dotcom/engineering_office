@@ -338,7 +338,7 @@ export function RebarProWorkspace({
                 <td>{r.cutLengthMm} мм</td>
                 <td>{r.count}</td>
                 <td><b>{fmt(r.totalMassKg, 2)}</b></td>
-                <td><button className="mini-icon-button danger" onClick={() => setItems(old => old.filter(x => x.id !== r.id))}><Trash2 size={14} /></button></td>
+                <td><button className="mini-icon-button danger" title="Удалить позицию" aria-label="Удалить позицию" onClick={() => setItems(old => old.filter(x => x.id !== r.id))}><Trash2 size={14} /></button></td>
               </tr>
             ))}
           </tbody>

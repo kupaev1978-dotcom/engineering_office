@@ -96,8 +96,8 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
                 <div className="geometry-item-head">
                   <div><b>{item.name}</b><small>{CATEGORY_LABELS[item.category]} · {item.isBuiltIn ? 'Встроенный ориентир' : 'Пользовательская запись'}</small></div>
                   <div className="section-actions">
-                    <button className="mini-icon-button" title="Изменить" onClick={() => startEdit(item)}><Edit3 size={14} /></button>
-                    {!item.isBuiltIn && <button className="mini-icon-button danger" title="Удалить" onClick={() => void remove(item)}><Trash2 size={14} /></button>}
+                    <button className="mini-icon-button" title="Изменить" aria-label="Изменить материал" onClick={() => startEdit(item)}><Edit3 size={14} /></button>
+                    {!item.isBuiltIn && <button className="mini-icon-button danger" title="Удалить" aria-label="Удалить материал" onClick={() => void remove(item)}><Trash2 size={14} /></button>}
                   </div>
                 </div>
                 <div className="geometry-metrics">

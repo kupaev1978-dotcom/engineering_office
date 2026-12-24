@@ -197,7 +197,7 @@ export function P2pSyncPanel({
         <div className="info-banner" style={{ marginBottom: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <b>Наведите камеру на QR-код ({scanTarget === 'offer' ? 'Offer' : 'Answer'})</b>
-            <button type="button" className="mini-icon-button" onClick={stopCameraScan}><X size={15} /></button>
+            <button type="button" className="mini-icon-button" title="Остановить сканирование" aria-label="Остановить сканирование" onClick={stopCameraScan}><X size={15} /></button>
           </div>
           <video ref={videoRef} playsInline muted style={{ width: '100%', maxWidth: 320, borderRadius: 8 }} />
         </div>

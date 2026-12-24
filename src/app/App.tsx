@@ -3,6 +3,7 @@ import { isNavigationItemVisible } from './navigation';
 import { ProjectsWorkspace } from './projects/ProjectsWorkspace';
 import { EMPTY_PROJECT_REGISTRY, type ProjectRegistry } from '../core/projects/model';
 import { PLATFORM_VERSION } from '../core/identity';
+import { countLabel } from '../core/units/model';
 import { buildSiteAlerts, type SiteAlert } from '../core/pto/alerts';
 import { buildIdCompletenessReport } from '../core/pto/idPackage';
 import { projectRepository } from '../infrastructure/database/projectRepository';
@@ -294,7 +295,7 @@ function SettingsPanel({
         <div className="card-title"><div><span className="kicker">ХРАНЕНИЕ И ДАННЫЕ</span><h3>Локальная работа</h3></div><Database size={18} /></div>
         <div className="setting-row"><div><b>Режим приложения</b><span>Offline-first · PWA</span></div><span className="setting-value">Включён</span></div>
         <div className="setting-row"><div><b>Хранилище IndexedDB</b><span>{storageEstimate ? `${formatBytesMb(storageEstimate.usage)} из ${formatBytesMb(storageEstimate.quota)}${usagePct ? ` (${usagePct}%)` : ''}` : 'Локальная база в браузере'}</span></div><span className="setting-value">Активно</span></div>
-        <div className="setting-row"><div><b>Сохранённые данные</b><span>{registry.projects.length} проектов · {registry.objects.length} объектов · {registry.buildings.length} зданий · {registry.levels.length} уровней · {registry.elements.length} элементов</span></div><span className="setting-value">Локально</span></div>
+        <div className="setting-row"><div><b>Сохранённые данные</b><span>{countLabel(registry.projects.length, 'проект', 'проекта', 'проектов')} · {countLabel(registry.objects.length, 'объект', 'объекта', 'объектов')} · {countLabel(registry.buildings.length, 'здание', 'здания', 'зданий')} · {countLabel(registry.levels.length, 'уровень', 'уровня', 'уровней')} · {countLabel(registry.elements.length, 'элемент', 'элемента', 'элементов')}</span></div><span className="setting-value">Локально</span></div>
       </section>
       <section className="surface-card settings-section">
         <div className="card-title"><div><span className="kicker">ОБМЕН ПРОЕКТАМИ (ОБЪЕКТ — ОФИС)</span><h3>Выборочный экспорт и умное слияние</h3></div><Building2 size={18} /></div>
@@ -330,7 +331,7 @@ function SettingsPanel({
 }
 
 function SettingToggle({ title, description, value, onChange }: { title: string; description: string; value: boolean; onChange: (v: boolean) => void }) {
-  return <div className="setting-row"><div><b>{title}</b><span>{description}</span></div><button className={`switch ${value ? 'on' : ''}`} role="switch" aria-checked={value} onClick={() => onChange(!value)}><i /></button></div>;
+  return <div className="setting-row"><div><b>{title}</b><span>{description}</span></div><button className={`switch ${value ? 'on' : ''}`} role="switch" aria-label={title} aria-checked={value} onClick={() => onChange(!value)}><i /></button></div>;
 }
 
 export function App() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convert, DIMENSIONS, formatQuantity, fromBase, getUnits, parseQuantity, toBase } from '../src/core/units/model';
+import { convert, countLabel, DIMENSIONS, formatQuantity, fromBase, getUnits, parseQuantity, pluralizeRu, toBase } from '../src/core/units/model';
 
 describe('engineering unit conversions', () => {
   it('converts length and preserves round trips', () => {
@@ -41,5 +41,18 @@ describe('engineering unit conversions', () => {
   it('provides units for every listed dimension', () => {
     expect(DIMENSIONS).toHaveLength(9);
     for (const dimension of DIMENSIONS) expect(getUnits(dimension.id).length).toBeGreaterThan(0);
+  });
+  it('declines Russian nouns after numbers', () => {
+    expect(countLabel(0, 'проект', 'проекта', 'проектов')).toBe('0 проектов');
+    expect(countLabel(1, 'проект', 'проекта', 'проектов')).toBe('1 проект');
+    expect(countLabel(2, 'проект', 'проекта', 'проектов')).toBe('2 проекта');
+    expect(countLabel(5, 'проект', 'проекта', 'проектов')).toBe('5 проектов');
+    expect(countLabel(11, 'проект', 'проекта', 'проектов')).toBe('11 проектов');
+    expect(countLabel(21, 'проект', 'проекта', 'проектов')).toBe('21 проект');
+    expect(countLabel(22, 'проект', 'проекта', 'проектов')).toBe('22 проекта');
+    expect(countLabel(25, 'проект', 'проекта', 'проектов')).toBe('25 проектов');
+    expect(pluralizeRu(3, 'элемент', 'элемента', 'элементов')).toBe('элемента');
+    expect(countLabel(-2, 'объект', 'объекта', 'объектов')).toBe('-2 объекта');
+    expect(countLabel(Number.NaN, 'уровень', 'уровня', 'уровней')).toBe('0 уровней');
   });
 });
