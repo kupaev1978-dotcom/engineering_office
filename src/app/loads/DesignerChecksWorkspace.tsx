@@ -141,31 +141,8 @@ import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculati
 import { exportCalculationReport } from '../calculations/reportExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
-
-type DesignerModule =
-  | 'snow-wind-floor'
-  | 'rc-slab'
-  | 'rc-column'
-  | 'nm-column'
-  | 'cfrp-strengthening'
-  | 'slab-punching'
-  | 'anchors-base'
-  | 'steel-joints'
-  | 'geotech'
-  | 'retaining-dxf'
-  | 'timber-sp64'
-  | 'advanced-mech'
-  | 'rc-shear-crack'
-  | 'punching-shear'
-  | 'steel-buckling'
-  | 'steel-eccentric'
-  | 'steel-local'
-  | 'steel-corbel'
-  | 'footing-bearing'
-  | 'masonry'
-  | 'fire-resistance'
-  | 'elastic-foundation'
-  | 'seismic-sp14';
+import { countLabel } from '../../core/units/model';
+import { DESIGNER_MODULE_LABELS, getDesignerGroup, type DesignerGroupId, type DesignerModule } from './designerChecksGroups';
 
 /** Проверка пакетного режима → модуль формы, из которой берутся её общие параметры. */
 const BATCH_KIND_MODULE: Partial<Record<BatchCheckKind, DesignerModule>> = {
@@ -191,18 +168,27 @@ export function DesignerChecksWorkspace({
   projects,
   elements = [],
   activeProjectId,
+  group,
   onNotify,
   onCalculationSaved,
 }: {
   projects: Project[];
   elements?: ConstructionElement[];
   activeProjectId?: string;
+  group?: DesignerGroupId | 'batch';
   onNotify: (msg: string) => void;
   onCalculationSaved?: () => void;
 }) {
-  const [mod, setMod] = useState<DesignerModule>('snow-wind-floor');
+  const isBatchScreen = group === 'batch';
+  const activeGroup = getDesignerGroup(group);
+  const groupModules = activeGroup?.modules ?? [];
+  const [mod, setMod] = useState<DesignerModule>(() => groupModules[0] ?? 'snow-wind-floor');
   const [saving, setSaving] = useState(false);
   const [linkedElementId, setLinkedElementId] = useState('');
+
+  useEffect(() => {
+    if (groupModules.length > 0 && !groupModules.includes(mod)) setMod(groupModules[0]);
+  }, [group]);
 
   const effectiveProjId = activeProjectId || projects[0]?.id || '';
   const projectElements = useMemo(
@@ -1980,40 +1966,23 @@ export function DesignerChecksWorkspace({
 
   return (
     <section className="surface-card settings-section" style={{ marginTop: 18 }}>
+      {!isBatchScreen && (<>
       <div className="card-title">
         <div>
-          <span className="kicker">КОНСТРУКТОР PRO · СП 20 / СП 63 / СП 16 / СП 22 / СП 24 / СП 15 / СП 2.13130 / СП 14</span>
-          <h3>Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника</h3>
-          <p className="muted-copy">Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.</p>
+          <span className="kicker">ПРОВЕРКИ КОНСТРУКТОРА · {activeGroup ? countLabel(groupModules.length, 'МОДУЛЬ', 'МОДУЛЯ', 'МОДУЛЕЙ') : 'СП 20 / 63 / 16 / 22 / 24 / 15 / 2.13130 / 14'}</span>
+          <h3>{activeGroup ? activeGroup.title : 'Нагрузки, ЖБ плита/колонна/продавливание, анкеры КМ и геотехника'}</h3>
+          <p className="muted-copy">{activeGroup ? activeGroup.detail : 'Поэлементные расчёты со связыванием опорных реакций «сверху вниз», SVG-схемами и пошаговым выводом формул.'}</p>
         </div>
         <ShieldCheck size={19} />
       </div>
 
-      <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${mod === 'snow-wind-floor' ? 'active' : ''}`} onClick={() => setMod('snow-wind-floor')}>СП 20 · Снег/Ветер/Этажи</button>
-        <button className={`field-tab-btn ${mod === 'rc-slab' ? 'active' : ''}`} onClick={() => setMod('rc-slab')}>СП 63 · Плита</button>
-        <button className={`field-tab-btn ${mod === 'rc-column' ? 'active' : ''}`} onClick={() => setMod('rc-column')}>СП 63 · Колонна</button>
-        <button className={`field-tab-btn ${mod === 'nm-column' ? 'active' : ''}`} onClick={() => setMod('nm-column')}>N–M Диаграмма</button>
-        <button className={`field-tab-btn ${mod === 'cfrp-strengthening' ? 'active' : ''}`} onClick={() => setMod('cfrp-strengthening')}>Усиление УВМ (CFRP)</button>
-        <button className={`field-tab-btn ${mod === 'slab-punching' ? 'active' : ''}`} onClick={() => setMod('slab-punching')}>СП 63 · Продавливание</button>
-        <button className={`field-tab-btn ${mod === 'anchors-base' ? 'active' : ''}`} onClick={() => setMod('anchors-base')}>Анкеры: бетон и кладка</button>
-        <button className={`field-tab-btn ${mod === 'steel-joints' ? 'active' : ''}`} onClick={() => setMod('steel-joints')}>СП 16 · Узлы КМ</button>
-        <button className={`field-tab-btn ${mod === 'geotech' ? 'active' : ''}`} onClick={() => setMod('geotech')}>СП 22/24 · Грунты/Сваи</button>
-        <button className={`field-tab-btn ${mod === 'retaining-dxf' ? 'active' : ''}`} onClick={() => setMod('retaining-dxf')}>Подпорная L/T-стена + DXF</button>
-        <button className={`field-tab-btn ${mod === 'timber-sp64' ? 'active' : ''}`} onClick={() => setMod('timber-sp64')}>СП 64 · Дерево</button>
-        <button className={`field-tab-btn ${mod === 'advanced-mech' ? 'active' : ''}`} onClick={() => setMod('advanced-mech')}>Нелинейность / Динамика</button>
-        <button className={`field-tab-btn ${mod === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => setMod('rc-shear-crack')}>СП 63 · Срез и трещины</button>
-        <button className={`field-tab-btn ${mod === 'punching-shear' ? 'active' : ''}`} onClick={() => setMod('punching-shear')}>СП 63 · Продавливание (нормы)</button>
-        <button className={`field-tab-btn ${mod === 'steel-buckling' ? 'active' : ''}`} onClick={() => setMod('steel-buckling')}>СП 16 · Устойчивость</button>
-        <button className={`field-tab-btn ${mod === 'steel-eccentric' ? 'active' : ''}`} onClick={() => setMod('steel-eccentric')}>СП 16 · Внецентренное сжатие</button>
-        <button className={`field-tab-btn ${mod === 'steel-local' ? 'active' : ''}`} onClick={() => setMod('steel-local')}>СП 16 · Местная устойчивость</button>
-        <button className={`field-tab-btn ${mod === 'steel-corbel' ? 'active' : ''}`} onClick={() => setMod('steel-corbel')}>СП 16 · Консоль и кронштейн</button>
-        <button className={`field-tab-btn ${mod === 'footing-bearing' ? 'active' : ''}`} onClick={() => setMod('footing-bearing')}>СП 22 · Подошва фундамента</button>
-        <button className={`field-tab-btn ${mod === 'masonry' ? 'active' : ''}`} onClick={() => setMod('masonry')}>СП 15 · Кладка</button>
-        <button className={`field-tab-btn ${mod === 'fire-resistance' ? 'active' : ''}`} onClick={() => setMod('fire-resistance')}>СП 2.13130 · Огнестойкость</button>
-        <button className={`field-tab-btn ${mod === 'elastic-foundation' ? 'active' : ''}`} onClick={() => setMod('elastic-foundation')}>СП 22 · Упругое основание</button>
-        <button className={`field-tab-btn ${mod === 'seismic-sp14' ? 'active' : ''}`} onClick={() => setMod('seismic-sp14')}>СП 14 · Сейсмика</button>
-      </div>
+      {groupModules.length > 0 && (
+        <div className="field-tab-bar" style={{ marginTop: 10 }}>
+          {groupModules.map(m => (
+            <button key={m} type="button" className={`field-tab-btn ${mod === m ? 'active' : ''}`} onClick={() => setMod(m)}>{DESIGNER_MODULE_LABELS[m]}</button>
+          ))}
+        </div>
+      )}
 
       <div className="form-grid" style={{ marginTop: 10 }}>
         <label className="form-wide">
@@ -3467,13 +3436,16 @@ export function DesignerChecksWorkspace({
         </>
       )}
 
-      <div className="surface-card settings-section" style={{ marginTop: 14 }}>
+      </>)}
+
+      {isBatchScreen && (
+      <div>
         <div className="card-title">
           <div>
             <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · ВСЕ ПРОВЕРКИ СП 63 / 16 / 22 / 15 / 2.13130</span>
             <h3>Прогнать проверки сразу по всем элементам</h3>
             <p className="muted-copy">
-              Общие параметры берутся из форм проверок выше, а нагрузка задаётся для каждого элемента своя.
+              Параметры каждой проверки берутся из её модуля (значения по умолчанию или введённые ранее), а нагрузка задаётся для каждого элемента своя.
               Включите «все применимые проверки», чтобы по каждому элементу выполнить все подходящие проверки
               и получить сводную таблицу «проходит / не проходит» по всем видам сразу.
             </p>
@@ -3704,7 +3676,9 @@ export function DesignerChecksWorkspace({
           </>
         )}
       </div>
+      )}
 
+      {!isBatchScreen && (<>
       {!computed.ok ? (
         <div className="project-form-errors" style={{ marginTop: 14 }}><p>{computed.error}</p></div>
       ) : (
@@ -3744,6 +3718,7 @@ export function DesignerChecksWorkspace({
           </div>
         </>
       )}
+      </>)}
     </section>
   );
 }

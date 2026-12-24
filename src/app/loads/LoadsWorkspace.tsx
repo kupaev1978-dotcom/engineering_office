@@ -11,6 +11,8 @@ import { StructuralLoadAssignmentsWorkspace } from './StructuralLoadAssignmentsW
 import { AxialAnalysisWorkspace } from './AxialAnalysisWorkspace';
 import { BeamBendingWorkspace } from './BeamBendingWorkspace';
 import { DesignerChecksWorkspace } from './DesignerChecksWorkspace';
+import { DesignerChecksHub } from './DesignerChecksHub';
+import { getDesignerGroup } from './designerChecksGroups';
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
 
@@ -22,16 +24,31 @@ const LOADS_SCREENS = [
   { id: 'assignments', title: 'Назначение нагрузок', detail: 'Распределение воздействий по схеме', Icon: ClipboardList },
   { id: 'axial', title: 'Осевой расчёт', detail: 'Продольные усилия, перемещения и реакции', Icon: Activity },
   { id: 'beam', title: 'Расчёт балки', detail: 'Эпюры, прогибы и подбор сечения', Icon: Activity },
-  { id: 'checks', title: 'Проверки конструктора', detail: 'СП 20 / 63 / 16 / 22 / 24 и пакетный режим', Icon: Calculator },
+  { id: 'checks', title: 'Проверки конструктора', detail: 'СП 20 / 63 / 16 / 22 / 15 / 2.13130 / 14: группы проверок и пакетный режим', Icon: Calculator },
 ] as const;
 
-type LoadsScreen = typeof LOADS_SCREENS[number]['id'];
+type LoadsScreen = typeof LOADS_SCREENS[number]['id'] | `checks-${string}`;
 
 const stamp = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 export function LoadsWorkspace({ projects, elements, activeProjectId, onNotify, onCalculationSaved }: { projects: Project[]; elements: ConstructionElement[]; activeProjectId?: string; onNotify: (message: string) => void; onCalculationSaved?: () => void }) {
  const nav = useAppNav();
  const screen = (nav.screen ?? '') as LoadsScreen | '';
+ const checksGroup = screen.startsWith('checks-') ? getDesignerGroup(screen.slice('checks-'.length)) : null;
+ const isChecksBatch = screen === 'checks-batch';
+ const isChecksHub = screen === 'checks' || (screen.startsWith('checks-') && !checksGroup && !isChecksBatch);
+ const screenMeta = LOADS_SCREENS.find(s => s.id === screen);
+ const checksTitle = screen === 'checks'
+   ? 'Проверки конструктора'
+   : isChecksBatch
+     ? 'Пакетный прогон по элементам'
+     : checksGroup?.title;
+ const headerTitle = checksTitle ?? screenMeta?.title ?? 'Нагрузки и МКЭ';
+ const headerSubtitle = screen === 'checks'
+   ? 'Группы проверок СП 20 / 63 / 16 / 22 / 15 / 2.13130 / 14 и пакетный режим'
+   : isChecksBatch
+     ? 'Все применимые проверки СП по элементам проекта разом, сводка и сохранение'
+     : checksGroup?.detail ?? screenMeta?.detail;
  const [cases,setCases]=useState<LoadCase[]>([]),[actions,setActions]=useState<LoadAction[]>([]),[counts,setCounts]=useState<Record<string,number>>({}),[projectId,setProjectId]=useState(projects[0]?.id??''),[selectedId,setSelectedId]=useState('');
  const [caseName,setCaseName]=useState('Постоянные нагрузки'),[kind,setKind]=useState<LoadCaseKind>('permanent'),[description,setDescription]=useState('');
  const [name,setName]=useState('Распределённая нагрузка'),[distribution,setDistribution]=useState<LoadDistribution>('area'),[value,setValue]=useState(''),[axis,setAxis]=useState<LoadAxis>('z'),[sign,setSign]=useState<'1'|'-1'>('-1'),[elementId,setElementId]=useState(''),[source,setSource]=useState(''),[note,setNote]=useState(''),[busy,setBusy]=useState(false),[syncVersion,setSyncVersion]=useState(0);
@@ -46,7 +63,7 @@ export function LoadsWorkspace({ projects, elements, activeProjectId, onNotify, 
  const createCase=async()=>{if(!projectId){onNotify('Сначала создайте проект.');return;}const t=stamp();const item:LoadCase={id:id(),projectId,name:caseName.trim(),kind,description:description.trim(),normDocumentId:null,normReference:'',createdAt:t,updatedAt:t,revision:1};const v=validateLoadCase(item);if(!v.valid){onNotify(v.errors.join(' '));return;}setBusy(true);try{await loadRepository.saveCase(item,{id:id(),loadCaseId:item.id,revision:1,snapshot:item,createdAt:t});setCaseName('');setDescription('');await refresh(item.id);bumpSync();onNotify('Загружение сохранено. Нормативное основание пока не назначено.');}catch(e){onNotify(e instanceof Error?e.message:'Не удалось сохранить загружение.');}finally{setBusy(false);}};
  const createAction=async()=>{if(!selected){onNotify('Сначала создайте или выберите загружение.');return;}const t=stamp();const item:LoadAction={id:id(),loadCaseId:selected.id,projectId:selected.projectId,elementId:elementId||null,name:name.trim(),distribution,value:Number(value.replace(',','.')),unit:LOAD_UNIT_BY_DISTRIBUTION[distribution],axis,sign:Number(sign) as 1|-1,sourceReference:source.trim(),note:note.trim(),createdAt:t,updatedAt:t,revision:1};const v=validateLoadAction(item);if(!v.valid){onNotify(v.errors.join(' '));return;}if(item.elementId&&!elements.some(e=>e.id===item.elementId&&e.projectId===item.projectId)){onNotify('Элемент не принадлежит проекту загружения.');return;}setBusy(true);try{const revision:LoadActionRevision={id:id(),loadActionId:item.id,revision:1,snapshot:item,createdAt:t};await loadRepository.saveAction(item,revision);setValue('');setNote('');setSource('');await refresh(selected.id);bumpSync();onNotify('Нагрузочное воздействие сохранено.');}catch(e){onNotify(e instanceof Error?e.message:'Не удалось сохранить воздействие.');}finally{setBusy(false);}};
  const deleteCase=async()=>{if(!selected)return;const combinations=await loadCombinationRepository.list(selected.projectId);const usedIn=combinations.filter(c=>c.items.some(i=>i.loadCaseId===selected.id));if(usedIn.length){onNotify(`Нельзя удалить загружение: оно используется в сочетаниях (${usedIn.map(c=>c.name).join(', ')}). Сначала удалите эти сочетания.`);return;}if(!window.confirm(`Удалить загружение «${selected.name}», все его воздействия и связанные назначения?`))return;try{await loadRepository.deleteCase(selected.id);await refresh();bumpSync();onNotify('Загружение и связанные воздействия удалены.');}catch(e){onNotify(e instanceof Error?e.message:'Не удалось удалить загружение.');}};
- return <>{screen ? <ScreenHeader kicker="Конструктор · Нагрузки и МКЭ" title={LOADS_SCREENS.find(s=>s.id===screen)?.title ?? 'Нагрузки и МКЭ'} subtitle={LOADS_SCREENS.find(s=>s.id===screen)?.detail} onBack={()=>nav.back()} /> : <div className="page-heading"><div><div className="breadcrumb">Конструктор / Расчётная модель</div><h1>Нагрузки и МКЭ</h1><p>Воздействия, сочетания, расчётные схемы, балка и проверки СП.</p></div></div>}
+ return <>{screen ? <ScreenHeader kicker="Конструктор · Нагрузки и МКЭ" title={headerTitle} subtitle={headerSubtitle} onBack={screen.startsWith('checks-') ? () => nav.go('loads', 'checks') : () => nav.back()} /> : <div className="page-heading"><div><div className="breadcrumb">Конструктор / Расчётная модель</div><h1>Нагрузки и МКЭ</h1><p>Воздействия, сочетания, расчётные схемы, балка и проверки СП.</p></div></div>}
  {!screen && (<div className="quick-grid">{LOADS_SCREENS.map(card=>(<button key={card.id} type="button" className="quick-action" onClick={()=>nav.go('loads',card.id)}><span className="quick-icon"><card.Icon size={19}/></span><span><b>{card.title}</b><small>{card.detail}</small></span><ChevronRight size={16}/></button>))}</div>)}
  {screen === 'cases' && (<>
  <section className="surface-card settings-section"><div className="card-title"><div><span className="kicker">ШАГ 1 · ЗАГРУЖЕНИЕ</span><h3>Создать загружение</h3></div></div>{projects.length===0?<p className="muted-copy">Сначала создайте проект в разделе «Проекты и объекты».</p>:<div className="form-grid"><label>Проект<select value={projectId} onChange={e=>setProjectId(e.target.value)}>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Тип загружения<select value={kind} onChange={e=>setKind(e.target.value as LoadCaseKind)}>{Object.entries(LOAD_CASE_KIND_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label className="form-wide">Название<input value={caseName} onChange={e=>setCaseName(e.target.value)}/></label><label className="form-wide">Описание<textarea rows={2} value={description} onChange={e=>setDescription(e.target.value)}/></label><button className="primary-button" disabled={busy||!projectId} onClick={()=>void createCase()}>Создать загружение</button></div>}</section>
@@ -59,6 +76,7 @@ export function LoadsWorkspace({ projects, elements, activeProjectId, onNotify, 
  {screen === 'assignments' && <StructuralLoadAssignmentsWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} refreshVersion={syncVersion}/>}
  {screen === 'axial' && <AxialAnalysisWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} refreshVersion={syncVersion} onNotify={onNotify} onCalculationSaved={onCalculationSaved}/>}
  {screen === 'beam' && <BeamBendingWorkspace projects={projects} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} onCalculationSaved={onCalculationSaved}/>}
- {screen === 'checks' && <DesignerChecksWorkspace projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} onNotify={onNotify} onCalculationSaved={onCalculationSaved}/>}
+ {isChecksHub && <DesignerChecksHub onOpenGroup={(group) => nav.go('loads', group === 'batch' ? 'checks-batch' : `checks-${group}`)}/>}
+ {screen.startsWith('checks-') && (checksGroup || isChecksBatch) && <DesignerChecksWorkspace projects={projects} elements={elements} activeProjectId={activeProjectId ?? projectId} group={isChecksBatch ? 'batch' : checksGroup!.id} onNotify={onNotify} onCalculationSaved={onCalculationSaved}/>}
  </>;
 }
