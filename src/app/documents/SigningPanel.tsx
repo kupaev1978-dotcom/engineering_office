@@ -11,9 +11,21 @@ import {
   Send,
 } from 'lucide-react';
 import {
+  ACT_SIGNATORY_ROLES,
   ACT_SIGNATORY_ROLE_SHORT_LABELS,
   type ExecutiveActRecord,
 } from '../../core/pto/acts';
+import {
+  TEAM_ROLE_LABELS,
+  canAssignSigningDeadline,
+  canEditSigningParty,
+  canResubmitAct,
+  canReturnAct,
+  canSignActParty,
+  resolveCurrentMember,
+  type ProjectTeam,
+} from '../../core/pto/teamAccess';
+import { TEAM_CHANGED_EVENT, loadProjectTeam, saveProjectTeam } from '../../infrastructure/sync/teamStorage';
 import {
   ACT_SIGNING_ACTION_LABELS,
   assignActSigningDeadline,
@@ -61,6 +73,43 @@ export function SigningPanel({
   const [returningKey, setReturningKey] = useState<string | null>(null);
   const [returnDraft, setReturnDraft] = useState<Record<string, string>>({});
   const [qrActId, setQrActId] = useState<string | null>(null);
+  const [team, setTeam] = useState<ProjectTeam | null>(null);
+
+  useEffect(() => {
+    if (!projectId) {
+      setTeam(null);
+      return;
+    }
+    const syncTeam = () => setTeam(loadProjectTeam(projectId));
+    syncTeam();
+    window.addEventListener(TEAM_CHANGED_EVENT, syncTeam);
+    return () => window.removeEventListener(TEAM_CHANGED_EVENT, syncTeam);
+  }, [projectId]);
+
+  const currentMember = team ? resolveCurrentMember(team, team.currentMemberId) : null;
+  const activeRole = currentMember?.role ?? null;
+  const canAssign = canAssignSigningDeadline(activeRole);
+  const canReturn = canReturnAct(activeRole);
+  const canResubmit = canResubmitAct(activeRole);
+  const canEditParty = canEditSigningParty(activeRole);
+  const signableParties = activeRole
+    ? ACT_SIGNATORY_ROLES.filter(partyRole => canSignActParty(activeRole, partyRole))
+    : [...ACT_SIGNATORY_ROLES];
+
+  useEffect(() => {
+    if (currentMember) setActor(currentMember.name);
+  }, [currentMember?.id, currentMember?.name]);
+
+  const changeMember = (memberId: string) => {
+    if (!projectId || !team) return;
+    const next: ProjectTeam = {
+      ...team,
+      currentMemberId: memberId || null,
+      updatedAt: new Date().toISOString(),
+    };
+    saveProjectTeam(next);
+    setTeam(loadProjectTeam(projectId) ?? next);
+  };
 
   const load = async (targetProjectId: string) => {
     if (!targetProjectId) {
@@ -129,7 +178,7 @@ export function SigningPanel({
   }, [register, filter]);
 
   const requireActor = (): string | null => {
-    const name = actor.trim();
+    const name = (actor.trim() || currentMember?.name.trim() || '').trim();
     if (!name) {
       onNotify('Укажите ФИО исполнителя действия (кто назначает срок, подписывает или возвращает акт).');
       return null;
@@ -153,6 +202,10 @@ export function SigningPanel({
   const rawAct = (actId: string): ExecutiveActRecord | null => acts.find(act => act.id === actId) ?? null;
 
   const handleSign = (view: ActSigningView, role: ActSigningPartyView['role'], electronic: boolean) => {
+    if (activeRole && !canSignActParty(activeRole, role)) {
+      onNotify(`Сторону «${ACT_SIGNATORY_ROLE_SHORT_LABELS[role]}» подписывает другая роль, а не «${TEAM_ROLE_LABELS[activeRole]}».`);
+      return;
+    }
     const name = requireActor();
     const raw = rawAct(view.actId);
     if (!name || !raw) return;
@@ -167,6 +220,10 @@ export function SigningPanel({
   };
 
   const handleAssignAll = (view: ActSigningView) => {
+    if (!canAssignSigningDeadline(activeRole)) {
+      onNotify('Назначать сроки подписания может роль «Инженер ПТО».');
+      return;
+    }
     const due = (dueDraft[view.actId] ?? '').trim();
     if (!due) {
       onNotify('Выберите срок подписания для неподписанных сторон.');
@@ -184,6 +241,10 @@ export function SigningPanel({
   };
 
   const handlePartyDeadline = (view: ActSigningView, party: ActSigningPartyView, value: string) => {
+    if (!canAssignSigningDeadline(activeRole)) {
+      onNotify('Назначать сроки подписания может роль «Инженер ПТО».');
+      return;
+    }
     const name = requireActor();
     const raw = rawAct(view.actId);
     if (!name || !raw) return;
@@ -198,6 +259,10 @@ export function SigningPanel({
   };
 
   const handlePartySigner = (view: ActSigningView, party: ActSigningPartyView, value: string) => {
+    if (!canEditSigningParty(activeRole)) {
+      onNotify('Ответственных по сторонам подписания меняет роль «Инженер ПТО».');
+      return;
+    }
     const name = requireActor();
     const raw = rawAct(view.actId);
     if (!name || !raw) return;
@@ -208,6 +273,10 @@ export function SigningPanel({
   };
 
   const handleReturn = (view: ActSigningView, party: ActSigningPartyView) => {
+    if (!canReturnAct(activeRole)) {
+      onNotify('Возвращать акт на доработку может инженер ПТО, стройконтроль или заказчик.');
+      return;
+    }
     const key = `${view.actId}:${party.role}`;
     const comment = (returnDraft[key] ?? '').trim();
     if (!comment) {
@@ -224,6 +293,10 @@ export function SigningPanel({
   };
 
   const handleResubmit = (view: ActSigningView) => {
+    if (!canResubmitAct(activeRole)) {
+      onNotify('Повторно направлять акт на подписание может роль «Инженер ПТО».');
+      return;
+    }
     const name = requireActor();
     const raw = rawAct(view.actId);
     if (!name || !raw) return;
@@ -327,6 +400,7 @@ export function SigningPanel({
           <label className="form-wide">Исполнитель действий (Ф.И.О.)
             <input
               value={actor}
+              readOnly={Boolean(currentMember)}
               onChange={event => setActor(event.target.value)}
               placeholder="Кто назначает сроки, подписывает и возвращает акт на доработку"
             />
@@ -334,7 +408,47 @@ export function SigningPanel({
         </div>
         <p className="muted-copy" style={{ marginTop: 6 }}>
           Подставляется в журнал действий при назначении сроков, подписании и возврате на доработку.
+          {currentMember ? ' Определён по активному участнику команды на этом устройстве.' : ''}
         </p>
+
+        {currentMember ? (
+          <div className="info-banner signing-role-banner" style={{ marginTop: 10 }}>
+            <b>Активная роль: {currentMember.name} · {activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}</b>
+            <div className="signing-role-line">
+              Подписывает стороны: {signableParties.length > 0 ? signableParties.map(role => ACT_SIGNATORY_ROLE_SHORT_LABELS[role]).join(', ') : '—'}
+              {' · '}Назначение сроков: {canAssign ? 'да' : 'нет'}
+              {' · '}Возврат на доработку: {canReturn ? 'да' : 'нет'}
+            </div>
+            <div className="form-grid" style={{ marginTop: 8 }}>
+              <label>Сменить участника на этом устройстве
+                <select value={team?.currentMemberId ?? ''} onChange={event => changeMember(event.target.value)}>
+                  <option value="">— не выбран (полный доступ) —</option>
+                  {(team?.members ?? []).filter(member => member.active).map(member => (
+                    <option key={member.id} value={member.id}>{member.name} · {TEAM_ROLE_LABELS[member.role]}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <small className="muted-copy">
+              Подписание сторон ограничено ролью. Состав команды, матрица доступа и облачная синхронизация —
+              в разделе «Синхронизация и роли команды».
+            </small>
+          </div>
+        ) : team && team.members.length > 0 ? (
+          <div className="info-banner" style={{ marginTop: 10 }}>
+            <b>Команда ПТО создана, но участник на этом устройстве не выбран</b> — ограничения по роли не применяются.
+            <div className="form-grid" style={{ marginTop: 8 }}>
+              <label>Выбрать участника
+                <select value={team.currentMemberId ?? ''} onChange={event => changeMember(event.target.value)}>
+                  <option value="">— не выбран (полный доступ) —</option>
+                  {team.members.filter(member => member.active).map(member => (
+                    <option key={member.id} value={member.id}>{member.name} · {TEAM_ROLE_LABELS[member.role]}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+        ) : null}
 
         <div className="section-actions" style={{ marginTop: 10 }}>
           <button type="button" className="secondary-button" disabled={loading || busy} onClick={() => void load(projectId)}>
@@ -493,7 +607,8 @@ export function SigningPanel({
                             <button
                               type="button"
                               className="primary-button compact-button"
-                              disabled={busy}
+                              disabled={busy || !canResubmit}
+                              title={canResubmit ? undefined : 'Повторно направляет акт роль «Инженер ПТО»'}
                               onClick={() => handleResubmit(view)}
                             >
                               <Send size={14} /> Повторно на подписание
@@ -507,23 +622,29 @@ export function SigningPanel({
                           <input
                             type="date"
                             value={dueDraft[view.actId] ?? ''}
+                            disabled={busy || !canAssign}
                             onChange={event => setDueDraft(prev => ({ ...prev, [view.actId]: event.target.value }))}
                           />
                         </label>
                         <button
                           type="button"
                           className="secondary-button compact-button"
-                          disabled={busy}
+                          disabled={busy || !canAssign}
+                          title={canAssign ? undefined : 'Сроки назначает роль «Инженер ПТО»'}
                           onClick={() => handleAssignAll(view)}
                         >
                           Назначить срок
                         </button>
                       </div>
+                      {!canAssign && (
+                        <p className="muted-copy">Назначение сроков и повторное направление доступны роли «Инженер ПТО».</p>
+                      )}
 
                       <div className="geometry-list signing-parties">
                         {view.parties.map(party => {
                           const key = `${view.actId}:${party.role}`;
                           const returning = returningKey === key;
+                          const signAllowed = !activeRole || canSignActParty(activeRole, party.role);
                           return (
                             <div key={party.role} className="signing-party">
                               <div className="signing-party-head">
@@ -555,7 +676,7 @@ export function SigningPanel({
                                   <input
                                     key={`${key}:${party.signer}`}
                                     defaultValue={party.signer}
-                                    disabled={busy}
+                                    disabled={busy || !canEditParty}
                                     onBlur={event => handlePartySigner(view, party, event.target.value)}
                                     placeholder="Должность, Ф.И.О."
                                   />
@@ -564,38 +685,48 @@ export function SigningPanel({
                                   <input
                                     type="date"
                                     value={party.dueDate ?? ''}
-                                    disabled={busy || party.signed}
+                                    disabled={busy || party.signed || !canAssign}
                                     onChange={event => handlePartyDeadline(view, party, event.target.value)}
                                   />
                                 </label>
                               </div>
                               {!party.signed && (
-                                <div className="section-actions signing-party-actions">
-                                  <button
-                                    type="button"
-                                    className="secondary-button compact-button"
-                                    disabled={busy}
-                                    onClick={() => handleSign(view, party.role, false)}
-                                  >
-                                    <CheckSquare size={14} /> Подписано (бумага)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="primary-button compact-button"
-                                    disabled={busy}
-                                    onClick={() => handleSign(view, party.role, true)}
-                                  >
-                                    <Edit3 size={14} /> Подписать (ЭП)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="secondary-button compact-button"
-                                    disabled={busy}
-                                    onClick={() => setReturningKey(returning ? null : key)}
-                                  >
-                                    Вернуть на доработку
-                                  </button>
-                                </div>
+                                <>
+                                  <div className="section-actions signing-party-actions">
+                                    <button
+                                      type="button"
+                                      className="secondary-button compact-button"
+                                      disabled={busy || !signAllowed}
+                                      title={signAllowed ? undefined : `Сторону «${party.shortLabel}» подписывает другая роль`}
+                                      onClick={() => handleSign(view, party.role, false)}
+                                    >
+                                      <CheckSquare size={14} /> Подписано (бумага)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="primary-button compact-button"
+                                      disabled={busy || !signAllowed}
+                                      title={signAllowed ? undefined : `Сторону «${party.shortLabel}» подписывает другая роль`}
+                                      onClick={() => handleSign(view, party.role, true)}
+                                    >
+                                      <Edit3 size={14} /> Подписать (ЭП)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="secondary-button compact-button"
+                                      disabled={busy || !canReturn}
+                                      title={canReturn ? undefined : 'Возврат на доработку доступен инженеру ПТО, стройконтролю и заказчику'}
+                                      onClick={() => setReturningKey(returning ? null : key)}
+                                    >
+                                      Вернуть на доработку
+                                    </button>
+                                  </div>
+                                  {!signAllowed && (
+                                    <small className="muted-copy">
+                                      Подпись стороны «{party.shortLabel}» недоступна для роли «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}».
+                                    </small>
+                                  )}
+                                </>
                               )}
                               {returning && (
                                 <div className="signing-return-box">
@@ -611,7 +742,7 @@ export function SigningPanel({
                                     <button
                                       type="button"
                                       className="primary-button compact-button"
-                                      disabled={busy}
+                                      disabled={busy || !canReturn}
                                       onClick={() => handleReturn(view, party)}
                                     >
                                       Подтвердить возврат

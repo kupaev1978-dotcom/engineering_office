@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Camera, CheckCircle2, ClipboardList, Compass, Download, Edit3, FileCheck2, FilePlus2, FileText, Flame, FolderArchive, HardHat, Import, LayoutGrid, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, ClipboardList, Cloud, Compass, Download, Edit3, FileCheck2, FilePlus2, FileText, Flame, FolderArchive, HardHat, Import, LayoutGrid, Lock, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -81,8 +81,18 @@ import { IdKitPanel } from './IdKitPanel';
 import { SigningPanel } from './SigningPanel';
 import { DocTemplatesPanel } from './DocTemplatesPanel';
 import { IdExchangePanel } from './IdExchangePanel';
+import { TeamSyncPanel } from './TeamSyncPanel';
+import {
+  DOCUMENT_AREA_LABELS,
+  TEAM_ROLE_LABELS,
+  getDocumentAccess,
+  resolveCurrentMember,
+  type DocumentArea,
+  type TeamMember,
+} from '../../core/pto/teamAccess';
+import { TEAM_CHANGED_EVENT, loadProjectTeam } from '../../infrastructure/sync/teamStorage';
 
-type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
+type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
@@ -90,6 +100,7 @@ const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeo
   signing: { title: 'Подписание и согласование', hint: 'Маршрут подписания актов: ответственные и сроки, напоминания о просрочке, журнал действий, электронная подпись и QR-подтверждение', Icon: Edit3 },
   'doc-templates': { title: 'Шаблоны документов', hint: 'Шаблоны актов, протоколов и отчётов под требования заказчика: реквизиты, формулировки, состав полей', Icon: FileText },
   'id-exchange': { title: 'Обмен и интеграция ИД', hint: 'Выгрузка и загрузка комплекта ИД в XML, PDF/A и ЭЦП/ЭДО, импорт схем DWG/DXF и API для внешних систем', Icon: Send },
+  'team-sync': { title: 'Синхронизация и роли команды', hint: 'Облачная синхронизация данных между устройствами и роли участников: инженер ПТО, прораб, стройконтроль, заказчик', Icon: Cloud },
   'shift-report': { title: 'Отчёт за смену', hint: 'Сводка за день: выполненные работы, приёмки КС-6а, заливки и прогрев, замечания, протоколы, геодезия, извещения, журналы сварки и монтажа · Word/PDF', Icon: FileCheck2 },
   install: { title: 'Журнал монтажных работ', hint: 'Монтаж сборных ЖБ и стальных конструкций: строповка, временное закрепление, отметки и допуски СП 70, геодезический контроль', Icon: HardHat },
   tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
@@ -109,6 +120,34 @@ const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeo
   batches: { title: 'Входной контроль', hint: 'Партии материалов, паспорта и сертификаты', Icon: PackageCheck },
   welding: { title: 'Журнал сварки', hint: 'Сварные соединения, ВИК/УЗК и исполнители', Icon: Flame },
   geodetic: { title: 'Геодезия СП 70', hint: 'Исполнительная схема отклонений и допуски', Icon: Compass },
+};
+
+/** Соответствие экранов раздела областям доступа ролей команды ПТО. */
+const DOC_TAB_AREA: Record<DocTab, DocumentArea> = {
+  'id-kit': 'idKit',
+  signing: 'signing',
+  'doc-templates': 'templates',
+  'id-exchange': 'exchange',
+  'team-sync': 'team',
+  'shift-report': 'journals',
+  install: 'journals',
+  tests: 'tests',
+  notices: 'journals',
+  passport: 'readiness',
+  ppr: 'ppr',
+  readiness: 'readiness',
+  acts: 'acts',
+  blanks: 'acts',
+  'ttk-kokk': 'kokk',
+  vor: 'vor',
+  'm29-warehouse': 'warehouse',
+  'gost-2026': 'idKit',
+  'ks-gantt': 'vor',
+  journal: 'journals',
+  curing: 'journals',
+  batches: 'journals',
+  welding: 'journals',
+  geodetic: 'journals',
 };
 
 
@@ -171,6 +210,26 @@ export function DocumentsWorkspace({
   const [participantsTpl, setParticipantsTpl] = useState<ProjectParticipantsTemplate | null>(null);
   const [prefillAosr, setPrefillAosr] = useState<SmartAosrDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [teamMember, setTeamMember] = useState<TeamMember | null>(null);
+
+  useEffect(() => {
+    const refreshMember = () => {
+      if (!projectId) {
+        setTeamMember(null);
+        return;
+      }
+      const team = loadProjectTeam(projectId);
+      setTeamMember(team ? resolveCurrentMember(team, team.currentMemberId) : null);
+    };
+    refreshMember();
+    window.addEventListener(TEAM_CHANGED_EVENT, refreshMember);
+    return () => window.removeEventListener(TEAM_CHANGED_EVENT, refreshMember);
+  }, [projectId, tab]);
+
+  const activeRole = teamMember?.role ?? null;
+  const tabAccess = tab ? getDocumentAccess(activeRole, DOC_TAB_AREA[tab]) : 'edit';
+  const accessBlocked = Boolean(activeRole && tab && tabAccess === 'none');
+  const accessReadOnly = Boolean(activeRole && tab && tabAccess === 'read');
 
   // Batch passport PDF/photo upload ref
   const batchFileRef = useRef<HTMLInputElement>(null);
@@ -757,6 +816,18 @@ export function DocumentsWorkspace({
           </div>
         </label>
       </div>
+      <div className="team-strip">
+        {teamMember ? (
+          <>
+            <span>Вы на этом устройстве: <b>{teamMember.name}</b> · {TEAM_ROLE_LABELS[teamMember.role]}</span>
+            <button type="button" className="text-button" onClick={() => setTab('team-sync')}>Роли и доступ</button>
+          </>
+        ) : (
+          <button type="button" className="text-button" onClick={() => setTab('team-sync')}>
+            Настроить роли команды и облачную синхронизацию →
+          </button>
+        )}
+      </div>
     </section>
   );
 
@@ -765,6 +836,7 @@ export function DocumentsWorkspace({
     { id: 'signing', title: 'Подписание и согласование', detail: 'Сроки и ответственные · напоминания · журнал · ЭП и QR', Icon: Edit3 },
     { id: 'doc-templates', title: 'Шаблоны документов', detail: 'Под заказчика · реквизиты, формулировки, состав полей', Icon: FileText },
     { id: 'id-exchange', title: 'Обмен и интеграция ИД', detail: 'XML, PDF/A, ЭЦП/ЭДО · DWG/DXF · API', Icon: Send },
+    { id: 'team-sync', title: 'Синхронизация и роли', detail: 'Облако между устройствами · роли ПТО · доступ и подписание', Icon: Cloud },
     { id: 'shift-report', title: 'Отчёт за смену', detail: 'Сводка за день · Word/PDF · сохранение в документы', Icon: FileCheck2 },
     { id: 'install', title: 'Журнал монтажных работ', detail: 'ЖБ и стальные конструкции · строповка · допуски СП 70 · геодезия', Icon: HardHat },
     { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
@@ -809,15 +881,31 @@ export function DocumentsWorkspace({
         <>
           {projectStrip}
           <div className="quick-grid">
-            {docCards.map(card => (
-              <button key={card.id} type="button" className="quick-action" onClick={() => setTab(card.id)}>
-                <span className="quick-icon"><card.Icon size={19} /></span>
-                <span>
-                  <b>{card.title}</b>
-                  <small>{card.detail}</small>
-                </span>
-              </button>
-            ))}
+            {docCards.map(card => {
+              const cardAccess = getDocumentAccess(activeRole, DOC_TAB_AREA[card.id]);
+              const locked = Boolean(activeRole && cardAccess === 'none');
+              const readOnly = Boolean(activeRole && cardAccess === 'read');
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  className={`quick-action ${locked ? 'quick-action-locked' : ''}`}
+                  onClick={() => {
+                    if (locked) {
+                      onNotify(`Раздел «${card.title}» недоступен для роли «${activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}».`);
+                      return;
+                    }
+                    setTab(card.id);
+                  }}
+                >
+                  <span className="quick-icon"><card.Icon size={19} /></span>
+                  <span>
+                    <b>{card.title}{locked ? ' · нет доступа' : readOnly ? ' · просмотр' : ''}</b>
+                    <small>{card.detail}</small>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </>
       )}
@@ -870,6 +958,13 @@ export function DocumentsWorkspace({
               projectId=""
               projectName="Проект не выбран"
               elements={[]}
+              onNotify={onNotify}
+            />
+          )}
+          {tab === 'team-sync' && (
+            <TeamSyncPanel
+              projectId=""
+              projectName="Проект не выбран"
               onNotify={onNotify}
             />
           )}
@@ -965,6 +1060,31 @@ export function DocumentsWorkspace({
         <>
           {screenMeta && projectStrip}
 
+          {accessBlocked ? (
+            <section className="surface-card settings-section access-denied-card">
+              <div className="card-title">
+                <div>
+                  <span className="kicker">ДОСТУП ОГРАНИЧЕН РОЛЬЮ</span>
+                  <h3>Раздел недоступен для роли «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}»</h3>
+                </div>
+                <Lock size={18} />
+              </div>
+              <p className="muted-copy">
+                Роль «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}» не имеет доступа к разделу «{tab ? DOCUMENT_AREA_LABELS[DOC_TAB_AREA[tab]] : ''}».
+                Откройте «Синхронизация и роли команды», чтобы изменить роль или состав команды.
+              </p>
+              <div className="section-actions" style={{ marginTop: 10 }}>
+                <button type="button" className="secondary-button" onClick={() => setTab('team-sync')}>Роли и синхронизация</button>
+              </div>
+            </section>
+          ) : (
+            <>
+              {accessReadOnly && tab !== 'signing' && tab !== 'team-sync' && (
+                <div className="info-banner" style={{ marginBottom: 12 }}>
+                  <b>Режим просмотра.</b> Роль «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}» просматривает раздел без права изменения документов.
+                </div>
+              )}
+
           {tab === 'id-kit' && (
             <IdKitPanel
               projectId={projectId}
@@ -999,6 +1119,16 @@ export function DocumentsWorkspace({
               project={projects.find(p => p.id === projectId)}
               projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
               elements={projectElements}
+              onNotify={onNotify}
+              onChanged={refresh}
+            />
+          )}
+
+          {tab === 'team-sync' && (
+            <TeamSyncPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              projectCode={projects.find(p => p.id === projectId)?.code ?? ''}
               onNotify={onNotify}
               onChanged={refresh}
             />
@@ -1715,6 +1845,8 @@ export function DocumentsWorkspace({
                   </div>
                 )}
               </section>
+            </>
+          )}
             </>
           )}
         </>
