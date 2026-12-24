@@ -1,4 +1,4 @@
-import { getActTemplateMeta, type ExecutiveActRecord, type ProjectParticipantsTemplate } from './acts';
+import { getActTemplateMeta, getActSignatureSummary, type ExecutiveActRecord, type ProjectParticipantsTemplate } from './acts';
 import { evaluateConcreteMaturity, type ConcretePourLog } from './concreteMaturity';
 import { evaluateGeodeticPoint, type GeodeticMeasurement } from './geodeticSurvey';
 import type { FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from './model';
@@ -129,13 +129,14 @@ export function buildIdCompletenessReport(args: {
 
   for (const act of args.acts) {
     const meta = getActTemplateMeta(act.templateId);
+    const signatureSummary = getActSignatureSummary(act);
     entries.push({
       key: `act:${act.id}`,
       index: idx++,
       category: 'Акт ИД',
       numberAndDate: `№ ${act.actNumber} от ${act.actDate}`,
       title: `${meta.shortName}: ${act.workDescription}`,
-      statusLabel: act.status === 'signed' ? 'Подписан' : 'Черновик',
+      statusLabel: signatureSummary.allSigned ? 'Подписано всеми сторонами' : `Ждут подписи: ${signatureSummary.missingRoles.length}`,
     });
   }
 
@@ -188,10 +189,15 @@ export function buildIdCompletenessReport(args: {
   }
 
   const missingChecklist: string[] = [];
-  const draftActs = args.acts.filter(a => a.status !== 'signed');
-  if (draftActs.length > 0) {
-    missingChecklist.push(`Не подписаны акты (${draftActs.length} шт.): ${draftActs.map(a => `№${a.actNumber}`).join(', ')}.`);
+  const unsignedActs = args.acts
+    .map(act => ({ act, summary: getActSignatureSummary(act) }))
+    .filter(item => !item.summary.allSigned);
+  if (unsignedActs.length > 0) {
+    missingChecklist.push(
+      `Не подписаны акты всеми сторонами (${unsignedActs.length} шт.): ${unsignedActs.map(({ act, summary }) => `№${act.actNumber} — ${summary.missingLabel}`).join('; ')}.`,
+    );
   }
+  const actsSignedByAll = args.acts.filter(act => getActSignatureSummary(act).allSigned).length;
 
   const actElementIds = new Set(args.acts.map(a => a.elementId).filter(Boolean));
   const acceptedWorkWithoutAct = args.workItems.filter(w => w.completedQuantity > 0 && w.elementId && !actElementIds.has(w.elementId));
@@ -232,8 +238,8 @@ export function buildIdCompletenessReport(args: {
   return {
     entries,
     missingChecklist,
-    signedActsCount: args.acts.filter(a => a.status === 'signed').length,
-    draftActsCount: draftActs.length,
+    signedActsCount: actsSignedByAll,
+    draftActsCount: args.acts.length - actsSignedByAll,
     batchCertsCount: args.attachments.filter(a => a.ownerKind === 'batch').length,
     completenessPercent,
   };

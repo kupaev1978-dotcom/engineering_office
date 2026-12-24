@@ -1,4 +1,11 @@
-import { getActTemplateMeta, type ExecutiveActRecord } from './acts';
+import {
+  ACT_SIGNATORY_ROLE_LABELS,
+  ACT_SIGNATORY_ROLES,
+  getActSignatureSummary,
+  getActTemplateMeta,
+  isActPartySigned,
+  type ExecutiveActRecord,
+} from './acts';
 import type { FieldAttachment } from './model';
 import { evaluateGeodeticPoint, type GeodeticMeasurement } from './geodeticSurvey';
 import { BATCH_STATUS_LABELS, type MaterialBatchRecord } from './workLogs';
@@ -56,6 +63,7 @@ function workTermLabel(templateId: ExecutiveActRecord['templateId']): {
 export function buildActDocx(act: ExecutiveActRecord, photos: readonly FieldAttachment[] = []): Blob {
   const meta = getActTemplateMeta(act.templateId);
   const terms = workTermLabel(act.templateId);
+  const signatureSummary = getActSignatureSummary(act);
 
   const blocks: DocxBlock[] = [
     { kind: 'paragraph', text: meta.appendixLabel, align: 'right', small: true },
@@ -94,21 +102,43 @@ export function buildActDocx(act: ExecutiveActRecord, photos: readonly FieldAtta
 
     {
       kind: 'paragraph',
-      text: `Акт составлен в ${act.copiesCount} экземплярах. Статус записи в системе: ${act.status === 'signed' ? 'Подписан / оформлен' : 'Черновик (на оформлении)'}.`,
+      text: `Акт составлен в ${act.copiesCount} экземплярах. Статус подписания: ${signatureSummary.allSigned ? 'подписано всеми сторонами' : `не подписано сторон — ${signatureSummary.missingRoles.length}`}.`,
       small: true,
       italic: true,
+    },
+
+    { kind: 'heading', text: 'Контроль подписания акта сторонами', level: 2 },
+    {
+      kind: 'table',
+      headers: ['Сторона', 'Подпись', 'Дата подписания', 'Оригинал получен', 'Должность, Ф.И.О.'],
+      colWidthsPct: [28, 15, 17, 14, 26],
+      rows: ACT_SIGNATORY_ROLES.map(role => {
+        const signature = signatureSummary.signatures[role];
+        const signed = isActPartySigned(signature);
+        return [
+          ACT_SIGNATORY_ROLE_LABELS[role],
+          signed ? 'Подписано' : 'Не подписано',
+          signature.signedDate ? formatRuDate(signature.signedDate) : '—',
+          signed ? (signature.originalReceived ? 'Да' : 'Нет') : '—',
+          signature.signer || '—',
+        ];
+      }),
     },
 
     { kind: 'heading', text: 'Подписи представителей сторон', level: 2 },
     {
       kind: 'signatures',
-      items: [
-        { role: 'Представитель застройщика (технического заказчика)', signer: act.repDeveloper, basis: act.repDeveloperBasis },
-        { role: 'Представитель лица, осуществляющего строительство', signer: act.repContractor, basis: act.repContractorBasis },
-        { role: 'Представитель строительного контроля подрядчика', signer: act.repContractorQuality, basis: act.repContractorQualityBasis },
-        { role: 'Представитель лица, выполнившего работы', signer: act.repSubcontractor || act.repContractor, basis: act.repSubcontractorBasis },
-        { role: 'Представитель проектной организации', signer: act.repDesigner, basis: act.repDesignerBasis },
-      ],
+      items: ACT_SIGNATORY_ROLES.map(role => {
+        const signature = signatureSummary.signatures[role];
+        const signed = isActPartySigned(signature);
+        return {
+          role: `${ACT_SIGNATORY_ROLE_LABELS[role]}${signed
+            ? ` — подписано ${formatRuDate(signature.signedDate ?? '')}, оригинал ${signature.originalReceived ? 'получен' : 'не получен'}`
+            : ' — не подписано'}`,
+          signer: signature.signer || '—',
+          basis: signature.basis || '—',
+        };
+      }),
     },
   ];
 
@@ -142,6 +172,7 @@ export function buildActXlsx(
 ): Blob {
   const meta = getActTemplateMeta(act.templateId);
   const terms = workTermLabel(act.templateId);
+  const signatureSummary = getActSignatureSummary(act);
 
   const mainRows: Array<Array<string | number | { value: string | number; style?: 'banner' | 'header' | 'text' | 'number' | 'pass' | 'warn' }>> = [
     [{ value: `${meta.fullTitle} № ${act.actNumber}`, style: 'banner' }, { value: '', style: 'banner' }, { value: '', style: 'banner' }],
@@ -158,9 +189,19 @@ export function buildActXlsx(
     ['3. Применённые материалы и сертификаты', act.materialsAndCerts || '—', 'Паспорта / ГОСТ'],
     ['4. Испытания, схемы, замеры', act.testingAndSurveys || '—', 'Протоколы / схемы'],
     [terms.itemLabel5, `${act.startDate || '—'} — ${act.endDate || '—'}`, `${act.copiesCount} экз.`],
-    ['5а. Соответствие нормам (СП / ТР)', act.normComplianceRef || meta.defaultNormRef, { value: act.status === 'signed' ? 'Подписан' : 'Черновик', style: act.status === 'signed' ? 'pass' : 'warn' }],
+    ['5а. Соответствие нормам (СП / ТР)', act.normComplianceRef || meta.defaultNormRef, { value: signatureSummary.allSigned ? 'Подписано всеми сторонами' : 'Ждут подписи', style: signatureSummary.allSigned ? 'pass' : 'warn' }],
     [terms.nextPrompt, act.nextWorkAllowed || 'Разрешается', 'Разрешение'],
     ['7. Приложения и доп. сведения', act.attachmentsNote || '—', `Фото: ${act.attachmentIds.length}`],
+    ['Статус подписания сторон', signatureSummary.allSigned ? 'Подписано всеми сторонами' : `Ждут подписи: ${signatureSummary.missingRoles.length}`, signatureSummary.missingLabel || 'Все стороны подписали'],
+    ...ACT_SIGNATORY_ROLES.map(role => {
+      const signature = signatureSummary.signatures[role];
+      const signed = isActPartySigned(signature);
+      return [
+        `Подпись: ${ACT_SIGNATORY_ROLE_LABELS[role]}`,
+        signed ? `Подписано ${signature.signedDate ? formatRuDate(signature.signedDate) : ''}` : 'Не подписано',
+        `${signature.signer || '—'}${signed ? (signature.originalReceived ? ' · оригинал получен' : ' · оригинал не получен') : ''}`,
+      ];
+    }),
   ];
 
   const sheets = [
@@ -234,10 +275,24 @@ function esc(v: string): string {
 export function buildActHtmlForPrint(act: ExecutiveActRecord, photos: readonly FieldAttachment[] = []): string {
   const meta = getActTemplateMeta(act.templateId);
   const terms = workTermLabel(act.templateId);
+  const signatureSummary = getActSignatureSummary(act);
   const photoHtml = photos
     .filter(p => p.mimeType.startsWith('image/'))
     .map(p => `<div style="display:inline-block;margin:6px;text-align:center"><img src="data:${esc(p.mimeType)};base64,${p.dataBase64}" style="max-width:210px;max-height:150px;border:1px solid #888"/><div style="font-size:8pt">${esc(p.fileName)}</div></div>`)
     .join('');
+  const signatureRows = ACT_SIGNATORY_ROLES.map(role => {
+    const signature = signatureSummary.signatures[role];
+    const signed = isActPartySigned(signature);
+    return `<tr><td style="border:1px solid #444;padding:2px 4px">${esc(ACT_SIGNATORY_ROLE_LABELS[role])}</td><td style="border:1px solid #444;padding:2px 4px">${signed ? 'Подписано' : 'Не подписано'}</td><td style="border:1px solid #444;padding:2px 4px">${signature.signedDate ? esc(formatRuDate(signature.signedDate)) : '—'}</td><td style="border:1px solid #444;padding:2px 4px">${signed ? (signature.originalReceived ? 'Да' : 'Нет') : '—'}</td><td style="border:1px solid #444;padding:2px 4px">${esc(signature.signer || '—')}</td></tr>`;
+  }).join('');
+  const signatureBoxes = ACT_SIGNATORY_ROLES.map(role => {
+    const signature = signatureSummary.signatures[role];
+    const signed = isActPartySigned(signature);
+    return `<div class="sig"><b style="display:block">${esc(ACT_SIGNATORY_ROLE_LABELS[role])}</b>${esc(signature.signer || '________________')}<br>${signed ? `Подписано ${esc(formatRuDate(signature.signedDate || ''))} · оригинал ${signature.originalReceived ? 'получен' : 'не получен'}` : 'Не подписано'}</div>`;
+  }).join('');
+  const signatureControlHtml = `<div class="sig-control"><div class="lbl">Контроль подписания сторон: ${signatureSummary.allSigned ? 'подписано всеми сторонами' : `не подписано сторон — ${signatureSummary.missingRoles.length}`}${signatureSummary.missingLabel ? ` · ${esc(signatureSummary.missingLabel)}` : ''}</div>`
+    + `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:8.5pt"><thead><tr><th style="border:1px solid #444;padding:2px 4px;text-align:left">Сторона</th><th style="border:1px solid #444;padding:2px 4px;text-align:left">Подпись</th><th style="border:1px solid #444;padding:2px 4px;text-align:left">Дата</th><th style="border:1px solid #444;padding:2px 4px;text-align:left">Оригинал</th><th style="border:1px solid #444;padding:2px 4px;text-align:left">Подписант</th></tr></thead><tbody>${signatureRows}</tbody></table>`
+    + `<div class="sigs">${signatureBoxes}</div></div>`;
 
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(meta.shortName)} № ${esc(act.actNumber)}</title><style>@page{size:A4;margin:14mm}body{font-family:"Times New Roman",serif;font-size:10.5pt;line-height:1.35;color:#111}.app{text-align:right;font-size:9pt;color:#444}h1{font-size:12.5pt;text-align:center;margin:4px 0 2px}h2{font-size:10pt;text-align:center;margin:0 0 10px;font-weight:normal;color:#333}.lbl{font-size:8.5pt;color:#444;margin-top:6px}.line{border-bottom:1px solid #000;min-height:17px;padding:1px 3px}.sigs{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}.sig{border-top:1px solid #000;padding-top:3px;font-size:8.5pt;margin-top:26px}</style></head><body><div class="app">${esc(meta.appendixLabel)}</div><h1>${esc(meta.fullTitle)} № ${esc(act.actNumber)}</h1><h2>${esc(meta.normativeTitle)} · Дата: ${esc(formatRuDate(act.actDate))}</h2><div class="lbl">Объект капитального строительства</div><div class="line">${esc(act.objectName || '—')}</div><div class="lbl">Застройщик / технический заказчик</div><div class="line">${esc(act.developerOrg || '—')} · Представитель: ${esc(act.repDeveloper || '—')} (${esc(act.repDeveloperBasis || '—')})</div><div class="lbl">Лицо, осуществляющее строительство (генподрядчик)</div><div class="line">${esc(act.contractorOrg || '—')} · Представитель: ${esc(act.repContractor || '—')} (${esc(act.repContractorBasis || '—')})</div><div class="lbl">Стройконтроль лица, осуществляющего строительство</div><div class="line">${esc(act.repContractorQuality || '—')} (${esc(act.repContractorQualityBasis || '—')})</div><div class="lbl">Лицо, осуществляющее подготовку проектной документации</div><div class="line">${esc(act.designerOrg || '—')} · ${esc(act.repDesigner || '—')}</div><div class="lbl">Лицо, выполнившее работы</div><div class="line">${esc(act.subcontractorOrg || 'Силами генподрядчика')} · ${esc(act.repSubcontractor || '—')}</div><div class="lbl">${esc(terms.subjectPrompt)}</div><div class="line"><b>${esc(act.workDescription)}</b>${act.locationAxis ? ` · Место: ${esc(act.locationAxis)}` : ''}</div><div class="lbl">2. Проектная документация</div><div class="line">${esc(act.projectDocsRef || '—')}</div><div class="lbl">3. Применённые материалы, паспорта и сертификаты</div><div class="line">${esc(act.materialsAndCerts || '—')}</div><div class="lbl">4. Исполнительные схемы, испытания и замеры</div><div class="line">${esc(act.testingAndSurveys || '—')}</div><div class="lbl">${esc(terms.itemLabel5)}</div><div class="line">с ${esc(formatRuDate(act.startDate))} по ${esc(formatRuDate(act.endDate))}</div><div class="lbl">5а. Соответствие требованиям ТР, СП и проектной документации</div><div class="line">${esc(act.normComplianceRef || meta.defaultNormRef)}</div><div class="lbl">${esc(terms.nextPrompt)}</div><div class="line">${esc(act.nextWorkAllowed || 'Разрешается')}</div><div class="lbl">7. Приложения и число экземпляров (${act.copiesCount} экз.)</div><div class="line">${esc(act.attachmentsNote || '—')}</div>${photoHtml ? `<div style="margin-top:10px"><div class="lbl">Фотофиксация</div>${photoHtml}</div>` : ''}<div class="sigs"><div class="sig">Застройщик / техн. заказчик: ${esc(act.repDeveloper || '')}</div><div class="sig">Лицо, осуществляющее строительство: ${esc(act.repContractor || '')}</div><div class="sig">Стройконтроль подрядчика: ${esc(act.repContractorQuality || '')}</div><div class="sig">Лицо, выполнившее работы: ${esc(act.repSubcontractor || act.repContractor || '')}</div></div><script>window.onload=()=>window.print()<\/script></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(meta.shortName)} № ${esc(act.actNumber)}</title><style>@page{size:A4;margin:14mm}body{font-family:"Times New Roman",serif;font-size:10.5pt;line-height:1.35;color:#111}.app{text-align:right;font-size:9pt;color:#444}h1{font-size:12.5pt;text-align:center;margin:4px 0 2px}h2{font-size:10pt;text-align:center;margin:0 0 10px;font-weight:normal;color:#333}.lbl{font-size:8.5pt;color:#444;margin-top:6px}.line{border-bottom:1px solid #000;min-height:17px;padding:1px 3px}.sigs{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}.sig{border-top:1px solid #000;padding-top:3px;font-size:8.5pt;margin-top:26px}</style></head><body><div class="app">${esc(meta.appendixLabel)}</div><h1>${esc(meta.fullTitle)} № ${esc(act.actNumber)}</h1><h2>${esc(meta.normativeTitle)} · Дата: ${esc(formatRuDate(act.actDate))}</h2><div class="lbl">Объект капитального строительства</div><div class="line">${esc(act.objectName || '—')}</div><div class="lbl">Застройщик / технический заказчик</div><div class="line">${esc(act.developerOrg || '—')} · Представитель: ${esc(act.repDeveloper || '—')} (${esc(act.repDeveloperBasis || '—')})</div><div class="lbl">Лицо, осуществляющее строительство (генподрядчик)</div><div class="line">${esc(act.contractorOrg || '—')} · Представитель: ${esc(act.repContractor || '—')} (${esc(act.repContractorBasis || '—')})</div><div class="lbl">Стройконтроль лица, осуществляющего строительство</div><div class="line">${esc(act.repContractorQuality || '—')} (${esc(act.repContractorQualityBasis || '—')})</div><div class="lbl">Лицо, осуществляющее подготовку проектной документации</div><div class="line">${esc(act.designerOrg || '—')} · ${esc(act.repDesigner || '—')}</div><div class="lbl">Лицо, выполнившее работы</div><div class="line">${esc(act.subcontractorOrg || 'Силами генподрядчика')} · ${esc(act.repSubcontractor || '—')}</div><div class="lbl">${esc(terms.subjectPrompt)}</div><div class="line"><b>${esc(act.workDescription)}</b>${act.locationAxis ? ` · Место: ${esc(act.locationAxis)}` : ''}</div><div class="lbl">2. Проектная документация</div><div class="line">${esc(act.projectDocsRef || '—')}</div><div class="lbl">3. Применённые материалы, паспорта и сертификаты</div><div class="line">${esc(act.materialsAndCerts || '—')}</div><div class="lbl">4. Исполнительные схемы, испытания и замеры</div><div class="line">${esc(act.testingAndSurveys || '—')}</div><div class="lbl">${esc(terms.itemLabel5)}</div><div class="line">с ${esc(formatRuDate(act.startDate))} по ${esc(formatRuDate(act.endDate))}</div><div class="lbl">5а. Соответствие требованиям ТР, СП и проектной документации</div><div class="line">${esc(act.normComplianceRef || meta.defaultNormRef)}</div><div class="lbl">${esc(terms.nextPrompt)}</div><div class="line">${esc(act.nextWorkAllowed || 'Разрешается')}</div><div class="lbl">7. Приложения и число экземпляров (${act.copiesCount} экз.)</div><div class="line">${esc(act.attachmentsNote || '—')}</div>${photoHtml ? `<div style="margin-top:10px"><div class="lbl">Фотофиксация</div>${photoHtml}</div>` : ''}${signatureControlHtml}<script>window.onload=()=>window.print()<\/script></body></html>`;
 }

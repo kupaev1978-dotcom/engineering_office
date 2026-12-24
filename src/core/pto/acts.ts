@@ -124,6 +124,43 @@ export interface ProjectParticipantsTemplate {
   revision: number;
 }
 
+/** Стороны, подписывающие исполнительный акт. */
+export type ActSignatoryRole = 'developer' | 'contractor' | 'contractorQuality' | 'designer' | 'subcontractor';
+
+export const ACT_SIGNATORY_ROLES: readonly ActSignatoryRole[] = [
+  'developer',
+  'contractor',
+  'contractorQuality',
+  'designer',
+  'subcontractor',
+];
+
+export const ACT_SIGNATORY_ROLE_LABELS: Record<ActSignatoryRole, string> = {
+  developer: 'Застройщик / технический заказчик',
+  contractor: 'Лицо, осуществляющее строительство (генподрядчик)',
+  contractorQuality: 'Стройконтроль подрядчика',
+  designer: 'Проектная организация (авторский надзор)',
+  subcontractor: 'Лицо, выполнившее работы (субподрядчик)',
+};
+
+export const ACT_SIGNATORY_ROLE_SHORT_LABELS: Record<ActSignatoryRole, string> = {
+  developer: 'застройщик',
+  contractor: 'генподрядчик',
+  contractorQuality: 'стройконтроль подрядчика',
+  designer: 'проектировщик',
+  subcontractor: 'субподрядчик',
+};
+
+export interface ActPartySignature {
+  signed: boolean;
+  signedDate: string | null;
+  originalReceived: boolean;
+  signer: string;
+  basis: string;
+}
+
+export type ActPartySignatures = Record<ActSignatoryRole, ActPartySignature>;
+
 export interface ExecutiveActRecord {
   id: string;
   projectId: string;
@@ -159,6 +196,8 @@ export interface ExecutiveActRecord {
   repSubcontractorBasis: string;
   attachmentIds: string[];
   status: 'draft' | 'signed';
+  /** Отметки подписания сторон; у старых актов может отсутствовать. */
+  signatures?: Partial<ActPartySignatures>;
   createdAt: string;
   updatedAt: string;
   revision: number;
@@ -174,7 +213,107 @@ export function validateExecutiveAct(act: ExecutiveActRecord): { valid: boolean;
     errors.push('Число экземпляров должно быть от 1 до 20.');
   }
   if (!Number.isInteger(act.revision) || act.revision < 1) errors.push('Некорректная ревизия акта.');
+  if (act.signatures) {
+    for (const role of ACT_SIGNATORY_ROLES) {
+      const signature = act.signatures[role];
+      if (signature && signature.signed && (!signature.signedDate || Number.isNaN(Date.parse(signature.signedDate)))) {
+        errors.push('Укажите дату подписания акта каждой подписавшей стороной.');
+        break;
+      }
+    }
+  }
   return { valid: errors.length === 0, errors };
+}
+
+export type ActPartyDetails = Pick<
+  ExecutiveActRecord,
+  | 'repDeveloper' | 'repDeveloperBasis'
+  | 'repContractor' | 'repContractorBasis'
+  | 'repContractorQuality' | 'repContractorQualityBasis'
+  | 'repDesigner' | 'repDesignerBasis'
+  | 'repSubcontractor' | 'repSubcontractorBasis'
+>;
+
+function actPartyDefaults(source: ActPartyDetails): Record<ActSignatoryRole, { signer: string; basis: string }> {
+  return {
+    developer: { signer: (source.repDeveloper || '').trim(), basis: (source.repDeveloperBasis || '').trim() },
+    contractor: { signer: (source.repContractor || '').trim(), basis: (source.repContractorBasis || '').trim() },
+    contractorQuality: { signer: (source.repContractorQuality || '').trim(), basis: (source.repContractorQualityBasis || '').trim() },
+    designer: { signer: (source.repDesigner || '').trim(), basis: (source.repDesignerBasis || '').trim() },
+    subcontractor: {
+      signer: (source.repSubcontractor || source.repContractor || '').trim(),
+      basis: (source.repSubcontractorBasis || source.repContractorBasis || '').trim(),
+    },
+  };
+}
+
+/** Заполняет блок подписей сторон из реквизитов участников (шаблона проекта или акта). */
+export function ensureActSignatures(source: ActPartyDetails, stored?: Partial<ActPartySignatures>): ActPartySignatures {
+  const defaults = actPartyDefaults(source);
+  const out = {} as ActPartySignatures;
+  for (const role of ACT_SIGNATORY_ROLES) {
+    const saved = stored?.[role];
+    out[role] = {
+      signed: Boolean(saved?.signed),
+      signedDate: saved?.signedDate?.trim() || null,
+      originalReceived: Boolean(saved?.originalReceived),
+      signer: saved?.signer?.trim() || defaults[role].signer,
+      basis: saved?.basis?.trim() || defaults[role].basis,
+    };
+  }
+  return out;
+}
+
+/** Подписи акта с миграцией старых записей: акт со статусом signed считается подписанным всеми сторонами. */
+export function resolveActSignatures(act: ExecutiveActRecord): ActPartySignatures {
+  if (!act.signatures && act.status === 'signed') {
+    const base = ensureActSignatures(act);
+    for (const role of ACT_SIGNATORY_ROLES) {
+      base[role] = { ...base[role], signed: true, signedDate: act.actDate?.trim() || null };
+    }
+    return base;
+  }
+  return ensureActSignatures(act, act.signatures);
+}
+
+export function isActPartySigned(signature: Pick<ActPartySignature, 'signed' | 'signedDate'> | null | undefined): boolean {
+  return Boolean(signature?.signed && signature.signedDate && signature.signedDate.trim());
+}
+
+export interface ActSignatureSummary {
+  signatures: ActPartySignatures;
+  signedCount: number;
+  totalCount: number;
+  missingRoles: ActSignatoryRole[];
+  allSigned: boolean;
+  originalsReceivedCount: number;
+  allOriginalsReceived: boolean;
+  statusLabel: string;
+  missingLabel: string;
+}
+
+export function summarizeActSignatures(signatures: ActPartySignatures): ActSignatureSummary {
+  const missingRoles = ACT_SIGNATORY_ROLES.filter(role => !isActPartySigned(signatures[role]));
+  const signedCount = ACT_SIGNATORY_ROLES.length - missingRoles.length;
+  const originalsReceivedCount = ACT_SIGNATORY_ROLES.filter(role => signatures[role].signed && signatures[role].originalReceived).length;
+  const allSigned = missingRoles.length === 0;
+  return {
+    signatures,
+    signedCount,
+    totalCount: ACT_SIGNATORY_ROLES.length,
+    missingRoles,
+    allSigned,
+    originalsReceivedCount,
+    allOriginalsReceived: allSigned && originalsReceivedCount === ACT_SIGNATORY_ROLES.length,
+    statusLabel: allSigned ? 'Подписано всеми сторонами' : `Ждут подписи: ${missingRoles.length}`,
+    missingLabel: missingRoles.length === 0
+      ? ''
+      : `Не подписали: ${missingRoles.map(role => ACT_SIGNATORY_ROLE_SHORT_LABELS[role]).join(', ')}`,
+  };
+}
+
+export function getActSignatureSummary(act: ExecutiveActRecord): ActSignatureSummary {
+  return summarizeActSignatures(resolveActSignatures(act));
 }
 
 export function emptyParticipantsTemplate(projectId: string, objectFullName = ''): ProjectParticipantsTemplate {

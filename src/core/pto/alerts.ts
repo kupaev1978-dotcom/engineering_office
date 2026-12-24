@@ -8,7 +8,7 @@ import type { CalculationTask } from '../calculations/model';
 import { findStaleCalculationTasks, findStaleWorkItems } from './operations';
 import type { IdCompletenessReport } from './idPackage';
 import { buildIdTransferView, type IdTransferRecord } from './idTransfer';
-import { getActTemplateMeta, type ExecutiveActRecord } from './acts';
+import { getActSignatureSummary, getActTemplateMeta, type ExecutiveActRecord } from './acts';
 import { resolveLinkedActs, TEST_REPORT_KIND_LABELS, type TestReportRecord } from './testReports';
 import type { ProjectSearchKind } from '../search/projectSearch';
 
@@ -185,7 +185,7 @@ export function buildSiteAlerts(args: {
 
   if (args.acts) {
     for (const act of projectActs) {
-      if (act.status === 'signed') continue;
+      if (getActSignatureSummary(act).allSigned) continue;
       const actDate = act.actDate.trim() || act.updatedAt.slice(0, 10);
       const age = daysBetween(actDate, today);
       if (age === null || age <= 3) continue;

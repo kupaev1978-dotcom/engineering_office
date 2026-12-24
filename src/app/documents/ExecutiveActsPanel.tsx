@@ -9,11 +9,20 @@ import type { ConcretePourLog } from '../../core/pto/concreteMaturity';
 import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
 import type { MaterialBatchRecord } from '../../core/pto/workLogs';
 import {
+  ACT_SIGNATORY_ROLE_LABELS,
+  ACT_SIGNATORY_ROLES,
   ACT_TEMPLATE_CATALOG,
   emptyParticipantsTemplate,
+  ensureActSignatures,
+  getActSignatureSummary,
   getActTemplateMeta,
+  resolveActSignatures,
+  summarizeActSignatures,
   validateExecutiveAct,
   type ActFormTemplateId,
+  type ActPartySignature,
+  type ActPartySignatures,
+  type ActSignatoryRole,
   type ExecutiveActRecord,
   type ProjectParticipantsTemplate,
 } from '../../core/pto/acts';
@@ -74,6 +83,10 @@ export function ExecutiveActsPanel({
   const [tpl, setTpl] = useState<ProjectParticipantsTemplate>(() =>
     emptyParticipantsTemplate(project.id, `${project.code} · ${project.name}`),
   );
+  const [signatures, setSignatures] = useState<ActPartySignatures>(() => ensureActSignatures(
+    emptyParticipantsTemplate(project.id, `${project.code} · ${project.name}`),
+  ));
+  const [signatureFilter, setSignatureFilter] = useState<'all' | 'waiting'>('all');
   const [busy, setBusy] = useState(false);
   const [selectedActIds, setSelectedActIds] = useState<string[]>([]);
 
@@ -123,10 +136,17 @@ export function ExecutiveActsPanel({
     setSelectedActIds(curr => curr.filter(id => sorted.some(a => a.id === id)));
     if (savedTpl) {
       setTpl(savedTpl);
-      if (!editingId) setObjectName(savedTpl.objectFullName || `${project.code} · ${project.name}`);
+      if (!editingId) {
+        setObjectName(savedTpl.objectFullName || `${project.code} · ${project.name}`);
+        setSignatures(ensureActSignatures(savedTpl));
+      }
     } else {
-      setTpl(emptyParticipantsTemplate(project.id, `${project.code} · ${project.name}`));
-      if (!editingId) setObjectName(`${project.code} · ${project.name}`);
+      const freshTpl = emptyParticipantsTemplate(project.id, `${project.code} · ${project.name}`);
+      setTpl(freshTpl);
+      if (!editingId) {
+        setObjectName(`${project.code} · ${project.name}`);
+        setSignatures(ensureActSignatures(freshTpl));
+      }
     }
     if (!editingId) setActNumber(String(sorted.length + 1));
   };
@@ -157,6 +177,19 @@ export function ExecutiveActsPanel({
     () => buildIdCompletenessReport({ acts, workItems, batches, attachments, inspections, geodeticPoints, pourLogs, weldingLogs }),
     [acts, workItems, batches, attachments, inspections, geodeticPoints, pourLogs, weldingLogs],
   );
+  const signatureSummary = useMemo(() => summarizeActSignatures(signatures), [signatures]);
+  const signatureSummaryByAct = useMemo(
+    () => new Map(acts.map(act => [act.id, getActSignatureSummary(act)] as const)),
+    [acts],
+  );
+  const waitingActsCount = acts.filter(act => !signatureSummaryByAct.get(act.id)?.allSigned).length;
+  const visibleActs = signatureFilter === 'waiting'
+    ? acts.filter(act => !signatureSummaryByAct.get(act.id)?.allSigned)
+    : acts;
+  const todayIso = () => new Date().toISOString().slice(0, 10);
+  const updateSignature = (role: ActSignatoryRole, patch: Partial<ActPartySignature>) => {
+    setSignatures(prev => ({ ...prev, [role]: { ...prev[role], ...patch } }));
+  };
 
   const meta = getActTemplateMeta(templateId);
 
@@ -174,6 +207,7 @@ export function ExecutiveActsPanel({
     };
     await ptoRepository.saveParticipantsTemplate(updated);
     setTpl(updated);
+    if (!editingId) setSignatures(ensureActSignatures(updated));
     if (updated.objectFullName.trim()) setObjectName(updated.objectFullName);
     setParticipantsOpen(false);
     onNotify('Реквизиты участников объекта сохранены — будут подставляться автоматически.');
@@ -252,6 +286,7 @@ export function ExecutiveActsPanel({
     setPendingFiles([]);
     setCarriedAttachmentIds([]);
     setStatus('draft');
+    setSignatures(ensureActSignatures(tpl));
     onClearPrefill?.();
   };
 
@@ -278,7 +313,7 @@ export function ExecutiveActsPanel({
       ...createdAtts.map(a => a.id),
     ]));
 
-    const record: ExecutiveActRecord = {
+    const baseRecord: ExecutiveActRecord = {
       id: actId,
       projectId: project.id,
       elementId: elementId || null,
@@ -316,6 +351,13 @@ export function ExecutiveActsPanel({
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       revision: (existing?.revision ?? 0) + 1,
+    };
+    const mergedSignatures = ensureActSignatures(baseRecord, signatures);
+    const mergedSummary = summarizeActSignatures(mergedSignatures);
+    const record: ExecutiveActRecord = {
+      ...baseRecord,
+      signatures: mergedSignatures,
+      status: mergedSummary.allSigned ? 'signed' : status,
     };
 
     const v = validateExecutiveAct(record);
@@ -355,6 +397,7 @@ export function ExecutiveActsPanel({
     setAttachmentsNote(act.attachmentsNote);
     setCopiesCount(String(act.copiesCount));
     setStatus(act.status);
+    setSignatures(resolveActSignatures(act));
     setCarriedAttachmentIds([]);
     setPendingFiles([]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -394,18 +437,47 @@ export function ExecutiveActsPanel({
   const toggleSelectAct = (id: string) =>
     setSelectedActIds(old => (old.includes(id) ? old.filter(x => x !== id) : [...old, id]));
 
+  const toggleSelectAllVisible = () => {
+    const visibleIds = new Set(visibleActs.map(act => act.id));
+    setSelectedActIds(old => {
+      const allSelected = visibleActs.length > 0 && visibleActs.every(act => old.includes(act.id));
+      if (allSelected) return old.filter(id => !visibleIds.has(id));
+      return Array.from(new Set([...old, ...visibleIds]));
+    });
+  };
+
   const batchSignSelected = async () => {
     if (selectedActIds.length === 0) return;
     setBusy(true);
     try {
       const now = stamp();
+      const today = todayIso();
+      let changed = 0;
       for (const act of acts) {
-        if (!selectedActIds.includes(act.id) || act.status === 'signed') continue;
-        await ptoRepository.saveAct({ ...act, status: 'signed', updatedAt: now, revision: act.revision + 1 });
+        if (!selectedActIds.includes(act.id)) continue;
+        const currentSummary = getActSignatureSummary(act);
+        if (act.status === 'signed' && currentSummary.allSigned) continue;
+        const baseSignatures = resolveActSignatures(act);
+        const nextSignatures = { ...baseSignatures } as ActPartySignatures;
+        for (const role of ACT_SIGNATORY_ROLES) {
+          nextSignatures[role] = {
+            ...nextSignatures[role],
+            signed: true,
+            signedDate: nextSignatures[role].signedDate || today,
+          };
+        }
+        await ptoRepository.saveAct({
+          ...act,
+          signatures: nextSignatures,
+          status: 'signed',
+          updatedAt: now,
+          revision: act.revision + 1,
+        });
+        changed += 1;
       }
       await loadActs();
       await onChanged();
-      onNotify(`Пакетно подписано актов: ${selectedActIds.length}.`);
+      onNotify(`Пакетно подписано актов всеми сторонами: ${changed}.`);
     } finally { setBusy(false); }
   };
 
@@ -682,6 +754,61 @@ export function ExecutiveActsPanel({
           <label>Число экземпляров<input inputMode="numeric" value={copiesCount} onChange={e => setCopiesCount(e.target.value)} /></label>
         </div>
 
+        <div className="load-case-detail" style={{ marginTop: 14 }}>
+          <div className="field-inline-head">
+            <div>
+              <span className="kicker">ПОДПИСАНИЕ СТОРОНАМИ</span>
+              <h4>Подписи представителей сторон</h4>
+              <p className="muted-copy">
+                Отметьте «Подписано» и дату; «Оригинал получен» — когда оригинал акта на руках.
+                Должность и Ф.И.О. подставляются из шаблона участников проекта.
+              </p>
+            </div>
+            <span className={`status-pill ${signatureSummary.allSigned ? 'verified' : 'warning'}`}>
+              {signatureSummary.statusLabel}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+            {ACT_SIGNATORY_ROLES.map(role => {
+              const sig = signatures[role];
+              return (
+                <div key={role} className="load-case-detail" style={{ padding: 10, borderRadius: 10 }}>
+                  <b>{ACT_SIGNATORY_ROLE_LABELS[role]}</b>
+                  <div className="form-grid" style={{ marginTop: 8 }}>
+                    <label>Должность, Ф.И.О.
+                      <input value={sig.signer} onChange={e => updateSignature(role, { signer: e.target.value })} placeholder="Должность, Ф.И.О." />
+                    </label>
+                    <label>Приказ / доверенность / НРС
+                      <input value={sig.basis} onChange={e => updateSignature(role, { basis: e.target.value })} />
+                    </label>
+                    <label>Дата подписания
+                      <input type="date" value={sig.signedDate ?? ''} onChange={e => updateSignature(role, { signedDate: e.target.value || null })} />
+                    </label>
+                    <label className="checkbox-inline">
+                      <input
+                        type="checkbox"
+                        checked={sig.signed}
+                        onChange={e => updateSignature(role, e.target.checked ? { signed: true, signedDate: sig.signedDate || todayIso() } : { signed: false, originalReceived: false })}
+                      /> Подписано
+                    </label>
+                    <label className="checkbox-inline">
+                      <input
+                        type="checkbox"
+                        checked={sig.originalReceived}
+                        disabled={!sig.signed}
+                        onChange={e => updateSignature(role, { originalReceived: e.target.checked })}
+                      /> Оригинал получен
+                    </label>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {!signatureSummary.allSigned && (
+            <p className="muted-copy" style={{ marginTop: 8 }}>{signatureSummary.missingLabel}</p>
+          )}
+        </div>
+
         <div className="section-actions" style={{ marginTop: 12 }}>
           <button className="secondary-button" disabled={busy} onClick={() => photoRef.current?.click()}>
             <Camera size={16} /> Фото ({pendingFiles.filter(f => f.ownerKind === 'inspection').length + carriedAttachmentIds.length})
@@ -712,11 +839,23 @@ export function ExecutiveActsPanel({
 
       <section className="surface-card settings-section">
         <div className="card-title">
-          <div><span className="kicker">РЕЕСТР ИСПОЛНИТЕЛЬНЫХ АКТОВ · ПАКЕТНАЯ РАБОТА</span><h3>Сохранённые бланки СП / РД · {acts.length}</h3></div>
+          <div>
+            <span className="kicker">РЕЕСТР ИСПОЛНИТЕЛЬНЫХ АКТОВ · ПАКЕТНАЯ РАБОТА</span>
+            <h3>Сохранённые бланки СП / РД · {acts.length}{waitingActsCount > 0 ? ` · ждут подписи: ${waitingActsCount}` : ''}</h3>
+          </div>
           {acts.length > 0 && (
             <div className="section-actions">
-              <button className="secondary-button compact-button" onClick={() => setSelectedActIds(selectedActIds.length === acts.length ? [] : acts.map(a => a.id))}>
-                <CheckSquare size={14} /> {selectedActIds.length === acts.length ? 'Снять все' : 'Выбрать все'}
+              <select
+                aria-label="Фильтр по подписанию актов"
+                value={signatureFilter}
+                onChange={e => setSignatureFilter(e.target.value as 'all' | 'waiting')}
+                style={{ minHeight: 38, padding: '4px 10px', borderRadius: 8 }}
+              >
+                <option value="all">Все акты</option>
+                <option value="waiting">Ждут подписи</option>
+              </select>
+              <button className="secondary-button compact-button" onClick={toggleSelectAllVisible}>
+                <CheckSquare size={14} /> {visibleActs.length > 0 && visibleActs.every(act => selectedActIds.includes(act.id)) ? 'Снять все' : 'Выбрать все'}
               </button>
               {selectedActIds.length > 0 && (
                 <>
@@ -737,12 +876,15 @@ export function ExecutiveActsPanel({
               </button>
             </div>
           </div>
+        ) : visibleActs.length === 0 ? (
+          <p className="muted-copy">Актов, ожидающих подписи сторон, нет — все акты подписаны всеми сторонами.</p>
         ) : (
           <div className="geometry-list">
-            {acts.map(act => {
+            {visibleActs.map(act => {
               const tMeta = getActTemplateMeta(act.templateId);
               const actPhotos = attachments.filter(a => act.attachmentIds.includes(a.id));
               const checked = selectedActIds.includes(act.id);
+              const actSignature = signatureSummaryByAct.get(act.id) ?? getActSignatureSummary(act);
               return (
                 <article className="geometry-item" key={act.id} data-record-id={act.id}>
                   <div className="geometry-item-head">
@@ -750,7 +892,14 @@ export function ExecutiveActsPanel({
                       <input type="checkbox" checked={checked} onChange={() => toggleSelectAct(act.id)} style={{ width: 20, height: 20, marginTop: 2 }} aria-label={`Выбрать акт ${act.actNumber}`} />
                       <div>
                         <b>{tMeta.shortName} № {act.actNumber} · {act.workDescription}</b>
-                        <small>{act.actDate} · {act.locationAxis || 'Оси не указаны'} · Файлов: {actPhotos.length} · <span className={`status-pill ${act.status === 'signed' ? 'verified' : 'warning'}`}>{act.status === 'signed' ? 'Готов' : 'Черновик'}</span></small>
+                        <small>
+                          {act.actDate} · {act.locationAxis || 'Оси не указаны'} · Файлов: {actPhotos.length} ·{' '}
+                          <span className={`status-pill ${actSignature.allSigned ? 'verified' : 'warning'}`}>{actSignature.statusLabel}</span>
+                          {' '}· Оригиналы: {actSignature.originalsReceivedCount}/{actSignature.totalCount}
+                        </small>
+                        {!actSignature.allSigned && (
+                          <small className="muted-copy" style={{ display: 'block' }}>{actSignature.missingLabel}</small>
+                        )}
                       </div>
                     </div>
                   </div>
