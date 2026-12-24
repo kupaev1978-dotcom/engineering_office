@@ -744,3 +744,46 @@ button.shift-report-item:hover { border-color: #38bdf8; }
 @media (max-width: 600px) {
   .shift-signature-lines { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* 3.6.0 Единый комплект ИД */
+.status-pill.danger { display: inline-flex; padding: 4px 8px; border-radius: 20px; background: #4a1f24; color: #ffb4ad; font-size: 11px; }
+.kit-blocker,
+.kit-requirement {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 12px;
+  border: 1px solid var(--border, #30445a);
+  border-radius: 12px;
+  background: var(--surface-2, rgba(0, 0, 0, .08));
+  cursor: pointer;
+}
+.kit-blocker { align-items: flex-start; }
+.kit-blocker:hover,
+.kit-requirement:hover { border-color: #38bdf8; }
+.kit-blocker b,
+.kit-requirement-head b { font-size: 13px; }
+.kit-blocker small,
+.kit-requirement small { font-size: 11.5px; color: #9eb3c8; line-height: 1.45; }
+.kit-blocker-jump { font-size: 10.5px; font-weight: 600; color: #7dd3fc; }
+.kit-requirement-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.kit-progress { height: 6px; border-radius: 6px; background: rgba(148, 163, 184, .25); overflow: hidden; }
+.kit-progress > span { display: block; height: 100%; border-radius: 6px; background: #38bdf8; }
+[data-theme="site-light"] .status-pill.danger { background: #fee2e2; color: #991b1b; }
+[data-theme="site-light"] .kit-blocker,
+[data-theme="site-light"] .kit-requirement { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .kit-blocker b,
+[data-theme="site-light"] .kit-requirement-head b { color: #0f172a; }
+[data-theme="site-light"] .kit-blocker small,
+[data-theme="site-light"] .kit-requirement small { color: #475569; }
+[data-theme="site-light"] .kit-blocker-jump { color: #0369a1; }
+[data-theme="site-light"] .kit-progress { background: #e2e8f0; }
+[data-theme="site-light"] .kit-progress > span { background: #0369a1; }
+[data-theme="site-light"] .kit-blocker:hover,
+[data-theme="site-light"] .kit-requirement:hover { border-color: #0369a1; }
