@@ -106,6 +106,13 @@ export function buildActDocx(act: ExecutiveActRecord, photos: readonly FieldAtta
       small: true,
       italic: true,
     },
+    {
+      kind: 'field',
+      label: 'Статус подписания сторон',
+      value: signatureSummary.allSigned
+        ? 'Подписано всеми сторонами'
+        : `Ждут подписи: ${signatureSummary.missingRoles.length}${signatureSummary.missingLabel ? ` · ${signatureSummary.missingLabel}` : ''}`,
+    },
 
     { kind: 'heading', text: 'Контроль подписания акта сторонами', level: 2 },
     {
