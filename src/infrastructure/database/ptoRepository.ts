@@ -9,6 +9,7 @@ import type { PprDocumentRecord } from '../../core/pto/ppr';
 import type { IdTransferRecord } from '../../core/pto/idTransfer';
 import type { ConstructionNoticeRecord } from '../../core/pto/notices';
 import type { TestReportRecord } from '../../core/pto/testReports';
+import type { InstallLogEntry } from '../../core/pto/installLog';
 
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
@@ -170,6 +171,15 @@ export const ptoRepository = {
   saveTestReport: (record: TestReportRecord) => database.testReports.put(record),
 
   deleteTestReport: (id: string) => database.testReports.delete(id),
+
+  listInstallLogs: (projectId?: string) =>
+    projectId
+      ? database.installLogs.where('projectId').equals(projectId).toArray()
+      : database.installLogs.toArray(),
+
+  saveInstallLog: (record: InstallLogEntry) => database.installLogs.put(record),
+
+  deleteInstallLog: (id: string) => database.installLogs.delete(id),
 
   listSchedule: (projectId?: string) =>
     projectId
