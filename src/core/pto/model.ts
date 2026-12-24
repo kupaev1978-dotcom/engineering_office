@@ -43,7 +43,7 @@ export interface FieldInspectionRecord {
 export interface FieldAttachment {
   id: string;
   projectId: string;
-  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing';
+  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing' | 'scheme';
   ownerId: string;
   fileName: string;
   mimeType: string;

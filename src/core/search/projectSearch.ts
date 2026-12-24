@@ -162,6 +162,7 @@ const ATTACHMENT_OWNER_LABELS: Record<FieldAttachment['ownerKind'], string> = {
   batch: 'к партии',
   act: 'к акту',
   drawing: 'к чертежу',
+  scheme: 'к схеме',
 };
 
 const CALC_STATUS_SHORT: Record<string, string> = {

@@ -853,3 +853,21 @@ button.shift-report-item:hover { border-color: #38bdf8; }
 [data-theme="site-light"] .doc-template-preview { background: #f8fafc; border-color: #94a3b8; color: #1e293b; }
 [data-theme="site-light"] .doc-template-preview-head,
 [data-theme="site-light"] .doc-template-preview b { color: #0f172a; }
+
+
+/* 3.9.0 Обмен и интеграция ИД */
+.exchange-inspection { margin-top: 12px; padding: 12px; border: 1px solid var(--border, #30445a); border-radius: 12px; background: var(--surface-2, rgba(0, 0, 0, .1)); }
+.exchange-error { border-color: #7a3a40; }
+.exchange-api-ok { border-color: #2f6b55; }
+.exchange-doc-list { margin-top: 8px; display: grid; gap: 4px; max-height: 260px; overflow: auto; font-size: 12px; }
+.exchange-doc-row { padding: 5px 8px; border-radius: 7px; background: rgba(15, 28, 43, .35); }
+.exchange-doc-row small { color: #9eb3c8; }
+.exchange-scheme-preview { margin-top: 10px; display: grid; gap: 6px; }
+.exchange-scheme-preview svg { display: block; width: 100%; max-width: 460px; height: auto; border-radius: 8px; }
+.exchange-scheme-preview small { font-size: 11.5px; color: #9eb3c8; }
+[data-theme="site-light"] .exchange-inspection { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .exchange-doc-row { background: #eef2f7; }
+[data-theme="site-light"] .exchange-doc-row small,
+[data-theme="site-light"] .exchange-scheme-preview small { color: #475569; }
+[data-theme="site-light"] .exchange-error { border-color: #fca5a5; }
+[data-theme="site-light"] .exchange-api-ok { border-color: #86efac; }

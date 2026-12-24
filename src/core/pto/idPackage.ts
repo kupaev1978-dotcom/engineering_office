@@ -369,6 +369,8 @@ export async function buildFullIdPackageZip(args: {
     const bytes = base64ToBytes(att.dataBase64);
     if (att.ownerKind === 'batch' || att.ownerKind === 'act') {
       entries.push({ path: `03_Сертификаты_и_паспорта/${att.id.slice(0, 6)}_${att.fileName}`, data: bytes });
+    } else if (att.ownerKind === 'scheme') {
+      entries.push({ path: `05_Схемы/${att.fileName}`, data: bytes });
     } else if (att.ownerKind !== 'drawing') {
       entries.push({ path: `04_Фотофиксация/${att.id.slice(0, 6)}_${att.fileName}`, data: bytes });
     }
