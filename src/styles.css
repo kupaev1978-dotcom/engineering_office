@@ -440,6 +440,7 @@ body { overflow-x: clip; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-actions button { min-width: 0; max-width: 100%; }
+  .section-actions .compact-button { white-space: normal; text-align: center; line-height: 1.25; }
   .quick-chip { max-width: 100%; white-space: normal; }
   .data-table { min-width: 560px; }
   .ttk-schematic-svg { padding: 6px 6px 0; }

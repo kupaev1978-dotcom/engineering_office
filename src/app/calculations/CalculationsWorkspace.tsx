@@ -75,13 +75,13 @@ export function CalculationsWorkspace({
         const stale = findStaleCalculationTasks(rows, geometries, solids);
         setStaleTaskMap(new Map(stale.map(s => [s.task.id, `Модель «${s.sourceName}» р${s.referencedRevision} → р${s.latestRevision}`])));
         return;
-      } catch {
+      } catch (error) {
         // При холодном старте IndexedDB иногда отвечает с задержкой — одна повторная попытка без пугающего тоста.
         if (attempt === 0) {
           await new Promise(resolve => window.setTimeout(resolve, 250));
           continue;
         }
-        onNotify('Не удалось загрузить расчётные задачи.');
+        onNotify(error instanceof Error ? `Не удалось загрузить расчётные задачи: ${error.message}` : 'Не удалось загрузить расчётные задачи.');
       }
     }
   };

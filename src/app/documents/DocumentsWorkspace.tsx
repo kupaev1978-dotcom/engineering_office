@@ -396,7 +396,7 @@ export function DocumentsWorkspace({
   };
 
   useEffect(() => {
-    void refresh().catch(() => onNotify('Не удалось загрузить документы ПТО.'));
+    void refresh().catch(error => onNotify(error instanceof Error ? `Не удалось загрузить документы ПТО: ${error.message}` : 'Не удалось загрузить документы ПТО.'));
   }, [projectId]);
 
   useEffect(() => {
