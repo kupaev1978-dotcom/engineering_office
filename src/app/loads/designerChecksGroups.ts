@@ -1,5 +1,5 @@
 /**
- * Группы «Проверок конструктора»: разнесение 23 модулей по подэкранам,
+ * Группы «Проверок конструктора»: разнесение 26 модулей по подэкранам,
  * чтобы вместо общей ленты вкладок открывать только нужную группу.
  */
 export type DesignerModule =
@@ -16,11 +16,14 @@ export type DesignerModule =
   | 'timber-sp64'
   | 'advanced-mech'
   | 'rc-shear-crack'
-  | 'punching-shear'
+  | 'rc-adopted-rebar'
+  | 'rc-slab-transverse'
   | 'steel-buckling'
   | 'steel-eccentric'
   | 'steel-local'
+  | 'steel-web-panel'
   | 'steel-corbel'
+  | 'steel-friction'
   | 'footing-bearing'
   | 'masonry'
   | 'fire-resistance'
@@ -50,11 +53,14 @@ export const DESIGNER_MODULE_LABELS: Record<DesignerModule, string> = {
   'timber-sp64': 'СП 64 · Дерево',
   'advanced-mech': 'Нелинейность / Динамика',
   'rc-shear-crack': 'СП 63 · Срез и трещины',
-  'punching-shear': 'СП 63 · Продавливание (нормы)',
+  'rc-adopted-rebar': 'СП 63 · Принятое армирование',
+  'rc-slab-transverse': 'СП 63 · Срез плиты',
   'steel-buckling': 'СП 16 · Устойчивость',
   'steel-eccentric': 'СП 16 · Внецентренное сжатие',
   'steel-local': 'СП 16 · Местная устойчивость',
+  'steel-web-panel': 'СП 16 · Отсек стенки',
   'steel-corbel': 'СП 16 · Консоль и кронштейн',
+  'steel-friction': 'СП 16 · Фрикционный стык',
   'footing-bearing': 'СП 22 · Подошва фундамента',
   masonry: 'СП 15 · Кладка',
   'fire-resistance': 'СП 2.13130 · Огнестойкость',
@@ -71,15 +77,15 @@ export const DESIGNER_CHECKS_GROUPS: readonly DesignerChecksGroup[] = [
   },
   {
     id: 'rc-shear',
-    title: 'ЖБ: продавливание и трещины',
-    detail: 'Продавливание плиты, продавливание по нормам СП 63, срез и раскрытие трещин',
-    modules: ['slab-punching', 'punching-shear', 'rc-shear-crack'],
+    title: 'ЖБ: продавливание, срез и армирование',
+    detail: 'Продавливание плиты, срез и раскрытие трещин (хомуты, отгибы), принятое армирование, срез плиты',
+    modules: ['slab-punching', 'rc-shear-crack', 'rc-adopted-rebar', 'rc-slab-transverse'],
   },
   {
     id: 'steel',
     title: 'Стальные конструкции · СП 16',
-    detail: 'Узлы КМ, устойчивость колонны, внецентренное сжатие, местная устойчивость, консоль',
-    modules: ['steel-joints', 'steel-buckling', 'steel-eccentric', 'steel-local', 'steel-corbel'],
+    detail: 'Узлы КМ, устойчивость колонны, внецентренное сжатие, местная устойчивость, отсек стенки, консоль, фрикционный стык',
+    modules: ['steel-joints', 'steel-buckling', 'steel-eccentric', 'steel-local', 'steel-web-panel', 'steel-corbel', 'steel-friction'],
   },
   {
     id: 'foundations',

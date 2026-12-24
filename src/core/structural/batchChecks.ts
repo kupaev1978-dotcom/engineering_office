@@ -2,12 +2,15 @@ import type { CalculationStep } from '../calculations/model';
 import { checkMasonryPier } from './masonryChecks';
 import {
   checkFootingBearing,
+  checkRcAdoptedReinforcement,
   checkRcShearAndCracking,
+  checkRcSlabShear,
   checkSlabPunchingShear,
   checkSteelColumnBuckling,
 } from './normChecks';
-import { checkSteelLocalStability } from './steelLocalStability';
+import { checkSteelLocalStability, checkSteelWebPanel } from './steelLocalStability';
 import { checkSteelCorbel } from './steelCorbel';
+import { checkBoltedConnection, checkFilletWeld, checkFrictionConnection } from './loadsAndElements';
 import { checkMasonryAnchor } from './masonryAnchors';
 import { FIRE_MEMBER_KIND_LABELS, checkFireResistance } from './fireResistance';
 import { analyzeStripOnElasticFoundation, checkFoundationSlabEccentric } from './elasticFoundation';
@@ -15,18 +18,27 @@ import { checkLiftingTraverse, checkMountingLoop } from '../field/mountingLoopsA
 
 /** Проверки СП, доступные в пакетном режиме по элементам проекта. */
 export type BatchCheckKind =
-  | 'rc-shear-crack' | 'punching-shear' | 'steel-buckling' | 'footing-bearing' | 'masonry'
-  | 'steel-local' | 'steel-corbel' | 'masonry-anchor'
+  | 'rc-shear-crack' | 'punching-shear' | 'rc-adopted-rebar' | 'rc-slab-transverse'
+  | 'steel-buckling' | 'footing-bearing' | 'masonry'
+  | 'steel-local' | 'steel-web-panel' | 'steel-corbel'
+  | 'steel-bolts' | 'steel-friction' | 'steel-weld'
+  | 'masonry-anchor'
   | 'mounting-loops' | 'lifting-traverse'
   | 'fire-resistance'
   | 'elastic-strip' | 'elastic-slab';
 
 export const BATCH_CHECK_LABELS: Record<BatchCheckKind, string> = {
-  'rc-shear-crack': 'СП 63 · Срез и трещины ЖБ',
+  'rc-shear-crack': 'СП 63 · Срез и трещины ЖБ (хомуты, отгибы)',
   'punching-shear': 'СП 63 · Продавливание плиты',
+  'rc-adopted-rebar': 'СП 63 · Принятое армирование по прочности',
+  'rc-slab-transverse': 'СП 63 · Поперечная арматура плиты (срез)',
   'steel-buckling': 'СП 16 · Устойчивость стальной стойки',
   'steel-local': 'СП 16 · Местная устойчивость стенки и полки',
+  'steel-web-panel': 'СП 16 · Устойчивость отсека стенки (п. 8.5.2)',
   'steel-corbel': 'СП 16 · Консоль и кронштейн',
+  'steel-bolts': 'СП 16 · Болты: срез, растяжение, срез+растяжение',
+  'steel-friction': 'СП 16 · Фрикционный стык',
+  'steel-weld': 'СП 16 · Угловой шов (R_wf и R_wz)',
   'masonry': 'СП 15 · Сжатие кладки (простенок)',
   'masonry-anchor': 'СП 15 · Анкер в кладку',
   'footing-bearing': 'СП 22 · Давление под подошвой',
@@ -40,9 +52,15 @@ export const BATCH_CHECK_LABELS: Record<BatchCheckKind, string> = {
 export const BATCH_CHECK_SHORT_LABELS: Record<BatchCheckKind, string> = {
   'rc-shear-crack': 'Срез и трещины',
   'punching-shear': 'Продавливание',
+  'rc-adopted-rebar': 'Принятая арматура',
+  'rc-slab-transverse': 'Срез плиты',
   'steel-buckling': 'Устойчивость стойки',
   'steel-local': 'Местная устойчивость',
+  'steel-web-panel': 'Отсек стенки',
   'steel-corbel': 'Консоль',
+  'steel-bolts': 'Болты (N–V)',
+  'steel-friction': 'Фрикционный стык',
+  'steel-weld': 'Шов R_wf/R_wz',
   'masonry': 'Сжатие кладки',
   'masonry-anchor': 'Анкер в кладку',
   'footing-bearing': 'Подошва',
@@ -55,8 +73,9 @@ export const BATCH_CHECK_SHORT_LABELS: Record<BatchCheckKind, string> = {
 
 /** Порядок видов проверок в пакетном режиме и в сводной таблице. */
 export const ALL_BATCH_CHECK_KINDS: readonly BatchCheckKind[] = [
-  'rc-shear-crack', 'punching-shear',
-  'steel-buckling', 'steel-local', 'steel-corbel',
+  'rc-shear-crack', 'punching-shear', 'rc-adopted-rebar', 'rc-slab-transverse',
+  'steel-buckling', 'steel-local', 'steel-web-panel', 'steel-corbel',
+  'steel-bolts', 'steel-friction', 'steel-weld',
   'masonry', 'masonry-anchor',
   'footing-bearing', 'elastic-strip', 'elastic-slab',
   'fire-resistance',
@@ -67,9 +86,15 @@ export const ALL_BATCH_CHECK_KINDS: readonly BatchCheckKind[] = [
 export const BATCH_CHECK_ELEMENT_TYPES: Record<BatchCheckKind, readonly string[]> = {
   'rc-shear-crack': ['beam', 'slab', 'wall'],
   'punching-shear': ['slab'],
+  'rc-adopted-rebar': ['beam', 'slab', 'column'],
+  'rc-slab-transverse': ['slab'],
   'steel-buckling': ['column'],
   'steel-local': ['beam', 'column'],
+  'steel-web-panel': ['beam'],
   'steel-corbel': ['beam', 'column'],
+  'steel-bolts': ['beam', 'column'],
+  'steel-friction': ['beam', 'column'],
+  'steel-weld': ['beam', 'column'],
   'footing-bearing': ['foundation'],
   'masonry': ['wall', 'column'],
   'masonry-anchor': ['wall', 'column'],
@@ -83,9 +108,15 @@ export const BATCH_CHECK_ELEMENT_TYPES: Record<BatchCheckKind, readonly string[]
 export const BATCH_CHECK_ELEMENT_HINTS: Record<BatchCheckKind, string> = {
   'rc-shear-crack': 'балки, плиты и стены',
   'punching-shear': 'плиты',
+  'rc-adopted-rebar': 'балки, плиты и колонны',
+  'rc-slab-transverse': 'плиты',
   'steel-buckling': 'колонны',
   'steel-local': 'балки и колонны (двутавр)',
+  'steel-web-panel': 'балки (двутавр)',
   'steel-corbel': 'балки и колонны',
+  'steel-bolts': 'балки и колонны',
+  'steel-friction': 'балки и колонны',
+  'steel-weld': 'балки и колонны',
   'footing-bearing': 'фундаменты',
   'masonry': 'стены и простенки',
   'masonry-anchor': 'стены и простенки',
@@ -100,11 +131,17 @@ export const BATCH_CHECK_ELEMENT_HINTS: Record<BatchCheckKind, string> = {
 export const BATCH_LOAD_LABELS: Record<BatchCheckKind, string> = {
   'rc-shear-crack': 'Q, кН',
   'punching-shear': 'F, кН',
+  'rc-adopted-rebar': 'M, кН·м',
+  'rc-slab-transverse': 'Q, кН/м',
   'steel-buckling': 'N, кН',
   'footing-bearing': 'N, кН',
   'masonry': 'N, кН',
   'steel-local': 'λ (колонны)',
+  'steel-web-panel': 'M, кН·м',
   'steel-corbel': 'P, кН',
+  'steel-bolts': 'V, кН',
+  'steel-friction': 'N, кН',
+  'steel-weld': 'N, кН',
   'masonry-anchor': 'N, кН',
   'elastic-strip': 'q, кН/м',
   'elastic-slab': 'N, кН',
@@ -123,11 +160,17 @@ export interface BatchCheckElement {
 export type BatchCheckInput =
   | { kind: 'rc-shear-crack'; args: Parameters<typeof checkRcShearAndCracking>[0] }
   | { kind: 'punching-shear'; args: Parameters<typeof checkSlabPunchingShear>[0] }
+  | { kind: 'rc-adopted-rebar'; args: Parameters<typeof checkRcAdoptedReinforcement>[0] }
+  | { kind: 'rc-slab-transverse'; args: Parameters<typeof checkRcSlabShear>[0] }
   | { kind: 'steel-buckling'; args: Parameters<typeof checkSteelColumnBuckling>[0] }
+  | { kind: 'steel-web-panel'; args: Parameters<typeof checkSteelWebPanel>[0] }
   | { kind: 'footing-bearing'; args: Parameters<typeof checkFootingBearing>[0] }
   | { kind: 'masonry'; args: Parameters<typeof checkMasonryPier>[0] }
   | { kind: 'steel-local'; args: Parameters<typeof checkSteelLocalStability>[0] }
   | { kind: 'steel-corbel'; args: Parameters<typeof checkSteelCorbel>[0] }
+  | { kind: 'steel-bolts'; args: Parameters<typeof checkBoltedConnection>[0] }
+  | { kind: 'steel-friction'; args: Parameters<typeof checkFrictionConnection>[0] }
+  | { kind: 'steel-weld'; args: Parameters<typeof checkFilletWeld>[0] }
   | { kind: 'masonry-anchor'; args: Parameters<typeof checkMasonryAnchor>[0] }
   | { kind: 'mounting-loops'; args: Parameters<typeof checkMountingLoop>[0] }
   | { kind: 'lifting-traverse'; args: Parameters<typeof checkLiftingTraverse>[0] }
@@ -152,9 +195,15 @@ export interface BatchCheckOutcome {
 export function applyBatchLoad(input: BatchCheckInput, load: number): BatchCheckInput {
   if (input.kind === 'rc-shear-crack') return { kind: input.kind, args: { ...input.args, shearForceKN: load } };
   if (input.kind === 'punching-shear') return { kind: input.kind, args: { ...input.args, forceKN: load } };
+  if (input.kind === 'rc-adopted-rebar') return { kind: input.kind, args: { ...input.args, designMomentKNM: load } };
+  if (input.kind === 'rc-slab-transverse') return { kind: input.kind, args: { ...input.args, shearForceKNPerM: load } };
   if (input.kind === 'steel-buckling') return { kind: input.kind, args: { ...input.args, axialForceKN: load } };
+  if (input.kind === 'steel-web-panel') return { kind: input.kind, args: { ...input.args, momentKNM: load } };
   if (input.kind === 'masonry') return { kind: input.kind, args: { ...input.args, axialForceKN: load } };
   if (input.kind === 'steel-local') return { kind: input.kind, args: { ...input.args, memberSlenderness: load } };
+  if (input.kind === 'steel-bolts') return { kind: input.kind, args: { ...input.args, shearForceKN: load } };
+  if (input.kind === 'steel-friction') return { kind: input.kind, args: { ...input.args, shearForceKN: load } };
+  if (input.kind === 'steel-weld') return { kind: input.kind, args: { ...input.args, forceKN: load } };
   if (input.kind === 'steel-corbel') {
     return {
       kind: input.kind,
@@ -192,10 +241,101 @@ function buildOutcome(el: BatchCheckElement, input: BatchCheckInput): BatchCheck
     return {
       elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
       kind: input.kind, passes: r.passes,
-      headline: `F=${input.args.forceKN} кН · F_b,ult=${r.concreteCapacityKN.toFixed(1)} кН · использование ${(r.totalUtilization * 100).toFixed(0)}%`,
+      headline: `F=${input.args.forceKN} кН · F_b,ult=${r.concreteCapacityKN.toFixed(1)} кН · использование ${(r.totalUtilization * 100).toFixed(0)}%${r.needsShearRebar ? (r.exceedsUpperLimit ? ' · превышен предел 2·F_b,ult' : ' · требуется поперечная арматура') : ''}`,
       details: [
         { label: 'F_b,ult', value: `${r.concreteCapacityKN.toFixed(1)} кН` },
         { label: 'Использование', value: `${(r.totalUtilization * 100).toFixed(0)} %` },
+        { label: 'Поперечная арматура', value: r.needsShearRebar ? (r.exceedsUpperLimit ? 'недостаточно (2·F_b,ult)' : `требуется q_sw=${r.requiredQswKNPerM.toFixed(1)} кН/м, шаг ≤ ${r.recommendedStirrupSpacingMm} мм`) : 'не требуется' },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'rc-adopted-rebar') {
+    const r = checkRcAdoptedReinforcement(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `${r.sectionKind === 'column' ? 'N·e' : 'M'}=${r.designMomentKNM.toFixed(1)} кН·м ${r.passes ? '≤' : '>'} M_ult=${r.ultimateMomentKNM.toFixed(1)} кН·м · использование ${(r.utilization * 100).toFixed(0)}%`,
+      details: [
+        { label: 'M_ult по принятому армированию', value: `${r.ultimateMomentKNM.toFixed(1)} кН·м` },
+        { label: 'Высота сжатой зоны x', value: `${r.compressionZoneHeightMm.toFixed(1)} мм (ξ=${r.xi.toFixed(3)})` },
+        { label: 'Процент армирования μ', value: `${r.rebarPercent.toFixed(3)} % (минимум ${r.minRebarPercent} %)` },
+        { label: 'Использование', value: `${(r.utilization * 100).toFixed(0)} %` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'rc-slab-transverse') {
+    const r = checkRcSlabShear(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.shearPasses,
+      headline: `Q=${input.args.shearForceKNPerM} кН/м ${r.shearPasses ? '≤' : '>'} Q_ult=${r.totalShearCapacityKNPerM.toFixed(1)} кН/м · ${r.transverseRequired ? (r.shearPasses ? 'требуется поперечная арматура' : 'поперечная арматура недостаточна') : 'поперечная арматура не требуется'}`,
+      details: [
+        { label: 'Q_b бетона', value: `${r.concreteCapacityKNPerM.toFixed(1)} кН/м` },
+        { label: 'Q_max полосы', value: `${r.maxConcreteStrutKNPerM.toFixed(1)} кН/м` },
+        { label: 'Требуемая поперечная арматура q_sw', value: r.transverseRequired ? `${r.requiredQswKNPerM.toFixed(1)} кН/м (шаг ≤ ${r.recommendedStirrupSpacingMm} мм)` : 'не требуется' },
+        { label: 'Использование', value: `${((input.args.shearForceKNPerM / Math.max(1e-9, r.totalShearCapacityKNPerM)) * 100).toFixed(0)} %` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'steel-web-panel') {
+    const r = checkSteelWebPanel(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `σ=${r.sigmaMPa.toFixed(1)} МПа/σ_cr=${r.sigmaCrMPa.toFixed(0)} · τ=${r.tauMPa.toFixed(1)} МПа/τ_cr=${r.tauCrMPa.toFixed(0)} · использование ${(r.utilization * 100).toFixed(0)}%${r.checkRequired ? '' : ' (проверка не требуется)'}`,
+      details: [
+        { label: 'λ̄_w', value: `${r.webSlenderness.toFixed(2)} (предел ${r.webSlendernessLimit.toFixed(1)})` },
+        { label: 'σ / σ_cr', value: `${r.sigmaMPa.toFixed(1)} / ${r.sigmaCrMPa.toFixed(1)} МПа` },
+        { label: 'τ / τ_cr', value: `${r.tauMPa.toFixed(1)} / ${r.tauCrMPa.toFixed(1)} МПа` },
+        { label: 'σ_loc / σ_loc,cr', value: r.sigmaLocMPa > 0 ? `${r.sigmaLocMPa.toFixed(1)} / ${r.sigmaLocCrMPa.toFixed(1)} МПа` : '0' },
+        { label: 'Использование', value: `${(r.utilization * 100).toFixed(0)} %` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'steel-bolts') {
+    const r = checkBoltedConnection(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `V=${input.args.shearForceKN} кН · N_t=${input.args.tensionForceKN ?? 0} кН · срез ${(r.shearUtilization * 100).toFixed(0)}% · растяжение ${(r.tensionUtilization * 100).toFixed(0)}% · N–V ${(r.combinedUtilization * 100).toFixed(0)}%`,
+      details: [
+        { label: 'Срез/смятие одного болта', value: `${Math.min(r.oneBoltShearKN, r.oneBoltBearingKN).toFixed(1)} кН` },
+        { label: 'Растяжение одного болта N_bt', value: `${r.oneBoltTensionKN.toFixed(1)} кН` },
+        { label: 'Группа на срез N_cap', value: `${r.totalCapacityKN.toFixed(1)} кН` },
+        { label: 'Совместная проверка (190)', value: `${(r.combinedUtilization * 100).toFixed(0)} %` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'steel-friction') {
+    const r = checkFrictionConnection(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `N=${input.args.shearForceKN} кН ${r.passes ? '≤' : '>'} N_cap=${r.totalCapacityKN.toFixed(1)} кН · Q_bh=${r.qbhPerPlaneKN.toFixed(2)} кН/плоск. · использование ${(r.utilization * 100).toFixed(0)}%`,
+      details: [
+        { label: 'Q_bh на плоскость трения', value: `${r.qbhPerPlaneKN.toFixed(2)} кН` },
+        { label: 'μ / γ_h', value: `${r.mu} / ${r.gammaH.toFixed(2)}` },
+        { label: 'γ_b (число болтов)', value: r.gammaB.toFixed(1) },
+        { label: 'Несущая способность N_cap', value: `${r.totalCapacityKN.toFixed(1)} кН` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'steel-weld') {
+    const r = checkFilletWeld(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `N=${input.args.forceKN} кН ${r.passes ? '≤' : '>'} N_w=${r.capacityKN.toFixed(1)} кН · шов ${(r.utilizationWeldMetal * 100).toFixed(0)}% · сплавление ${(r.utilizationFusion * 100).toFixed(0)}%`,
+      details: [
+        { label: 'По металлу шва N_wf', value: `${r.capWeldMetalKN.toFixed(1)} кН` },
+        { label: 'По границе сплавления N_wz', value: `${r.capFusionKN.toFixed(1)} кН` },
+        { label: 'Использование', value: `${(r.utilization * 100).toFixed(0)} %` },
       ],
       steps: r.steps,
     };

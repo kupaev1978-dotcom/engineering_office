@@ -36,6 +36,19 @@ const allInputs: BatchCheckInput[] = [
     },
   },
   {
+    kind: 'rc-adopted-rebar',
+    args: {
+      sectionKind: 'beam', widthMm: 300, heightMm: 550, coverMm: 45,
+      concreteClass: 'B25', rebarGrade: 'A500C', providedAreaMm2: 1256, designMomentKNM: 180,
+    },
+  },
+  {
+    kind: 'rc-slab-transverse',
+    args: {
+      shearForceKNPerM: 95, slabThicknessMm: 200, coverMm: 30, concreteClass: 'B25',
+    },
+  },
+  {
     kind: 'steel-buckling',
     args: {
       axialForceKN: 500, effectiveLengthM: 4.2, areaCm2: 79.6,
@@ -50,10 +63,38 @@ const allInputs: BatchCheckInput[] = [
     },
   },
   {
+    kind: 'steel-web-panel',
+    args: {
+      heightMm: 900, webThicknessMm: 6, flangeWidthMm: 250, flangeThicknessMm: 14,
+      ryMPa: 240, momentKNM: 320, shearForceKN: 120, panelLengthMm: 1400,
+    },
+  },
+  {
     kind: 'steel-corbel',
     args: {
       profileId: '30B1', lengthM: 1.2, loadKind: 'point', pointLoadKN: 40,
       ryMPa: 240, weldLegMm: 10, rwfMPa: 180,
+    },
+  },
+  {
+    kind: 'steel-bolts',
+    args: {
+      shearForceKN: 180, boltCount: 4, boltDiameterMm: 20, shearPlanes: 1,
+      sumPlateThicknessMm: 12, rbsMPa: 320, rbpMPa: 400,
+      tensionForceKN: 40, rbtMPa: 220, gammaB: 0.9,
+    },
+  },
+  {
+    kind: 'steel-friction',
+    args: {
+      boltClass: '10.9', boltDiameterMm: 20, boltCount: 8, frictionPlanes: 1,
+      shearForceKN: 320, surface: 'flame', loading: 'static', rbtMPa: 770,
+    },
+  },
+  {
+    kind: 'steel-weld',
+    args: {
+      forceKN: 200, legKfMm: 8, weldLengthMm: 300, rwfMPa: 180, rwzMPa: 170,
     },
   },
   {
@@ -119,7 +160,7 @@ const allInputs: BatchCheckInput[] = [
 
 describe('Batch СП checks: all check kinds', () => {
   it('covers every declared batch kind with a label and element types', () => {
-    expect(ALL_BATCH_CHECK_KINDS).toHaveLength(13);
+    expect(ALL_BATCH_CHECK_KINDS).toHaveLength(19);
     for (const kind of ALL_BATCH_CHECK_KINDS) {
       expect(BATCH_CHECK_LABELS[kind].length).toBeGreaterThan(3);
       expect(BATCH_CHECK_ELEMENT_TYPES[kind].length).toBeGreaterThan(0);
@@ -235,9 +276,13 @@ describe('Batch СП checks: all check kinds', () => {
     const outcomes = runBatchChecksForAllKinds(allInputs, elements);
     const kindsFor = (id: string) => outcomes.filter(o => o.elementId === id).map(o => o.kind);
 
-    expect(kindsFor('e-slab')).toEqual(['rc-shear-crack', 'punching-shear', 'fire-resistance', 'mounting-loops', 'lifting-traverse']);
+    expect(kindsFor('e-slab')).toEqual([
+      'rc-shear-crack', 'punching-shear', 'rc-adopted-rebar', 'rc-slab-transverse',
+      'fire-resistance', 'mounting-loops', 'lifting-traverse',
+    ]);
     expect(kindsFor('e-column')).toEqual([
-      'steel-buckling', 'steel-local', 'steel-corbel', 'masonry', 'masonry-anchor',
+      'rc-adopted-rebar', 'steel-buckling', 'steel-local', 'steel-corbel',
+      'steel-bolts', 'steel-friction', 'steel-weld', 'masonry', 'masonry-anchor',
       'fire-resistance', 'mounting-loops', 'lifting-traverse',
     ]);
     expect(kindsFor('e-wall')).toEqual(['rc-shear-crack', 'masonry', 'masonry-anchor', 'mounting-loops', 'lifting-traverse']);

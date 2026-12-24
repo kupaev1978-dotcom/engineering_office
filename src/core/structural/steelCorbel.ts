@@ -62,6 +62,8 @@ export interface SteelCorbelArgs {
   weldSpacingMm?: number;
   /** Расчётное сопротивление углового шва по металлу шва R_wf, МПа. */
   rwfMPa: number;
+  /** Расчётное сопротивление углового шва по металлу границы сплавления R_wz, МПа (по умолчанию 170). */
+  rwzMPa?: number;
 }
 
 export interface SteelCorbelResult {
@@ -106,8 +108,11 @@ export interface SteelCorbelResult {
   torsionPasses: boolean;
   /** Полные касательные напряжения (срез + кручение). */
   shearTotalMPa: number;
-  /** Напряжение в сварном шве от момента и среза, МПа. */
+  /** Напряжение в сварном шве от момента и среза по металлу шва, МПа. */
   weldStressMPa: number;
+  /** Напряжение в сварном шве по металлу границы сплавления, МПа. */
+  weldStressZMPa: number;
+  rwzMPa: number;
   weldForceFromMomentKN: number;
   weldShearKN: number;
   weldLengthMm: number;
@@ -115,6 +120,8 @@ export interface SteelCorbelResult {
   stressPasses: boolean;
   shearPasses: boolean;
   deflectionPasses: boolean;
+  weldPassesMetal: boolean;
+  weldPassesFusion: boolean;
   weldPasses: boolean;
   utilization: number;
   passes: boolean;
@@ -164,6 +171,8 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
   positive(args.ryMPa, 'Расчётное сопротивление стали Ry, МПа');
   positive(args.weldLegMm, 'Катет сварного шва k_f, мм');
   positive(args.rwfMPa, 'Расчётное сопротивление шва R_wf, МПа');
+  const rwzMPa = args.rwzMPa ?? 170;
+  positive(rwzMPa, 'Расчётное сопротивление шва по границе сплавления R_wz, МПа');
   const gammaC = args.gammaC ?? 1;
   positive(gammaC, 'Коэффициент условий работы γc');
   const E = args.elasticModulusMPa ?? 206_000;
@@ -271,14 +280,22 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
   const weldShearKN = shearKN / 2;
   const weldThroatMm = 0.7 * args.weldLegMm;
   const weldAreaPerWeldMm2 = weldThroatMm * weldLengthMm;
+  const weldResultantKN = Math.hypot(weldForceFromMomentKN, weldShearKN);
   const weldStressMPa = weldAreaPerWeldMm2 > 0
-    ? Math.sqrt((weldForceFromMomentKN * 1000) ** 2 + (weldShearKN * 1000) ** 2) / weldAreaPerWeldMm2
+    ? (weldResultantKN * 1000) / weldAreaPerWeldMm2
+    : Number.POSITIVE_INFINITY;
+  // По металлу границы сплавления: β_z = 1,0 (СП 16 табл. 39), сечение — катет·длина
+  const weldAreaFusionMm2 = 1.0 * args.weldLegMm * weldLengthMm;
+  const weldStressZMPa = weldAreaFusionMm2 > 0
+    ? (weldResultantKN * 1000) / weldAreaFusionMm2
     : Number.POSITIVE_INFINITY;
 
   const stressPasses = bendingStressMPa <= args.ryMPa * gammaC + 1e-9;
   const shearPasses = shearTotalMPa <= shearLimitMPa + 1e-9;
   const deflectionPasses = deflectionMm <= deflectionLimitMm + 1e-9;
-  const weldPasses = weldStressMPa <= args.rwfMPa + 1e-9;
+  const weldPassesMetal = weldStressMPa <= args.rwfMPa + 1e-9;
+  const weldPassesFusion = weldStressZMPa <= rwzMPa + 1e-9;
+  const weldPasses = weldPassesMetal && weldPassesFusion;
   const torsionPasses = torsionStressMPa <= shearLimitMPa + 1e-9;
   const lateralUtilization = lateral.checkNotRequired ? lateralSlenderness / lateralLimit : lateral.stressRatio;
   const utilization = Math.max(
@@ -286,6 +303,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     shearTotalMPa / shearLimitMPa,
     deflectionMm / deflectionLimitMm,
     weldStressMPa / args.rwfMPa,
+    weldStressZMPa / rwzMPa,
     lateralUtilization,
   );
   const passes = stressPasses && shearPasses && deflectionPasses && weldPasses
@@ -316,7 +334,7 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     warnings.push(`Прогиб конца консоли f = ${num(deflectionMm, 1)} мм > L/${deflectionLimitDenom} = ${num(deflectionLimitMm, 1)} мм — увеличьте профиль или добавьте подкос.`);
   }
   if (!weldPasses) {
-    warnings.push(`Сварной шов крепления: τ_w = ${num(weldStressMPa, 1)} МПа > R_wf = ${num(args.rwfMPa, 1)} МПа — увеличьте катет шва, длину шва или добавьте рёбра/накладки.`);
+    warnings.push(`Сварной шов крепления: τ_w = ${num(weldStressMPa, 1)} МПа (по металлу шва, R_wf = ${num(args.rwfMPa, 1)} МПа); τ_w,z = ${num(weldStressZMPa, 1)} МПа (по границе сплавления, R_wz = ${num(rwzMPa, 1)} МПа) — увеличьте катет шва, длину шва или добавьте рёбра/накладки.`);
   }
   if (!local.webPasses) {
     warnings.push(`Местная устойчивость стенки не обеспечена: λ̄_w = ${num(local.webSlenderness, 2)} > ${num(local.webLimit, 2)} — установите поперечные рёбра с шагом ≤ ${num(local.stiffenerSpacingMaxMm, 0)} мм (b_r ≥ ${num(local.stiffenerWidthMinMm, 0)} мм, t_r ≥ ${num(local.stiffenerThicknessMinMm, 1)} мм) или увеличьте t_w.`);
@@ -400,12 +418,13 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
       clauseRef: 'СП 16.13330.2017 п. 8.5.1, табл. 10',
     },
     {
-      stepTitle: 'Сварные швы крепления консоли',
-      formula: 'N = M/b_шв; V = Q/2; τ_w = √(N²+V²)/(β_f·k_f·l_w) ≤ R_wf',
+      stepTitle: 'Сварные швы крепления консоли: по металлу шва и границе сплавления',
+      formula: 'N = M/b_шв; V = Q/2; τ_w = √(N²+V²)/(β_f·k_f·l_w) ≤ R_wf;  τ_w,z = √(N²+V²)/(β_z·k_f·l_w) ≤ R_wz',
       substitution: `N = ${num(momentKNM, 2)}·10³/${num(weldSpacingMm, 0)} = ${num(weldForceFromMomentKN, 1)} кН; V = ${num(weldShearKN, 1)} кН; `
-        + `τ_w = √(${num(weldForceFromMomentKN, 1)}²+${num(weldShearKN, 1)}²)·10³/(0,7·${num(args.weldLegMm, 1)}·${num(weldLengthMm, 0)}) = ${num(weldStressMPa, 1)} МПа`,
+        + `τ_w = √(${num(weldForceFromMomentKN, 1)}²+${num(weldShearKN, 1)}²)·10³/(0,7·${num(args.weldLegMm, 1)}·${num(weldLengthMm, 0)}) = ${num(weldStressMPa, 1)} МПа ≤ ${num(args.rwfMPa, 1)} МПа; `
+        + `τ_w,z = ${num(weldResultantKN, 1)}·10³/(1,0·${num(args.weldLegMm, 1)}·${num(weldLengthMm, 0)}) = ${num(weldStressZMPa, 1)} МПа ≤ ${num(rwzMPa, 1)} МПа`,
       result: weldPasses ? 'шов проходит' : 'шов не проходит',
-      clauseRef: 'СП 16.13330.2017 п. 14.1.16',
+      clauseRef: 'СП 16.13330.2017 п. 14.1.16, формулы (176), (177)',
     },
     {
       stepTitle: 'Итоговая проверка консоли',
@@ -451,6 +470,8 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     torsionPasses,
     shearTotalMPa,
     weldStressMPa,
+    weldStressZMPa,
+    rwzMPa,
     weldForceFromMomentKN,
     weldShearKN,
     weldLengthMm,
@@ -458,6 +479,8 @@ export function checkSteelCorbel(args: SteelCorbelArgs): SteelCorbelResult {
     stressPasses,
     shearPasses,
     deflectionPasses,
+    weldPassesMetal,
+    weldPassesFusion,
     weldPasses,
     utilization,
     passes,

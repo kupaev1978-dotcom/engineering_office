@@ -33,6 +33,7 @@ import {
   calculateSoilSettlement,
   checkBoltedConnection,
   checkFilletWeld,
+  checkFrictionConnection,
   checkPileFoundation,
   checkRcColumnEccentric,
   checkRcSlabTwoWay,
@@ -40,7 +41,11 @@ import {
   checkSteelColumnBase,
   checkStripFooting,
   checkTimberElementSp64,
+  FRICTION_BOLT_CLASSES,
+  FRICTION_SURFACES,
   TIMBER_GRADE_PARAMS,
+  type FrictionBoltClass,
+  type FrictionSurfaceKind,
   type TimberGradeId,
 } from '../../core/structural/loadsAndElements';
 import {
@@ -51,8 +56,9 @@ import {
 } from '../../core/structural/soilFoundationSp22';
 import {
   checkFootingBearing,
+  checkRcAdoptedReinforcement,
   checkRcShearAndCracking,
-  checkSlabPunchingShear,
+  checkRcSlabShear,
   checkSteelColumnBuckling,
   type SteelBucklingCurve,
 } from '../../core/structural/normChecks';
@@ -76,9 +82,12 @@ import {
 } from '../../core/structural/masonryChecks';
 import {
   STEEL_LOCAL_MEMBER_LABELS,
+  STEEL_WEB_PANEL_SUPPORT_LABELS,
   STEEL_WELD_SEAM_LABELS,
   checkSteelLocalStability,
+  checkSteelWebPanel,
   type SteelLocalMemberKind,
+  type SteelWebPanelFlangeSupport,
   type SteelWeldSeamType,
 } from '../../core/structural/steelLocalStability';
 import { checkSteelEccentricCompression } from '../../core/structural/steelEccentric';
@@ -147,12 +156,18 @@ import { DESIGNER_MODULE_LABELS, getDesignerGroup, type DesignerGroupId, type De
 /** Проверка пакетного режима → модуль формы, из которой берутся её общие параметры. */
 const BATCH_KIND_MODULE: Partial<Record<BatchCheckKind, DesignerModule>> = {
   'rc-shear-crack': 'rc-shear-crack',
-  'punching-shear': 'punching-shear',
+  'punching-shear': 'slab-punching',
+  'rc-adopted-rebar': 'rc-adopted-rebar',
+  'rc-slab-transverse': 'rc-slab-transverse',
   'steel-buckling': 'steel-buckling',
   'footing-bearing': 'footing-bearing',
   masonry: 'masonry',
   'steel-local': 'steel-local',
+  'steel-web-panel': 'steel-web-panel',
   'steel-corbel': 'steel-corbel',
+  'steel-bolts': 'steel-joints',
+  'steel-friction': 'steel-friction',
+  'steel-weld': 'steel-joints',
   'masonry-anchor': 'anchors-base',
   'fire-resistance': 'fire-resistance',
   'elastic-strip': 'elastic-foundation',
@@ -242,13 +257,14 @@ export function DesignerChecksWorkspace({
   const [rwdPhi, setRwdPhi] = useState('28'), [rwdGamma, setRwdGamma] = useState('18.5'), [rwdRgr, setRwdRgr] = useState('220');
   const [rwdMu, setRwdMu] = useState('0.45'), [rwdQ, setRwdQ] = useState('10');
 
-  // 3b. Slab Punching (SP 63)
+  // 3b. Slab Punching (SP 63, единый модуль)
   const [pchPos, setPchPos] = useState<PunchingColumnPosition>('interior');
   const [pchA, setPchA] = useState('400'), [pchB, setPchB] = useState('400');
   const [pchH, setPchH] = useState('220'), [pchCov, setPchCov] = useState('35');
   const [pchConc, setPchConc] = useState<ConcreteClassId>('B25');
   const [pchF, setPchF] = useState('520'), [pchMx, setPchMx] = useState('25'), [pchMy, setPchMy] = useState('10');
   const [pchHole, setPchHole] = useState('0');
+  const [pchStirArea, setPchStirArea] = useState('50.3'), [pchRsw, setPchRsw] = useState('240');
 
   // 3c. Anchor Group & Baseplate / Embedded Plate
   const [ancClass, setAncClass] = useState<AnchorBoltClass>('M24-09G2S');
@@ -277,6 +293,7 @@ export function DesignerChecksWorkspace({
   // 4. Steel joints (Bolts, Weld, Base)
   const [jointKind, setJointKind] = useState<'bolts' | 'weld' | 'base'>('bolts');
   const [bN, setBN] = useState('180'), [bCnt, setBCnt] = useState('4'), [bDia, setBDia] = useState('20'), [bPlanes, setBPlanes] = useState('1'), [bThick, setBThick] = useState('12'), [bRbs, setBRbs] = useState('320'), [bRbp, setBRbp] = useState('400');
+  const [bTension, setBTension] = useState('0'), [bRbt, setBRbt] = useState('220');
   const [wForce, setWForce] = useState('240'), [wKf, setWKf] = useState('8'), [wLen, setWLen] = useState('300'), [wRwf, setWRwf] = useState('180'), [wRwz, setWRwz] = useState('170');
   const [bpN, setBpN] = useState('950'), [bpM, setBpM] = useState('45'), [bpB, setBpB] = useState('420'), [bpL, setBpL] = useState('480'), [bpT, setBpT] = useState('28'), [bpC, setBpC] = useState('110'), [bpRb, setBpRb] = useState('14.5'), [bpRy, setBpRy] = useState('240');
 
@@ -324,10 +341,35 @@ export function DesignerChecksWorkspace({
   const [nscClass, setNscClass] = useState<ConcreteClassId>('B25');
   const [nscStirDia, setNscStirDia] = useState('8'), [nscStirLegs, setNscStirLegs] = useState('2'), [nscStirStep, setNscStirStep] = useState('150');
   const [nscMainAs, setNscMainAs] = useState('1256'), [nscMainDia, setNscMainDia] = useState('20'), [nscCrackLim, setNscCrackLim] = useState('0.3');
+  const [nscRsw, setNscRsw] = useState('280'), [nscBentAs, setNscBentAs] = useState('0'), [nscBentAngle, setNscBentAngle] = useState('45');
 
-  const [npsF, setNpsF] = useState('340'), [npsMx, setNpsMx] = useState('25'), [npsMy, setNpsMy] = useState('10');
-  const [npsA, setNpsA] = useState('400'), [npsB, setNpsB] = useState('400'), [npsH, setNpsH] = useState('220');
-  const [npsCov, setNpsCov] = useState('35'), [npsClass, setNpsClass] = useState<ConcreteClassId>('B25');
+  // Проверка принятого армирования по прочности (СП 63)
+  const [rabKind, setRabKind] = useState<'beam' | 'slab' | 'column'>('beam');
+  const [rabB, setRabB] = useState('300'), [rabH, setRabH] = useState('550'), [rabCov, setRabCov] = useState('45');
+  const [rabConc, setRabConc] = useState<ConcreteClassId>('B25'), [rabGrade, setRabGrade] = useState<RebarGradeId>('A500C');
+  const [rabAs, setRabAs] = useState('1256'), [rabAsc, setRabAsc] = useState('0');
+  const [rabM, setRabM] = useState('180'), [rabN, setRabN] = useState('0'), [rabL0, setRabL0] = useState('4.2');
+
+  // Поперечная арматура плиты (срез плиты, СП 63)
+  const [sltQ, setSltQ] = useState('95'), [sltH, setSltH] = useState('200'), [sltCov, setSltCov] = useState('30');
+  const [sltConc, setSltConc] = useState<ConcreteClassId>('B25');
+  const [sltDia, setSltDia] = useState(''), [sltLegs, setSltLegs] = useState('2'), [sltSpacing, setSltSpacing] = useState('');
+  const [sltRsw, setSltRsw] = useState('280');
+
+  // Устойчивость отсека стенки (СП 16 п. 8.5.2)
+  const [swpH, setSwpH] = useState('900'), [swpTw, setSwpTw] = useState('6');
+  const [swpBf, setSwpBf] = useState('250'), [swpTf, setSwpTf] = useState('14');
+  const [swpRy, setSwpRy] = useState('240'), [swpM, setSwpM] = useState('320'), [swpQ, setSwpQ] = useState('120');
+  const [swpA, setSwpA] = useState('1400'), [swpWeld, setSwpWeld] = useState<SteelWeldSeamType>('double');
+  const [swpSupport, setSwpSupport] = useState<SteelWebPanelFlangeSupport>('other');
+  const [swpF, setSwpF] = useState('0'), [swpLef, setSwpLef] = useState('');
+
+  // Фрикционный стык (СП 16 п. 14.3)
+  const [frClass, setFrClass] = useState<FrictionBoltClass>('10.9');
+  const [frDia, setFrDia] = useState('20'), [frCount, setFrCount] = useState('8'), [frPlanes, setFrPlanes] = useState('1');
+  const [frN, setFrN] = useState('320'), [frSurface, setFrSurface] = useState<FrictionSurfaceKind>('flame');
+  const [frLoading, setFrLoading] = useState<'static' | 'dynamic'>('static');
+  const [frRbt, setFrRbt] = useState('770'), [frTension, setFrTension] = useState('0');
 
   const [nsbN, setNsbN] = useState('850'), [nsbLef, setNsbLef] = useState('4.2'), [nsbA, setNsbA] = useState('79.6');
   const [nsbImin, setNsbImin] = useState('2920'), [nsbRy, setNsbRy] = useState('240'), [nsbCurve, setNsbCurve] = useState<SteelBucklingCurve>('b');
@@ -355,7 +397,7 @@ export function DesignerChecksWorkspace({
   const [cbP, setCbP] = useState('40'), [cbQ, setCbQ] = useState('6');
   const [cbRy, setCbRy] = useState('240'), [cbGammaC, setCbGammaC] = useState('1');
   const [cbDefl, setCbDefl] = useState('200');
-  const [cbKf, setCbKf] = useState('10'), [cbRwf, setCbRwf] = useState('180');
+  const [cbKf, setCbKf] = useState('10'), [cbRwf, setCbRwf] = useState('180'), [cbRwz, setCbRwz] = useState('170');
   const [cbSelfWeight, setCbSelfWeight] = useState(true);
   const [cbTw, setCbTw] = useState(''), [cbTf, setCbTf] = useState('');
   const [cbBracing, setCbBracing] = useState('');
@@ -563,6 +605,8 @@ export function DesignerChecksWorkspace({
             momentXKNM: parseNum(pchMx || '0'),
             momentYKNM: parseNum(pchMy || '0'),
             openingDeductionMm: parseNum(pchHole || '0'),
+            stirrupAreaPerPerimeterStepMm2: pchStirArea.trim() ? parseNum(pchStirArea) : undefined,
+            rebarRswMPa: pchRsw.trim() ? parseNum(pchRsw) : undefined,
           }),
         };
       }
@@ -611,7 +655,16 @@ export function DesignerChecksWorkspace({
       }
       if (mod === 'steel-joints') {
         if (jointKind === 'bolts') {
-          return { ok: true as const, kind: 'bolts' as const, res: checkBoltedConnection({ shearForceKN: parseNum(bN), boltCount: parseNum(bCnt), boltDiameterMm: parseNum(bDia), shearPlanes: parseNum(bPlanes), sumPlateThicknessMm: parseNum(bThick), rbsMPa: parseNum(bRbs), rbpMPa: parseNum(bRbp) }) };
+          return {
+            ok: true as const, kind: 'bolts' as const,
+            res: checkBoltedConnection({
+              shearForceKN: parseNum(bN), boltCount: parseNum(bCnt), boltDiameterMm: parseNum(bDia),
+              shearPlanes: parseNum(bPlanes), sumPlateThicknessMm: parseNum(bThick),
+              rbsMPa: parseNum(bRbs), rbpMPa: parseNum(bRbp),
+              tensionForceKN: parseNum(bTension || '0'),
+              rbtMPa: bRbt.trim() ? parseNum(bRbt) : undefined,
+            }),
+          };
         }
         if (jointKind === 'weld') {
           return { ok: true as const, kind: 'weld' as const, res: checkFilletWeld({ forceKN: parseNum(wForce), legKfMm: parseNum(wKf), weldLengthMm: parseNum(wLen), rwfMPa: parseNum(wRwf), rwzMPa: parseNum(wRwz) }) };
@@ -717,10 +770,73 @@ export function DesignerChecksWorkspace({
         };
       }
       if (mod === 'rc-shear-crack') {
-        return { ok: true as const, kind: 'rc-shear-crack' as const, res: checkRcShearAndCracking({ shearForceKN: parseNum(nscQ), serviceMomentKNM: parseNum(nscM), widthMm: parseNum(nscB), heightMm: parseNum(nscH), coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia), stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep), mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim) }) };
+        return {
+          ok: true as const, kind: 'rc-shear-crack' as const,
+          res: checkRcShearAndCracking({
+            shearForceKN: parseNum(nscQ), serviceMomentKNM: parseNum(nscM), widthMm: parseNum(nscB), heightMm: parseNum(nscH),
+            coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia),
+            stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep),
+            mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim),
+            rswMPa: nscRsw.trim() ? parseNum(nscRsw) : undefined,
+            bentBarAreaMm2: parseNum(nscBentAs || '0'),
+            bentBarAngleDeg: parseNum(nscBentAngle || '45'),
+          }),
+        };
       }
-      if (mod === 'punching-shear') {
-        return { ok: true as const, kind: 'punching-shear' as const, res: checkSlabPunchingShear({ forceKN: parseNum(npsF), momentXKNM: parseNum(npsMx), momentYKNM: parseNum(npsMy), columnAMm: parseNum(npsA), columnBMm: parseNum(npsB), slabThicknessMm: parseNum(npsH), coverMm: parseNum(npsCov), concreteClass: npsClass }) };
+      if (mod === 'rc-adopted-rebar') {
+        return {
+          ok: true as const, kind: 'rc-adopted-rebar' as const,
+          res: checkRcAdoptedReinforcement({
+            sectionKind: rabKind,
+            widthMm: parseNum(rabB), heightMm: parseNum(rabH), coverMm: parseNum(rabCov),
+            concreteClass: rabConc, rebarGrade: rabGrade,
+            providedAreaMm2: parseNum(rabAs),
+            providedCompressionAreaMm2: rabAsc.trim() && parseNum(rabAsc) > 0 ? parseNum(rabAsc) : undefined,
+            designMomentKNM: parseNum(rabM || '0'),
+            designAxialForceKN: rabKind === 'column' ? parseNum(rabN || '0') : 0,
+            effectiveLengthM: rabKind === 'column' && rabL0.trim() ? parseNum(rabL0) : undefined,
+          }),
+        };
+      }
+      if (mod === 'rc-slab-transverse') {
+        return {
+          ok: true as const, kind: 'rc-slab-transverse' as const,
+          res: checkRcSlabShear({
+            shearForceKNPerM: parseNum(sltQ),
+            slabThicknessMm: parseNum(sltH), coverMm: parseNum(sltCov), concreteClass: sltConc,
+            stirrupDiaMm: sltDia.trim() ? parseNum(sltDia) : undefined,
+            stirrupLegs: parseInt(sltLegs, 10) || 2,
+            stirrupSpacingMm: sltSpacing.trim() ? parseNum(sltSpacing) : undefined,
+            rswMPa: sltRsw.trim() ? parseNum(sltRsw) : undefined,
+          }),
+        };
+      }
+      if (mod === 'steel-web-panel') {
+        return {
+          ok: true as const, kind: 'steel-web-panel' as const,
+          res: checkSteelWebPanel({
+            heightMm: parseNum(swpH), webThicknessMm: parseNum(swpTw),
+            flangeWidthMm: parseNum(swpBf), flangeThicknessMm: parseNum(swpTf),
+            ryMPa: parseNum(swpRy), momentKNM: parseNum(swpM || '0'), shearForceKN: parseNum(swpQ || '0'),
+            panelLengthMm: parseNum(swpA),
+            weldType: swpWeld,
+            flangeSupport: swpSupport,
+            localForceKN: parseNum(swpF || '0'),
+            localLoadLengthMm: swpLef.trim() ? parseNum(swpLef) : undefined,
+          }),
+        };
+      }
+      if (mod === 'steel-friction') {
+        return {
+          ok: true as const, kind: 'steel-friction' as const,
+          res: checkFrictionConnection({
+            boltClass: frClass, boltDiameterMm: parseNum(frDia), boltCount: parseNum(frCount),
+            frictionPlanes: parseNum(frPlanes), shearForceKN: parseNum(frN),
+            surface: frSurface, loading: frLoading,
+            rbtMPa: frRbt.trim() ? parseNum(frRbt) : undefined,
+            tensionPerBoltKN: parseNum(frTension || '0'),
+          }),
+        };
       }
       if (mod === 'steel-buckling') {
         return { ok: true as const, kind: 'steel-buckling' as const, res: checkSteelColumnBuckling({ axialForceKN: parseNum(nsbN), effectiveLengthM: parseNum(nsbLef), areaCm2: parseNum(nsbA), inertiaMinCm4: parseNum(nsbImin), ryMPa: parseNum(nsbRy), curve: nsbCurve }) };
@@ -778,6 +894,7 @@ export function DesignerChecksWorkspace({
             loadEccentricityMm: parseNum(cbEcc || '0'),
             weldLegMm: parseNum(cbKf),
             rwfMPa: parseNum(cbRwf),
+            rwzMPa: cbRwz.trim() ? parseNum(cbRwz) : undefined,
           }),
         };
       }
@@ -887,10 +1004,10 @@ export function DesignerChecksWorkspace({
     mod, sg, muSnow, w0, kz, cWind, slabT, finishQ, liveQ, floors, tribArea,
     lx, ly, sh, scov, sq, sMode, sConc, sGrade,
     colN, colM, colB, colH, colL0, colCov, colAsProv,
-    pchPos, pchA, pchB, pchH, pchCov, pchConc, pchF, pchMx, pchMy, pchHole,
+    pchPos, pchA, pchB, pchH, pchCov, pchConc, pchF, pchMx, pchMy, pchHole, pchStirArea, pchRsw,
     ancClass, ancConc, ancRows, ancPerRow, ancS1, ancS2, ancC1, ancC2, ancHef, ancN, ancM, ancV, ancCracked,
     ancMode, maMat, maR, maKind, maSteel, maD, maHef, maWall, maCount, maStep, maEdge, maN, maV, maE, maWasher, maRatedN, maRatedV,
-    jointKind, bN, bCnt, bDia, bPlanes, bThick, bRbs, bRbp, wForce, wKf, wLen, wRwf, wRwz, bpN, bpM, bpB, bpL, bpT, bpC, bpRb, bpRy,
+    jointKind, bN, bCnt, bDia, bPlanes, bThick, bRbs, bRbp, bTension, bRbt, wForce, wKf, wLen, wRwf, wRwz, bpN, bpM, bpB, bpL, bpT, bpC, bpRb, bpRy,
     geoKind, geoP, geoD, geoB, geoL, e1, h1, e2, h2, stripN, stripM, stripWall, stripB, stripH, stripD, stripR,
     geoAboveGamma, geoAllowS, geoG1, geoPhi1, geoC1, geoG2, geoPhi2, geoC2, geoSoilKind, geoLiquidity, geoRigidity, geoKappa,
     spRMode, spRKind, spRLiquidity, spRRigidity, spRKappa, spRPhi, spRC, spRGamma, spRGammaAbove, spRThickness,
@@ -900,12 +1017,15 @@ export function DesignerChecksWorkspace({
     nmB, nmH, nmCov, nmConc, nmGrade, nmAs, nmAsc, nmL0, nmN, nmM,
     cfMode, cfB, cfH, cfConc, cfAs, cfDemand, cfThick, cfWidth, cfEf, cfLen,
     rwdH, rwdB, rwdToe, rwdStemT, rwdFootT, rwdPhi, rwdGamma, rwdRgr, rwdMu, rwdQ,
-    nscQ, nscM, nscB, nscH, nscCov, nscClass, nscStirDia, nscStirLegs, nscStirStep, nscMainAs, nscMainDia, nscCrackLim,
-    npsF, npsMx, npsMy, npsA, npsB, npsH, npsCov, npsClass,
+    nscQ, nscM, nscB, nscH, nscCov, nscClass, nscStirDia, nscStirLegs, nscStirStep, nscMainAs, nscMainDia, nscCrackLim, nscRsw, nscBentAs, nscBentAngle,
+    rabKind, rabB, rabH, rabCov, rabConc, rabGrade, rabAs, rabAsc, rabM, rabN, rabL0,
+    sltQ, sltH, sltCov, sltConc, sltDia, sltLegs, sltSpacing, sltRsw,
+    swpH, swpTw, swpBf, swpTf, swpRy, swpM, swpQ, swpA, swpWeld, swpSupport, swpF, swpLef,
+    frClass, frDia, frCount, frPlanes, frN, frSurface, frLoading, frRbt, frTension,
     nsbN, nsbLef, nsbA, nsbImin, nsbRy, nsbCurve,
     seProfile, seN, seM, seLef, seRy, seGammaC, seEta, seCurve,
     slKind, slH, slTw, slBf, slTf, slRy, slLambda, slWeld, slLocalStress, slSpacing,
-    cbKind, cbProfile, cbL, cbP, cbQ, cbRy, cbGammaC, cbDefl, cbKf, cbRwf,
+    cbKind, cbProfile, cbL, cbP, cbQ, cbRy, cbGammaC, cbDefl, cbKf, cbRwf, cbRwz,
     cbSelfWeight, cbTw, cbTf, cbBracing, cbTopFlange, cbEcc,
     nfbN, nfbMx, nfbMy, nfbB, nfbL, nfbD, nfbR,
     masKind, masMat, masR, masB, masH, masWallH, masSupport, masN, masM, masBearW, masBearL, masPattern, masLq, masLspan, masLsup,
@@ -976,8 +1096,10 @@ export function DesignerChecksWorkspace({
       results = [
         { key: 'u', label: 'Критический контур u', value: computed.res.perimeterM, unitId: 'm', precision: 3 },
         { key: 'fb', label: 'Несущая способность бетона F_b,ult', value: computed.res.fbUltKN, unitId: 'kN', precision: 1 },
+        { key: 'util', label: 'Использование с моментами', value: computed.res.totalUtilization, precision: 3 },
         { key: 'qsw', label: 'Поперечная арматура q_sw', value: computed.res.requiredQswKNPerM, precision: 1 },
-        { key: 'passes', label: 'Несущая способность обеспечена', value: computed.res.passes },
+        { key: 'passes', label: 'Бетон воспринимает продавливание', value: computed.res.passes },
+        { key: 'passesRebar', label: 'Продавливание возможно с поперечной арматурой', value: computed.res.passesWithRebar },
       ];
     } else if (computed.kind === 'anchors-base') {
       title = `Анкерный узел ${ancClass} (${ancRows}×${ancPerRow}, N=${ancN} кН, M=${ancM} кН·м)`;
@@ -1002,7 +1124,25 @@ export function DesignerChecksWorkspace({
       ];
     } else if (computed.kind === 'bolts' || computed.kind === 'weld' || computed.kind === 'base') {
       title = `СП 16 Узел КМ (${computed.kind})`;
-      results = [{ key: 'passes', label: 'Условие прочности выполнено', value: computed.res.passes }];
+      if (computed.kind === 'bolts') {
+        results = [
+          { key: 'shear', label: 'Срез/смятие одного болта', value: Math.min(computed.res.oneBoltShearKN, computed.res.oneBoltBearingKN), unitId: 'kN', precision: 1 },
+          { key: 'tension', label: 'Растяжение одного болта N_bt', value: computed.res.oneBoltTensionKN, unitId: 'kN', precision: 1 },
+          { key: 'shearUtil', label: 'Использование по срезу', value: computed.res.shearUtilization, precision: 3 },
+          { key: 'tensionUtil', label: 'Использование по растяжению', value: computed.res.tensionUtilization, precision: 3 },
+          { key: 'combined', label: 'Совместная проверка срез+растяжение', value: computed.res.combinedUtilization, precision: 3 },
+          { key: 'passes', label: 'Условие прочности выполнено', value: computed.res.passes },
+        ];
+      } else if (computed.kind === 'weld') {
+        results = [
+          { key: 'capWeld', label: 'Несущая способность по металлу шва N_wf', value: computed.res.capWeldMetalKN, unitId: 'kN', precision: 1 },
+          { key: 'capFusion', label: 'Несущая способность по границе сплавления N_wz', value: computed.res.capFusionKN, unitId: 'kN', precision: 1 },
+          { key: 'util', label: 'Использование', value: computed.res.utilization, precision: 3 },
+          { key: 'passes', label: 'Условие прочности выполнено', value: computed.res.passes },
+        ];
+      } else {
+        results = [{ key: 'passes', label: 'Условие прочности выполнено', value: computed.res.passes }];
+      }
     } else if (computed.kind === 'strip') {
       title = `СП 22/63 Ленточный фундамент b=${stripB} м`;
       results = [
@@ -1077,17 +1217,52 @@ export function DesignerChecksWorkspace({
       title = `СП 63 Срез и трещины ${nscB}×${nscH} мм (Q=${nscQ} кН)`;
       results = [
         { key: 'qUlt', label: 'Поперечная способность Q_ult', value: computed.res.totalShearCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'qBent', label: 'Вклад отгибов Q_s,inc', value: computed.res.bentBarsCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'rsw', label: 'R_sw принятое', value: computed.res.rswMPaUsed, unitId: 'MPa', precision: 0 },
         { key: 'qsw', label: 'Интенсивность хомутов q_sw', value: computed.res.qswFactKNPerM, precision: 1 },
         { key: 'acrc', label: 'Ширина раскрытия трещин a_crc', value: computed.res.crackWidthMm, unitId: 'mm', precision: 3 },
         { key: 'passes', label: 'Срез и трещины проходят', value: computed.res.shearPasses && computed.res.crackPasses },
       ];
-    } else if (computed.kind === 'punching-shear') {
-      title = `СП 63 Продавливание плиты h=${npsH} мм (F=${npsF} кН)`;
+    } else if (computed.kind === 'rc-adopted-rebar') {
+      title = `СП 63 Принятое армирование ${rabB}×${rabH} мм (${rabKind}, As=${rabAs} мм²)`;
       results = [
-        { key: 'u', label: 'Критический контур u', value: computed.res.perimeterMm, unitId: 'mm', precision: 0 },
-        { key: 'Fb', label: 'Несущая способность F_b,ult', value: computed.res.concreteCapacityKN, unitId: 'kN', precision: 1 },
-        { key: 'util', label: 'Использование с моментами', value: computed.res.totalUtilization, precision: 3 },
-        { key: 'passes', label: 'Продавливание проходит', value: computed.res.passes },
+        { key: 'Mult', label: 'Предельный момент по принятому армированию M_ult', value: computed.res.ultimateMomentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'M', label: 'Расчётный момент', value: computed.res.designMomentKNM, unitId: 'kN_m', precision: 2 },
+        { key: 'x', label: 'Высота сжатой зоны x', value: computed.res.compressionZoneHeightMm, unitId: 'mm', precision: 1 },
+        { key: 'xi', label: 'Относительная высота сжатой зоны ξ', value: computed.res.xi, precision: 3 },
+        { key: 'mu', label: 'Процент армирования μ', value: computed.res.rebarPercent, precision: 3 },
+        { key: 'util', label: 'Использование', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Прочность по принятому армированию обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'rc-slab-transverse') {
+      title = `СП 63 Срез плиты h=${sltH} мм (Q=${sltQ} кН/м)`;
+      results = [
+        { key: 'Qb', label: 'Несущая способность бетона Q_b', value: computed.res.concreteCapacityKNPerM, unitId: 'kN/m', precision: 1 },
+        { key: 'Qmax', label: 'Предел бетонной полосы Q_max', value: computed.res.maxConcreteStrutKNPerM, unitId: 'kN/m', precision: 1 },
+        { key: 'Qult', label: 'Полная несущая способность Q_ult', value: computed.res.totalShearCapacityKNPerM, unitId: 'kN/m', precision: 1 },
+        { key: 'qswReq', label: 'Требуемая поперечная арматура q_sw', value: computed.res.requiredQswKNPerM, unitId: 'kN/m', precision: 1 },
+        { key: 'passes', label: 'Срез плиты обеспечен', value: computed.res.shearPasses },
+      ];
+    } else if (computed.kind === 'steel-web-panel') {
+      title = `СП 16 Отсек стенки h=${swpH} мм, t_w=${swpTw} мм, a=${swpA} мм`;
+      results = [
+        { key: 'sigma', label: 'Нормальное напряжение σ', value: computed.res.sigmaMPa, unitId: 'MPa', precision: 1 },
+        { key: 'sigmaCr', label: 'Критическое σ_cr', value: computed.res.sigmaCrMPa, unitId: 'MPa', precision: 1 },
+        { key: 'tau', label: 'Касательное напряжение τ', value: computed.res.tauMPa, unitId: 'MPa', precision: 1 },
+        { key: 'tauCr', label: 'Критическое τ_cr', value: computed.res.tauCrMPa, unitId: 'MPa', precision: 1 },
+        { key: 'sigmaLoc', label: 'Местное σ_loc / σ_loc,cr', value: computed.res.sigmaLocMPa > 0 ? `${computed.res.sigmaLocMPa.toFixed(1)} / ${computed.res.sigmaLocCrMPa.toFixed(1)}` : '0', unitId: 'MPa' },
+        { key: 'util', label: 'Использование отсека', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Устойчивость отсека обеспечена', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'steel-friction') {
+      title = `СП 16 Фрикционный стык ${frCount}×Ø${frDia} (${frClass}, N=${frN} кН)`;
+      results = [
+        { key: 'qbh', label: 'Q_bh на одну плоскость трения', value: computed.res.qbhPerPlaneKN, unitId: 'kN', precision: 2 },
+        { key: 'gammaH', label: 'Коэффициент надежности γ_h', value: computed.res.gammaH, precision: 2 },
+        { key: 'gammaB', label: 'Коэффициент условий работы γ_b', value: computed.res.gammaB, precision: 2 },
+        { key: 'capacity', label: 'Несущая способность соединения', value: computed.res.totalCapacityKN, unitId: 'kN', precision: 1 },
+        { key: 'util', label: 'Использование', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Фрикционный стык проходит', value: computed.res.passes },
       ];
     } else if (computed.kind === 'steel-buckling') {
       title = `СП 16 Устойчивость стойки (N=${nsbN} кН, l_ef=${nsbLef} м)`;
@@ -1142,6 +1317,8 @@ export function DesignerChecksWorkspace({
         { key: 'web', label: 'Местная устойчивость стенки и полки', value: computed.res.webPasses && computed.res.flangePasses },
         { key: 'tw', label: 'Толщины сечения t_w / t_f, мм', value: `${computed.res.webThicknessMm} / ${computed.res.flangeThicknessMm}${computed.res.thicknessEstimated ? ' (оценка)' : ''}` },
         { key: 'weld', label: 'Напряжение в шве τ_w', value: computed.res.weldStressMPa, unitId: 'MPa', precision: 1 },
+        { key: 'weldZ', label: 'Напряжение по границе сплавления τ_w,z', value: computed.res.weldStressZMPa, unitId: 'MPa', precision: 1 },
+        { key: 'weldPass', label: 'Сварной шов (R_wf и R_wz) проходит', value: computed.res.weldPasses },
         { key: 'util', label: 'Использование по худшему условию', value: computed.res.utilization, precision: 3 },
         { key: 'passes', label: 'Консоль проходит', value: computed.res.passes },
       ];
@@ -1443,11 +1620,17 @@ export function DesignerChecksWorkspace({
   const batchDefaultLoadText = (kind: BatchCheckKind = batchKind) => {
     switch (kind) {
       case 'rc-shear-crack': return nscQ;
-      case 'punching-shear': return npsF;
+      case 'punching-shear': return pchF;
+      case 'rc-adopted-rebar': return rabM;
+      case 'rc-slab-transverse': return sltQ;
       case 'steel-buckling': return nsbN;
       case 'masonry': return masN;
       case 'steel-local': return slLambda;
+      case 'steel-web-panel': return swpM;
       case 'steel-corbel': return cbKind === 'uniform' ? cbQ : cbP;
+      case 'steel-bolts': return bN;
+      case 'steel-friction': return frN;
+      case 'steel-weld': return wForce;
       case 'masonry-anchor': return maN;
       case 'fire-resistance': return frLoad;
       case 'elastic-strip': return efQ;
@@ -1465,6 +1648,8 @@ export function DesignerChecksWorkspace({
     setBatchOutcomes(null);
     const target = BATCH_KIND_MODULE[next];
     if (target) setMod(target);
+    if (next === 'steel-bolts') setJointKind('bolts');
+    if (next === 'steel-weld') setJointKind('weld');
     if (next === 'masonry-anchor') setAncMode('masonry');
     if (next === 'elastic-strip' || next === 'elastic-slab') setEfKind(next === 'elastic-slab' ? 'slab' : 'strip');
   };
@@ -1483,6 +1668,9 @@ export function DesignerChecksWorkspace({
           coverMm: parseNum(nscCov), concreteClass: nscClass, stirrupDiaMm: parseNum(nscStirDia),
           stirrupLegs: parseNum(nscStirLegs), stirrupSpacingMm: parseNum(nscStirStep),
           mainRebarAreaMm2: parseNum(nscMainAs), mainBarDiaMm: parseNum(nscMainDia), crackLimitMm: parseNum(nscCrackLim),
+          rswMPa: nscRsw.trim() ? parseNum(nscRsw) : undefined,
+          bentBarAreaMm2: parseNum(nscBentAs || '0'),
+          bentBarAngleDeg: parseNum(nscBentAngle || '45'),
         },
       };
     }
@@ -1490,9 +1678,86 @@ export function DesignerChecksWorkspace({
       return {
         kind: 'punching-shear',
         args: {
-          forceKN: parseNum(npsF), momentXKNM: parseNum(npsMx), momentYKNM: parseNum(npsMy),
-          columnAMm: parseNum(npsA), columnBMm: parseNum(npsB), slabThicknessMm: parseNum(npsH),
-          coverMm: parseNum(npsCov), concreteClass: npsClass,
+          forceKN: parseNum(pchF), momentXKNM: parseNum(pchMx || '0'), momentYKNM: parseNum(pchMy || '0'),
+          columnAMm: parseNum(pchA), columnBMm: parseNum(pchB), slabThicknessMm: parseNum(pchH),
+          coverMm: parseNum(pchCov), concreteClass: pchConc,
+          columnPosition: pchPos,
+          openingDeductionMm: parseNum(pchHole || '0'),
+          stirrupAreaPerPerimeterStepMm2: pchStirArea.trim() ? parseNum(pchStirArea) : undefined,
+          rebarRswMPa: pchRsw.trim() ? parseNum(pchRsw) : undefined,
+        },
+      };
+    }
+    if (kind === 'rc-adopted-rebar') {
+      return {
+        kind: 'rc-adopted-rebar',
+        args: {
+          sectionKind: rabKind,
+          widthMm: parseNum(rabB), heightMm: parseNum(rabH), coverMm: parseNum(rabCov),
+          concreteClass: rabConc, rebarGrade: rabGrade, providedAreaMm2: parseNum(rabAs),
+          providedCompressionAreaMm2: rabAsc.trim() && parseNum(rabAsc) > 0 ? parseNum(rabAsc) : undefined,
+          designMomentKNM: parseNum(rabM || '0'),
+          designAxialForceKN: rabKind === 'column' ? parseNum(rabN || '0') : 0,
+          effectiveLengthM: rabKind === 'column' && rabL0.trim() ? parseNum(rabL0) : undefined,
+        },
+      };
+    }
+    if (kind === 'rc-slab-transverse') {
+      return {
+        kind: 'rc-slab-transverse',
+        args: {
+          shearForceKNPerM: parseNum(sltQ),
+          slabThicknessMm: parseNum(sltH), coverMm: parseNum(sltCov), concreteClass: sltConc,
+          stirrupDiaMm: sltDia.trim() ? parseNum(sltDia) : undefined,
+          stirrupLegs: parseInt(sltLegs, 10) || 2,
+          stirrupSpacingMm: sltSpacing.trim() ? parseNum(sltSpacing) : undefined,
+          rswMPa: sltRsw.trim() ? parseNum(sltRsw) : undefined,
+        },
+      };
+    }
+    if (kind === 'steel-web-panel') {
+      return {
+        kind: 'steel-web-panel',
+        args: {
+          heightMm: parseNum(swpH), webThicknessMm: parseNum(swpTw),
+          flangeWidthMm: parseNum(swpBf), flangeThicknessMm: parseNum(swpTf),
+          ryMPa: parseNum(swpRy), momentKNM: parseNum(swpM || '0'), shearForceKN: parseNum(swpQ || '0'),
+          panelLengthMm: parseNum(swpA), weldType: swpWeld, flangeSupport: swpSupport,
+          localForceKN: parseNum(swpF || '0'),
+          localLoadLengthMm: swpLef.trim() ? parseNum(swpLef) : undefined,
+        },
+      };
+    }
+    if (kind === 'steel-bolts') {
+      return {
+        kind: 'steel-bolts',
+        args: {
+          shearForceKN: parseNum(bN), boltCount: parseNum(bCnt), boltDiameterMm: parseNum(bDia),
+          shearPlanes: parseNum(bPlanes), sumPlateThicknessMm: parseNum(bThick),
+          rbsMPa: parseNum(bRbs), rbpMPa: parseNum(bRbp),
+          tensionForceKN: parseNum(bTension || '0'),
+          rbtMPa: bRbt.trim() ? parseNum(bRbt) : undefined,
+        },
+      };
+    }
+    if (kind === 'steel-friction') {
+      return {
+        kind: 'steel-friction',
+        args: {
+          boltClass: frClass, boltDiameterMm: parseNum(frDia), boltCount: parseNum(frCount),
+          frictionPlanes: parseNum(frPlanes), shearForceKN: parseNum(frN),
+          surface: frSurface, loading: frLoading,
+          rbtMPa: frRbt.trim() ? parseNum(frRbt) : undefined,
+          tensionPerBoltKN: parseNum(frTension || '0'),
+        },
+      };
+    }
+    if (kind === 'steel-weld') {
+      return {
+        kind: 'steel-weld',
+        args: {
+          forceKN: parseNum(wForce), legKfMm: parseNum(wKf), weldLengthMm: parseNum(wLen),
+          rwfMPa: parseNum(wRwf), rwzMPa: parseNum(wRwz),
         },
       };
     }
@@ -1550,6 +1815,7 @@ export function DesignerChecksWorkspace({
           loadEccentricityMm: parseNum(cbEcc || '0'),
           weldLegMm: parseNum(cbKf),
           rwfMPa: parseNum(cbRwf),
+          rwzMPa: cbRwz.trim() ? parseNum(cbRwz) : undefined,
         },
       };
     }
@@ -2300,6 +2566,8 @@ export function DesignerChecksWorkspace({
             <label>Неуравновешенный момент Mx, кН·м<input inputMode="decimal" value={pchMx} onChange={e => setPchMx(e.target.value)} /></label>
             <label>Момент My, кН·м<input inputMode="decimal" value={pchMy} onChange={e => setPchMy(e.target.value)} /></label>
             <label>Вычет проёма в контуре, мм<input inputMode="numeric" value={pchHole} onChange={e => setPchHole(e.target.value)} /></label>
+            <label>Площадь попер. арматуры на шаг, мм²<input inputMode="decimal" value={pchStirArea} onChange={e => setPchStirArea(e.target.value)} /></label>
+            <label>R_sw поперечной арматуры, МПа<input inputMode="decimal" value={pchRsw} onChange={e => setPchRsw(e.target.value)} /></label>
           </div>
           {computed.ok && computed.kind === 'slab-punching' && (
             <div className="structural-diagram-card" style={{ marginTop: 12 }}>
@@ -2505,6 +2773,8 @@ export function DesignerChecksWorkspace({
               <label>Толщина пакета Σt, мм<input inputMode="decimal" value={bThick} onChange={e => setBThick(e.target.value)} /></label>
               <label>Rbs, МПа<input inputMode="decimal" value={bRbs} onChange={e => setBRbs(e.target.value)} /></label>
               <label>Rbp, МПа<input inputMode="decimal" value={bRbp} onChange={e => setBRbp(e.target.value)} /></label>
+              <label>Растягивающая сила N_t, кН<input inputMode="decimal" value={bTension} onChange={e => setBTension(e.target.value)} /></label>
+              <label>Rbt растяжению болта, МПа<input inputMode="decimal" value={bRbt} onChange={e => setBRbt(e.target.value)} /></label>
             </div>
           ) : jointKind === 'weld' ? (
             <div className="form-grid">
@@ -2718,20 +2988,134 @@ export function DesignerChecksWorkspace({
           <label>Площадь растянутой арматуры As, мм²<input inputMode="decimal" value={nscMainAs} onChange={e => setNscMainAs(e.target.value)} /></label>
           <label>Диаметр продольной арматуры, мм<input inputMode="decimal" value={nscMainDia} onChange={e => setNscMainDia(e.target.value)} /></label>
           <label>Предел раскрытия трещин a_crc,ult, мм<input inputMode="decimal" value={nscCrackLim} onChange={e => setNscCrackLim(e.target.value)} /></label>
+          <label>R_sw поперечной арматуры, МПа<input inputMode="decimal" value={nscRsw} onChange={e => setNscRsw(e.target.value)} /></label>
+          <label>Отгибы A_s,inc, мм²<input inputMode="decimal" value={nscBentAs} onChange={e => setNscBentAs(e.target.value)} /></label>
+          <label>Угол отгибов α, °<input inputMode="decimal" value={nscBentAngle} onChange={e => setNscBentAngle(e.target.value)} /></label>
         </div>
       )}
 
-      {mod === 'punching-shear' && (
-        <div className="form-grid">
-          <label>Усилие продавливания F, кН<input inputMode="decimal" value={npsF} onChange={e => setNpsF(e.target.value)} /></label>
-          <label>Момент Mx, кН·м<input inputMode="decimal" value={npsMx} onChange={e => setNpsMx(e.target.value)} /></label>
-          <label>Момент My, кН·м<input inputMode="decimal" value={npsMy} onChange={e => setNpsMy(e.target.value)} /></label>
-          <label>Размер колонны a, мм<input inputMode="decimal" value={npsA} onChange={e => setNpsA(e.target.value)} /></label>
-          <label>Размер колонны b, мм<input inputMode="decimal" value={npsB} onChange={e => setNpsB(e.target.value)} /></label>
-          <label>Толщина плиты h, мм<input inputMode="decimal" value={npsH} onChange={e => setNpsH(e.target.value)} /></label>
-          <label>Привязка арматуры a0, мм<input inputMode="decimal" value={npsCov} onChange={e => setNpsCov(e.target.value)} /></label>
-          <label>Класс бетона<select value={npsClass} onChange={e => setNpsClass(e.target.value as ConcreteClassId)}><option value="B15">B15</option><option value="B20">B20</option><option value="B25">B25</option><option value="B30">B30</option><option value="B35">B35</option><option value="B40">B40</option></select></label>
-        </div>
+      {mod === 'rc-adopted-rebar' && (
+        <>
+          <div className="form-grid">
+            <label>Вид элемента
+              <select value={rabKind} onChange={e => setRabKind(e.target.value as 'beam' | 'slab' | 'column')}>
+                <option value="beam">Балка (изгиб)</option>
+                <option value="slab">Плита (изгиб, 1 м)</option>
+                <option value="column">Колонна (внецентренное сжатие)</option>
+              </select>
+            </label>
+            <label>Класс бетона<select value={rabConc} onChange={e => setRabConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Класс арматуры<select value={rabGrade} onChange={e => setRabGrade(e.target.value as RebarGradeId)}><option value="A240">A240</option><option value="A400">A400</option><option value="A500C">A500C</option></select></label>
+            <label>Ширина b, мм<input inputMode="numeric" value={rabB} onChange={e => setRabB(e.target.value)} /></label>
+            <label>Высота h, мм<input inputMode="numeric" value={rabH} onChange={e => setRabH(e.target.value)} /></label>
+            <label>Привязка a, мм<input inputMode="numeric" value={rabCov} onChange={e => setRabCov(e.target.value)} /></label>
+            <label>Принятая As, мм²<input inputMode="decimal" value={rabAs} onChange={e => setRabAs(e.target.value)} /></label>
+            <label>Принятая As′, мм² (сжатая)<input inputMode="decimal" value={rabAsc} onChange={e => setRabAsc(e.target.value)} placeholder="0 или = As для колонны" /></label>
+            <label>Момент M, кН·м<input inputMode="decimal" value={rabM} onChange={e => setRabM(e.target.value)} /></label>
+            {rabKind === 'column' && (
+              <>
+                <label>Продольная сила N, кН<input inputMode="decimal" value={rabN} onChange={e => setRabN(e.target.value)} /></label>
+                <label>Расчётная длина l₀, м<input inputMode="decimal" value={rabL0} onChange={e => setRabL0(e.target.value)} /></label>
+              </>
+            )}
+          </div>
+          {computed.ok && computed.kind === 'rc-adopted-rebar' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              Принято As = {fmt(computed.res.providedAreaMm2, 0)} мм² (μ = {fmt(computed.res.rebarPercent, 3)} %): M_ult = <b>{fmt(computed.res.ultimateMomentKNM, 1)} кН·м</b> против M = {fmt(computed.res.designMomentKNM, 1)} кН·м · использование <b>{fmt(computed.res.utilization * 100, 0)} %</b> · {computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'rc-slab-transverse' && (
+        <>
+          <div className="form-grid">
+            <label>Поперечная сила Q, кН/м<input inputMode="decimal" value={sltQ} onChange={e => setSltQ(e.target.value)} /></label>
+            <label>Толщина плиты h, мм<input inputMode="numeric" value={sltH} onChange={e => setSltH(e.target.value)} /></label>
+            <label>Привязка арматуры a, мм<input inputMode="numeric" value={sltCov} onChange={e => setSltCov(e.target.value)} /></label>
+            <label>Класс бетона<select value={sltConc} onChange={e => setSltConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Диаметр хомутов (если есть), мм<input inputMode="decimal" value={sltDia} onChange={e => setSltDia(e.target.value)} placeholder="не заданы" /></label>
+            <label>Ветвей поперечной арматуры<input inputMode="numeric" value={sltLegs} onChange={e => setSltLegs(e.target.value)} /></label>
+            <label>Шаг хомутов, мм<input inputMode="decimal" value={sltSpacing} onChange={e => setSltSpacing(e.target.value)} placeholder="не задан" /></label>
+            <label>R_sw, МПа<input inputMode="decimal" value={sltRsw} onChange={e => setSltRsw(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'rc-slab-transverse' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              Q_b бетона = <b>{fmt(computed.res.concreteCapacityKNPerM, 1)} кН/м</b> · Q_ult = {fmt(computed.res.totalShearCapacityKNPerM, 1)} кН/м ·{' '}
+              {computed.res.transverseRequired
+                ? (computed.res.shearPasses ? `требуется поперечная арматура q_sw = ${fmt(computed.res.requiredQswKNPerM, 1)} кН/м, шаг ≤ ${computed.res.recommendedStirrupSpacingMm} мм` : 'ПЕРЕГРУЗ — увеличьте толщину плиты или поперечную арматуру')
+                : 'поперечная арматура не требуется'}
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'steel-web-panel' && (
+        <>
+          <div className="form-grid">
+            <label>Высота сечения h, мм<input inputMode="decimal" value={swpH} onChange={e => setSwpH(e.target.value)} /></label>
+            <label>Толщина стенки t_w, мм<input inputMode="decimal" value={swpTw} onChange={e => setSwpTw(e.target.value)} /></label>
+            <label>Ширина полки b_f, мм<input inputMode="decimal" value={swpBf} onChange={e => setSwpBf(e.target.value)} /></label>
+            <label>Толщина полки t_f, мм<input inputMode="decimal" value={swpTf} onChange={e => setSwpTf(e.target.value)} /></label>
+            <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={swpRy} onChange={e => setSwpRy(e.target.value)} /></label>
+            <label>Момент в отсеке M, кН·м<input inputMode="decimal" value={swpM} onChange={e => setSwpM(e.target.value)} /></label>
+            <label>Поперечная сила в отсеке Q, кН<input inputMode="decimal" value={swpQ} onChange={e => setSwpQ(e.target.value)} /></label>
+            <label>Шаг поперечных рёбер a, мм<input inputMode="numeric" value={swpA} onChange={e => setSwpA(e.target.value)} /></label>
+            <label>Поясные швы
+              <select value={swpWeld} onChange={e => setSwpWeld(e.target.value as SteelWeldSeamType)}>
+                {(Object.keys(STEEL_WELD_SEAM_LABELS) as SteelWeldSeamType[]).map(id => (
+                  <option key={id} value={id}>{STEEL_WELD_SEAM_LABELS[id]}</option>
+                ))}
+              </select>
+            </label>
+            <label>Условия работы пояса (β)
+              <select value={swpSupport} onChange={e => setSwpSupport(e.target.value as SteelWebPanelFlangeSupport)}>
+                {(Object.keys(STEEL_WEB_PANEL_SUPPORT_LABELS) as SteelWebPanelFlangeSupport[]).map(id => (
+                  <option key={id} value={id}>{STEEL_WEB_PANEL_SUPPORT_LABELS[id]}</option>
+                ))}
+              </select>
+            </label>
+            <label>Сосредоточенная сила F, кН<input inputMode="decimal" value={swpF} onChange={e => setSwpF(e.target.value)} /></label>
+            <label>Длина распределения l_ef, мм<input inputMode="decimal" value={swpLef} onChange={e => setSwpLef(e.target.value)} placeholder="если F > 0" /></label>
+          </div>
+          {computed.ok && computed.kind === 'steel-web-panel' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              λ̄_w = {fmt(computed.res.webSlenderness, 2)} · σ/σ_cr = {fmt(computed.res.sigmaMPa, 1)}/{fmt(computed.res.sigmaCrMPa, 1)} МПа · τ/τ_cr = {fmt(computed.res.tauMPa, 1)}/{fmt(computed.res.tauCrMPa, 1)} МПа · использование <b>{fmt(computed.res.utilization * 100, 0)} %</b> · {computed.res.checkRequired ? (computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ') : 'проверка по п. 8.5.1 не требуется'}
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'steel-friction' && (
+        <>
+          <div className="form-grid">
+            <label>Класс болтов<select value={frClass} onChange={e => { const next = e.target.value as FrictionBoltClass; setFrClass(next); setFrRbt(String(FRICTION_BOLT_CLASSES[next].rbtDefaultMPa)); }}>{(Object.keys(FRICTION_BOLT_CLASSES) as FrictionBoltClass[]).map(c => <option key={c} value={c}>{FRICTION_BOLT_CLASSES[c].label}</option>)}</select></label>
+            <label>Диаметр болта, мм<input inputMode="numeric" value={frDia} onChange={e => setFrDia(e.target.value)} /></label>
+            <label>Число болтов<input inputMode="numeric" value={frCount} onChange={e => setFrCount(e.target.value)} /></label>
+            <label>Плоскостей трения<input inputMode="numeric" value={frPlanes} onChange={e => setFrPlanes(e.target.value)} /></label>
+            <label>Сдвигающая сила N, кН<input inputMode="decimal" value={frN} onChange={e => setFrN(e.target.value)} /></label>
+            <label>Обработка поверхностей
+              <select value={frSurface} onChange={e => setFrSurface(e.target.value as FrictionSurfaceKind)}>
+                {(Object.keys(FRICTION_SURFACES) as FrictionSurfaceKind[]).map(s => (
+                  <option key={s} value={s}>{FRICTION_SURFACES[s].label} (μ = {FRICTION_SURFACES[s].mu})</option>
+                ))}
+              </select>
+            </label>
+            <label>Нагрузка
+              <select value={frLoading} onChange={e => setFrLoading(e.target.value as 'static' | 'dynamic')}>
+                <option value="static">Статическая</option>
+                <option value="dynamic">Динамическая / подвижная</option>
+              </select>
+            </label>
+            <label>R_bt болта, МПа<input inputMode="decimal" value={frRbt} onChange={e => setFrRbt(e.target.value)} /></label>
+            <label>Растяжение на болт N_t, кН<input inputMode="decimal" value={frTension} onChange={e => setFrTension(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'steel-friction' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              Q_bh = {fmt(computed.res.qbhPerPlaneKN, 2)} кН на плоскость · γ_b = {fmt(computed.res.gammaB, 2)} · N_cap = <b>{fmt(computed.res.totalCapacityKN, 1)} кН</b> · использование {fmt(computed.res.utilization * 100, 0)} % · {computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}
+            </div>
+          )}
+        </>
       )}
 
       {mod === 'steel-buckling' && (
@@ -2894,6 +3278,7 @@ export function DesignerChecksWorkspace({
             <label>Предельный прогиб L/n<input inputMode="numeric" value={cbDefl} onChange={e => setCbDefl(e.target.value)} /></label>
             <label>Катет сварного шва k_f, мм<input inputMode="decimal" value={cbKf} onChange={e => setCbKf(e.target.value)} /></label>
             <label>R_wf шва, МПа<input inputMode="decimal" value={cbRwf} onChange={e => setCbRwf(e.target.value)} /></label>
+            <label>R_wz границы сплавления, МПа<input inputMode="decimal" value={cbRwz} onChange={e => setCbRwz(e.target.value)} /></label>
             <label>Толщина стенки t_w по сортаменту, мм<input inputMode="decimal" value={cbTw} onChange={e => setCbTw(e.target.value)} placeholder="оценка по A" /></label>
             <label>Толщина полки t_f по сортаменту, мм<input inputMode="decimal" value={cbTf} onChange={e => setCbTf(e.target.value)} placeholder="оценка 1,6·t_w" /></label>
             <label>Раскрепление сжатого пояса l_ef, м<input inputMode="decimal" value={cbBracing} onChange={e => setCbBracing(e.target.value)} placeholder="весь вылет" /></label>

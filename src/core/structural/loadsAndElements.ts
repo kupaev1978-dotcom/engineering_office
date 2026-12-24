@@ -340,41 +340,243 @@ export function checkBoltedConnection(args: {
   rbsMPa: number;
   rbpMPa: number;
   gammaB?: number;
+  /** Растягивающее усилие на соединение, кН (п. 14.2.13). */
+  tensionForceKN?: number;
+  /** Расчётное сопротивление растяжению одноболтового соединения R_bt, МПа (табл. 5 СП 16). */
+  rbtMPa?: number;
 }) {
   pos(args.shearForceKN, 'Сдвигающая сила N');
   pos(args.boltCount, 'Число болтов');
   pos(args.boltDiameterMm, 'Диаметр болта');
   pos(args.shearPlanes, 'Число плоскостей среза');
   pos(args.sumPlateThicknessMm, 'Толщина сминаемых листов');
+  const tensionForceKN = args.tensionForceKN ?? 0;
+  nonNeg(tensionForceKN, 'Растягивающая сила N_t');
+  const rbtMPa = args.rbtMPa ?? 220;
+  pos(rbtMPa, 'R_bt болта на растяжение');
   const gb = args.gammaB ?? 0.9;
   const abMm2 = (Math.PI * args.boltDiameterMm ** 2) / 4;
+  // Площадь по резьбе A_bn приближённо 0,75·A_b (уточняйте по табл. Г.9 СП 16)
+  const abnMm2 = 0.75 * abMm2;
   const oneBoltShearKN = (args.rbsMPa * abMm2 * args.shearPlanes * gb) / 1000;
   const oneBoltBearingKN = (args.rbpMPa * args.boltDiameterMm * args.sumPlateThicknessMm * gb) / 1000;
+  const oneBoltTensionKN = (rbtMPa * abnMm2 * gb) / 1000;
   const totalCapacityKN = args.boltCount * Math.min(oneBoltShearKN, oneBoltBearingKN);
-  const utilization = args.shearForceKN / totalCapacityKN;
+  const shearPerBoltKN = args.shearForceKN / args.boltCount;
+  const tensionPerBoltKN = tensionForceKN / args.boltCount;
+  const oneBoltShearDesignKN = Math.min(oneBoltShearKN, oneBoltBearingKN);
+  const shearUtilization = shearPerBoltKN / oneBoltShearDesignKN;
+  const tensionUtilization = tensionPerBoltKN / oneBoltTensionKN;
+  // СП 16.13330 п. 14.2.13, формула (190): (N_s/N_bs)² + (N_t/N_bt)² ≤ 1
+  const combinedUtilization = tensionForceKN > 0
+    ? Math.sqrt(shearUtilization ** 2 + tensionUtilization ** 2)
+    : shearUtilization;
+  const utilization = combinedUtilization;
+  const shearPasses = shearUtilization <= 1 + 1e-9;
+  const tensionPasses = tensionForceKN <= 0 || tensionUtilization <= 1 + 1e-9;
+  const combinedPasses = combinedUtilization <= 1 + 1e-9;
+  const passes = shearPasses && tensionPasses && combinedPasses;
+
+  const warnings: string[] = [
+    'Площадь болта по резьбе принята A_bn ≈ 0,75·A_b; при ответственных соединениях принимайте A_bn и R_bs/R_bp/R_bt по табл. 5 и Г.5–Г.9 СП 16.13330.2017.',
+  ];
+  if (tensionForceKN > 0 && args.rbtMPa === undefined) {
+    warnings.push('R_bt принято 220 МПа — уточните по классу прочности болта (табл. 5 СП 16.13330: 5.6 — 0,45·R_bun; 8.8 — 0,54·R_bun; 10.9 — 0,7·R_bun).');
+  }
+  if (!passes) {
+    warnings.push('Болтовое соединение не проходит: увеличьте число/диаметр болтов или класс прочности.');
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Срез и смятие одного болта',
+      formula: 'N_bs = R_bs · A_b · n_s · γ_b;  N_bp = R_bp · d · Σt · γ_b',
+      substitution: `A_b = π·${args.boltDiameterMm}²/4 = ${abMm2.toFixed(1)} мм²; γ_b = ${gb}; N_bs = ${oneBoltShearKN.toFixed(1)} кН; N_bp = ${oneBoltBearingKN.toFixed(1)} кН`,
+      result: `N_bs=${oneBoltShearKN.toFixed(1)} кН, N_bp=${oneBoltBearingKN.toFixed(1)} кН`,
+      clauseRef: 'СП 16.13330.2017 п. 14.2.9, формулы (186), (187)',
+    },
+    ...(tensionForceKN > 0
+      ? [{
+          stepTitle: 'Растяжение одного болта',
+          formula: 'N_bt = R_bt · A_bn · γ_b',
+          substitution: `A_bn ≈ 0,75·A_b = ${abnMm2.toFixed(1)} мм²; N_bt = ${rbtMPa}·${abnMm2.toFixed(1)}·${gb}/1000 = ${oneBoltTensionKN.toFixed(1)} кН; N_t,болт = ${tensionForceKN}/${args.boltCount} = ${tensionPerBoltKN.toFixed(1)} кН`,
+          result: `${tensionPerBoltKN.toFixed(1)} ≤ ${oneBoltTensionKN.toFixed(1)} кН (${(tensionUtilization * 100).toFixed(1)} %)`,
+          clauseRef: 'СП 16.13330.2017 п. 14.2.9, формула (188)',
+        }]
+      : []),
+    {
+      stepTitle: 'Несущая способность группы болтов на срез',
+      formula: 'N_cap = n · min(N_bs; N_bp)',
+      substitution: `N_cap = ${args.boltCount}·min(${oneBoltShearKN.toFixed(1)}; ${oneBoltBearingKN.toFixed(1)}) = ${totalCapacityKN.toFixed(1)} кН; V/болт = ${shearPerBoltKN.toFixed(1)} кН`,
+      result: `${totalCapacityKN.toFixed(1)} кН (исп. ${(shearUtilization * 100).toFixed(1)}%)`,
+      clauseRef: 'СП 16.13330.2017 п. 14.2.10, формула (189)',
+    },
+    ...(tensionForceKN > 0
+      ? [{
+          stepTitle: 'Совместное действие среза и растяжения',
+          formula: '(N_s/N_bs)² + (N_t/N_bt)² ≤ 1',
+          substitution: `(${shearUtilization.toFixed(3)})² + (${tensionUtilization.toFixed(3)})² = ${(combinedUtilization ** 2).toFixed(3)}; √ = ${combinedUtilization.toFixed(3)}`,
+          result: combinedPasses ? 'выполняется' : 'не выполняется',
+          clauseRef: 'СП 16.13330.2017 п. 14.2.13, формула (190)',
+        }]
+      : []),
+  ];
 
   return {
     oneBoltShearKN,
     oneBoltBearingKN,
+    oneBoltTensionKN,
     totalCapacityKN,
+    shearPerBoltKN,
+    tensionPerBoltKN,
+    shearUtilization,
+    tensionUtilization,
+    combinedUtilization,
     utilization,
-    passes: utilization <= 1.0,
-    steps: [
-      {
-        stepTitle: 'Срез и смятие одного болта',
-        formula: 'N_bs = R_bs · A_b · n_s · γ_b;  N_bp = R_bp · d · Σt · γ_b',
-        result: `N_bs=${oneBoltShearKN.toFixed(1)} кН, N_bp=${oneBoltBearingKN.toFixed(1)} кН`,
-        clauseRef: 'СП 16.13330 п. 14.2.9',
-      },
-      {
-        stepTitle: 'Несущая способность группы болтов',
-        formula: 'N_cap = n · min(N_bs; N_bp)',
-        result: `${totalCapacityKN.toFixed(1)} кН (исп. ${(utilization * 100).toFixed(1)}%)`,
-        clauseRef: 'СП 16.13330 п. 14.2',
-      },
-    ],
+    shearPasses,
+    tensionPasses,
+    combinedPasses,
+    passes,
+    warnings,
+    steps,
   };
 }
+
+export type FrictionBoltClass = '8.8' | '10.9';
+export type FrictionSurfaceKind = 'grit-blast' | 'flame' | 'wire-brush' | 'unprepared';
+
+export const FRICTION_BOLT_CLASSES: Record<FrictionBoltClass, { label: string; rbunMPa: number; rbtDefaultMPa: number }> = {
+  '8.8': { label: '8.8', rbunMPa: 800, rbtDefaultMPa: 432 },
+  '10.9': { label: '10.9', rbunMPa: 1100, rbtDefaultMPa: 770 },
+};
+
+export const FRICTION_SURFACES: Record<FrictionSurfaceKind, {
+  label: string;
+  mu: number;
+  gammaHStatic: number;
+  gammaHDynamic: number;
+}> = {
+  'grit-blast': { label: 'Абразивоструйная очистка по регламенту', mu: 0.58, gammaHStatic: 1.12, gammaHDynamic: 1.35 },
+  flame: { label: 'Газопламенная / абразивоструйная без консервации', mu: 0.42, gammaHStatic: 1.12, gammaHDynamic: 1.35 },
+  'wire-brush': { label: 'Стальные щётки без шлифовки', mu: 0.35, gammaHStatic: 1.17, gammaHDynamic: 1.35 },
+  unprepared: { label: 'Без специальной обработки (обезжиривание)', mu: 0.25, gammaHStatic: 1.30, gammaHDynamic: 1.70 },
+};
+
+/**
+ * Расчёт фрикционного соединения на болтах с контролируемым натяжением (СП 16.13330.2017 п. 14.3.3—14.3.6):
+ * Q_bh = R_bt · A_bn · μ / γ_h (на одну плоскость трения);
+ * N_cap = n · n_s · Q_bh · γ_b · γ_c, γ_b = 0,8 / 0,9 / 1,0 при числе болтов <5 / 5…9 / ≥10;
+ * при растяжении болтов γ_b умножается на (1 − N_t/P_b), P_b = R_bt·A_bn.
+ */
+export function checkFrictionConnection(args: {
+  boltClass: FrictionBoltClass;
+  boltDiameterMm: number;
+  boltCount: number;
+  frictionPlanes: number;
+  shearForceKN: number;
+  surface: FrictionSurfaceKind;
+  /** Способ контроля натяжения: по моменту закручивания (по умолчанию) или по углу поворота гайки (×0,9 к γ_h). */
+  tensionControl?: 'torque' | 'angle';
+  loading?: 'static' | 'dynamic';
+  /** R_bt одноболтового соединения, МПа (по умолчанию — табл. 5 СП 16 для класса болта). */
+  rbtMPa?: number;
+  /** Площадь болта по резьбе A_bn, мм² (по умолчанию 0,75·A_b). */
+  boltStressAreaMm2?: number;
+  /** Растягивающее усилие на один болт, кН (п. 14.3.6). */
+  tensionPerBoltKN?: number;
+  gammaC?: number;
+}) {
+  pos(args.boltDiameterMm, 'Диаметр болта');
+  pos(args.boltCount, 'Число болтов');
+  pos(args.frictionPlanes, 'Число плоскостей трения');
+  pos(args.shearForceKN, 'Сдвигающая сила N');
+  const surface = FRICTION_SURFACES[args.surface];
+  if (!surface) throw new RangeError('Неизвестный способ обработки поверхностей фрикционного соединения.');
+  const cls = FRICTION_BOLT_CLASSES[args.boltClass];
+  if (!cls) throw new RangeError('Класс болтов фрикционного соединения: 8.8 или 10.9.');
+  const gammaC = args.gammaC ?? 1;
+  pos(gammaC, 'Коэффициент условий работы γc');
+  const rbtMPa = args.rbtMPa ?? cls.rbtDefaultMPa;
+  pos(rbtMPa, 'R_bt одноболтового соединения, МПа');
+  const loading = args.loading ?? 'static';
+  const gammaH = (loading === 'dynamic' ? surface.gammaHDynamic : surface.gammaHStatic)
+    * (args.tensionControl === 'angle' ? 0.9 : 1);
+  const abMm2 = (Math.PI * args.boltDiameterMm ** 2) / 4;
+  const abnMm2 = args.boltStressAreaMm2 ?? 0.75 * abMm2;
+  pos(abnMm2, 'Площадь болта по резьбе A_bn, мм²');
+  const tensionPerBoltKN = args.tensionPerBoltKN ?? 0;
+  nonNeg(tensionPerBoltKN, 'Растяжение на болт N_t');
+
+  const qbhPerPlaneKN = (rbtMPa * abnMm2 * surface.mu) / gammaH / 1000;
+  const pbKN = (rbtMPa * abnMm2) / 1000;
+  const count = Math.round(args.boltCount);
+  const gammaB = count < 5 ? 0.8 : count < 10 ? 0.9 : 1.0;
+  const tensionFactor = tensionPerBoltKN > 0 ? Math.max(0, 1 - tensionPerBoltKN / Math.max(1e-9, pbKN)) : 1;
+  const totalCapacityKN = count * args.frictionPlanes * qbhPerPlaneKN * gammaB * tensionFactor * gammaC;
+  const utilization = args.shearForceKN / totalCapacityKN;
+  const passes = utilization <= 1 + 1e-9;
+
+  const warnings: string[] = [
+    'Расчёт по СП 16.13330.2017 п. 14.3: μ и γ_h — по табл. 42; A_bn принята 0,75·A_b (уточняйте по табл. Г.9); коэффициент γ_b зависит от числа болтов и при растяжении умножается на (1 − N_t/P_b).',
+  ];
+  if (count < 5) {
+    warnings.push('Число болтов менее 5: коэффициент условий работы фрикционного соединения γ_b = 0,8 (п. 14.3.4).');
+  }
+  if (tensionPerBoltKN > 0) {
+    warnings.push(`Растяжение болтов снижает трение: (1 − N_t/P_b) = ${tensionFactor.toFixed(3)} (${tensionPerBoltKN} кН на болт при P_b = ${pbKN.toFixed(1)} кН).`);
+  }
+  if (!passes) {
+    warnings.push('Фрикционное соединение не проходит: увеличьте число болтов/площадь трения или примените более качественную обработку поверхностей.');
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Площадь болта и расчётное сопротивление растяжению',
+      formula: 'A_b = π·d²/4;  A_bn ≈ 0,75·A_b;  R_bt — табл. 5 СП 16',
+      substitution: `A_b = ${abMm2.toFixed(1)} мм²; A_bn = ${abnMm2.toFixed(1)} мм²; R_bt = ${rbtMPa} МПа (класс ${cls.label})`,
+      result: `A_bn = ${abnMm2.toFixed(1)} мм² · P_b = ${pbKN.toFixed(1)} кН`,
+      clauseRef: 'СП 16.13330.2017 п. 6.5, табл. 5, 14.3.3',
+    },
+    {
+      stepTitle: 'Усилие на одну плоскость трения',
+      formula: 'Q_bh = R_bt · A_bn · μ / γ_h',
+      substitution: `Q_bh = ${rbtMPa}·${abnMm2.toFixed(1)}·${surface.mu}/${gammaH.toFixed(2)} / 1000 = ${qbhPerPlaneKN.toFixed(2)} кН (${surface.label})`,
+      result: `${qbhPerPlaneKN.toFixed(2)} кН`,
+      clauseRef: 'СП 16.13330.2017 п. 14.3.3, формула (191), табл. 42',
+    },
+    {
+      stepTitle: 'Несущая способность соединения',
+      formula: 'N_cap = n · n_s · Q_bh · γ_b · γ_c;  γ_b = 0,8/0,9/1,0 (n < 5 / 5…9 / ≥ 10)',
+      substitution: `N_cap = ${count}·${args.frictionPlanes}·${qbhPerPlaneKN.toFixed(2)}·${gammaB}${tensionFactor < 1 ? `·${tensionFactor.toFixed(3)}` : ''}·${gammaC} = ${totalCapacityKN.toFixed(1)} кН`,
+      result: `${totalCapacityKN.toFixed(1)} кН (исп. ${(utilization * 100).toFixed(1)}%)`,
+      clauseRef: 'СП 16.13330.2017 п. 14.3.4, формула (192)',
+    },
+    {
+      stepTitle: 'Проверка фрикционного соединения',
+      formula: 'N ≤ N_cap',
+      substitution: `${args.shearForceKN} ${passes ? '≤' : '>'} ${totalCapacityKN.toFixed(1)} кН`,
+      result: passes ? 'выполняется' : 'не выполняется',
+      clauseRef: 'СП 16.13330.2017 п. 14.3.4',
+    },
+  ];
+
+  return {
+    rbtMPa,
+    abnMm2,
+    mu: surface.mu,
+    gammaH,
+    gammaB,
+    tensionFactor,
+    qbhPerPlaneKN,
+    pbKN,
+    totalCapacityKN,
+    utilization,
+    passes,
+    warnings,
+    steps,
+  };
+}
+
 
 export function checkFilletWeld(args: {
   forceKN: number;
@@ -394,18 +596,39 @@ export function checkFilletWeld(args: {
   const capFusionKN = (bz * args.legKfMm * args.weldLengthMm * args.rwzMPa) / 1000;
   const capacityKN = Math.min(capWeldMetalKN, capFusionKN);
   const utilization = args.forceKN / capacityKN;
+  const utilizationWeldMetal = args.forceKN / capWeldMetalKN;
+  const utilizationFusion = args.forceKN / capFusionKN;
+  const passes = utilization <= 1 + 1e-9;
   return {
     capWeldMetalKN,
     capFusionKN,
     capacityKN,
     utilization,
-    passes: utilization <= 1.0,
+    utilizationWeldMetal,
+    utilizationFusion,
+    passes,
+    warnings: capacityKN > 0 ? [] : ['Несущая способность шва нулевая — проверьте катет и длину шва.'],
     steps: [
       {
-        stepTitle: 'Проверка по металлу шва и границе сплавления',
-        formula: 'N_w = kf · lw · min(βf·Rwf; βz·Rwz)',
-        result: `${capacityKN.toFixed(1)} кН (исп. ${(utilization * 100).toFixed(1)}%)`,
-        clauseRef: 'СП 16.13330 п. 14.1.16',
+        stepTitle: 'Сварной шов по металлу шва (R_wf)',
+        formula: 'N_wf = β_f·k_f·l_w·R_wf',
+        substitution: `N_wf = ${bf}·${args.legKfMm}·${args.weldLengthMm}·${args.rwfMPa} / 1000 = ${capWeldMetalKN.toFixed(1)} кН`,
+        result: `${capWeldMetalKN.toFixed(1)} кН`,
+        clauseRef: 'СП 16.13330.2017 п. 14.1.16, формула (176)',
+      },
+      {
+        stepTitle: 'Сварной шов по металлу границы сплавления (R_wz)',
+        formula: 'N_wz = β_z·k_f·l_w·R_wz',
+        substitution: `N_wz = ${bz}·${args.legKfMm}·${args.weldLengthMm}·${args.rwzMPa} / 1000 = ${capFusionKN.toFixed(1)} кН`,
+        result: `${capFusionKN.toFixed(1)} кН`,
+        clauseRef: 'СП 16.13330.2017 п. 14.1.16, формула (177)',
+      },
+      {
+        stepTitle: 'Проверка сварного соединения',
+        formula: 'N ≤ min(N_wf; N_wz)',
+        substitution: `${args.forceKN} ${passes ? '≤' : '>'} min(${capWeldMetalKN.toFixed(1)}; ${capFusionKN.toFixed(1)}) = ${capacityKN.toFixed(1)} кН (исп. ${(utilization * 100).toFixed(1)}%)`,
+        result: passes ? 'выполняется' : 'не выполняется',
+        clauseRef: 'СП 16.13330.2017 п. 14.1.16',
       },
     ],
   };

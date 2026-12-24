@@ -239,10 +239,20 @@ export type PunchingColumnPosition = 'interior' | 'edge' | 'corner';
 
 export interface SlabPunchingResult {
   effectiveDepthMm: number; // h0
-  perimeterM: number; // u
+  /** Расчётный контур (за вычетом проёма), мм. */
+  perimeterMm: number;
+  perimeterM: number; // u, м
   holeDeductionM: number;
   fbUltKN: number; // несущая способность бетона без поперечной арматуры
+  /** Синоним fbUltKN для совместимости с полевыми расчётами и пакетным режимом. */
+  concreteCapacityKN: number;
   maxAllowedWithRebarKN: number; // 2 * fbUlt
+  /** F / F_b,ult. */
+  loadRatio: number;
+  /** Вклад неуравновешенных моментов (не более 0,5·F/F_b,ult). */
+  momentAmplificationRatio: number;
+  /** (F + моментный вклад) / F_b,ult — использование бетона без поперечной арматуры. */
+  totalUtilization: number;
   designLoadWithMomentFactorKN: number; // F * (1 + k_M)
   utilizationConcretePct: number;
   utilizationUpperLimitPct: number;
@@ -250,17 +260,22 @@ export interface SlabPunchingResult {
   exceedsUpperLimit: boolean;
   requiredQswKNPerM: number; // требуемое погонное усилие поперечной арматуры на ед. контура
   recommendedStirrupSpacingMm: number | null;
+  /** Бетон без поперечной арматуры воспринимает продавливание (totalUtilization ≤ 1). */
   passes: boolean;
+  /** Продавливание может быть обеспечено и с поперечной арматурой (не превышен предел 2·F_b,ult). */
+  passesWithRebar: boolean;
   steps: CalculationStep[];
   warnings: string[];
 }
 
 /**
- * Проверка монолитной плиты / фундаментной плиты на продавливание по СП 63.13330.2018 (п. 8.1.46–8.1.52):
+ * Единая проверка монолитной плиты / фундаментной плиты на продавливание по СП 63.13330 (п. 8.1.46–8.1.52):
  * - внутренняя, краевая и угловая колонна;
  * - вычет проёма в расчётном контуре;
- * - учёт изгибающих моментов M_loc по осям X и Y;
+ * - учёт изгибающих моментов M_loc по осям X и Y (вклад не более 0,5·F/F_b,ult);
  * - оценка потребности и шага поперечной арматуры.
+ * Единственный источник истины: через эту функцию работают модуль «Проверки конструктора», пакетный режим
+ * и обёртка checkSlabPunchingShear для полевых расчётов.
  */
 export function checkSlabPunchingSp63(args: {
   columnPosition: PunchingColumnPosition;
@@ -332,17 +347,20 @@ export function checkSlabPunchingSp63(args: {
   const my = Math.abs(args.momentYKNM ?? 0);
   const mRatioX = wxM2 > 0 ? (0.5 * mx) / (rbtKPa * wxM2 * h0M) : 0;
   const mRatioY = wyM2 > 0 ? (0.5 * my) / (rbtKPa * wyM2 * h0M) : 0;
-  const fRatio = args.punchingForceKN / fbUltKN;
+  const loadRatio = args.punchingForceKN / fbUltKN;
 
   // По СП 63 п. 8.1.49 моментный вклад ограничивается половиной вклада от F: mRatio <= 0.5 * fRatio
-  const mRatioSum = Math.min(0.5 * fRatio, mRatioX + mRatioY);
-  const designLoadWithMomentFactorKN = args.punchingForceKN + mRatioSum * fbUltKN;
+  const momentAmplificationRatio = Math.min(0.5 * loadRatio, mRatioX + mRatioY);
+  const designLoadWithMomentFactorKN = args.punchingForceKN + momentAmplificationRatio * fbUltKN;
 
-  const utilizationConcretePct = (designLoadWithMomentFactorKN / fbUltKN) * 100;
+  const totalUtilization = designLoadWithMomentFactorKN / fbUltKN;
+  const utilizationConcretePct = totalUtilization * 100;
   const utilizationUpperLimitPct = (designLoadWithMomentFactorKN / maxAllowedWithRebarKN) * 100;
 
-  const needsShearRebar = designLoadWithMomentFactorKN > fbUltKN;
-  const exceedsUpperLimit = designLoadWithMomentFactorKN > maxAllowedWithRebarKN;
+  const needsShearRebar = designLoadWithMomentFactorKN > fbUltKN + 1e-9;
+  const exceedsUpperLimit = designLoadWithMomentFactorKN > maxAllowedWithRebarKN + 1e-9;
+  const passes = totalUtilization <= 1 + 1e-9;
+  const passesWithRebar = !exceedsUpperLimit;
 
   // Требуемое погонное усилие q_sw (кН/м контура): F_ult = F_b,ult + 0.8 * q_sw * u  =>  q_sw = (F_design - F_b,ult) / (0.8 * u)
   let requiredQswKNPerM = 0;
@@ -362,7 +380,9 @@ export function checkSlabPunchingSp63(args: {
     recommendedStirrupSpacingMm = Math.min(Math.floor(h0 / 3), Math.max(60, rawSpacingMm));
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] = [
+    'Расчёт оценочный: контур на расстоянии h₀/2 от граней колонны; при наличии рёбер/капителей и предварительного напряжения уточняйте по рабочей документации КЖ.',
+  ];
   if (holeMm > 0) {
     warnings.push(`Из расчётного контура вычтен участок проёма ${holeMm} мм (${((holeMm / perimeterMm) * 100).toFixed(1)}% периметра).`);
   }
@@ -371,13 +391,21 @@ export function checkSlabPunchingSp63(args: {
   } else if (needsShearRebar) {
     warnings.push(`Требуется поперечное армирование в зоне продавливания (q_sw = ${requiredQswKNPerM.toFixed(1)} кН/м, шаг не более min(h₀/3, ${recommendedStirrupSpacingMm} мм) ≈ ${recommendedStirrupSpacingMm} мм).`);
   }
+  if (args.rebarRswMPa === undefined && needsShearRebar && !exceedsUpperLimit) {
+    warnings.push('R_sw поперечной арматуры принято по умолчанию 240 МПа (A240); для A400/A500 задайте R_sw явно (см. СП 63.13330 п. 8.1.32).');
+  }
 
   return {
     effectiveDepthMm: h0,
+    perimeterMm: netPerimeterMm,
     perimeterM,
     holeDeductionM,
     fbUltKN,
+    concreteCapacityKN: fbUltKN,
     maxAllowedWithRebarKN,
+    loadRatio,
+    momentAmplificationRatio,
+    totalUtilization,
     designLoadWithMomentFactorKN,
     utilizationConcretePct,
     utilizationUpperLimitPct,
@@ -385,13 +413,49 @@ export function checkSlabPunchingSp63(args: {
     exceedsUpperLimit,
     requiredQswKNPerM,
     recommendedStirrupSpacingMm,
-    passes: !exceedsUpperLimit,
+    passes,
+    passesWithRebar,
     warnings,
     steps: [
-      { stepTitle: 'Рабочая высота h₀ и критический контур u', formula: 'h₀ = h − a;  контур на h₀/2 от граней колонны', result: `h₀ = ${h0} мм · u = ${perimeterM.toFixed(3)} м (${args.columnPosition})` },
-      { stepTitle: 'Предельное усилие, воспринимаемое бетоном', formula: 'F_b,ult = R_bt · u · h₀', result: `F_b,ult = ${fbUltKN.toFixed(1)} кН · предел 2·F_b,ult = ${maxAllowedWithRebarKN.toFixed(1)} кН` },
-      { stepTitle: 'Приведённая расчётная нагрузка с моментами', formula: 'F_прив = F · (1 + min(0.5, M/(R_bt·W_b·h₀)))', result: `${designLoadWithMomentFactorKN.toFixed(1)} кН (${utilizationConcretePct.toFixed(1)}% от F_b,ult)` },
-      { stepTitle: 'Поперечное армирование зоны продавливания', formula: 'q_sw = (F_прив − F_b,ult) / (0.8 · u)', result: needsShearRebar ? (exceedsUpperLimit ? 'Недостаточно сечения (более 2·F_b,ult)' : `Требуется q_sw = ${requiredQswKNPerM.toFixed(1)} кН/м (шаг ≤ ${recommendedStirrupSpacingMm} мм)`) : 'Не требуется (достаточно бетона)' },
+      {
+        stepTitle: 'Рабочая высота h₀ и критический контур u',
+        formula: 'h₀ = h − a;  контур на h₀/2 от граней колонны (u = 2(a + h₀) + 2(b + h₀) для внутренней колонны)',
+        substitution: `h₀ = ${args.slabThicknessMm} − ${args.coverMm} = ${h0} мм; u = ${perimeterM.toFixed(3)} м (${args.columnPosition}${holeMm > 0 ? `, вычет проёма ${holeMm} мм` : ''})`,
+        result: `h₀ = ${h0} мм · u = ${perimeterM.toFixed(3)} м`,
+        clauseRef: 'СП 63.13330 п. 8.1.46',
+      },
+      {
+        stepTitle: 'Предельное усилие, воспринимаемое бетоном',
+        formula: 'F_b,ult = R_bt · u · h₀',
+        substitution: `F_b,ult = ${rbtKPa} кПа · ${perimeterM.toFixed(3)} м · ${h0M.toFixed(3)} м = ${fbUltKN.toFixed(1)} кН; предел 2·F_b,ult = ${maxAllowedWithRebarKN.toFixed(1)} кН`,
+        result: `${fbUltKN.toFixed(1)} кН`,
+        clauseRef: 'СП 63.13330 п. 8.1.46',
+      },
+      {
+        stepTitle: 'Приведённая расчётная нагрузка с моментами',
+        formula: 'F_прив = F + min(0.5·F/F_b,ult; 0.5·(M_x/M_bx + M_y/M_by))·F_b,ult',
+        substitution: `M_x = ${mx} кН·м; M_y = ${my} кН·м; вклад моментов ${(momentAmplificationRatio * 100).toFixed(1)}% от F_b,ult; F_прив = ${designLoadWithMomentFactorKN.toFixed(1)} кН`,
+        result: `${designLoadWithMomentFactorKN.toFixed(1)} кН (${utilizationConcretePct.toFixed(1)}% от F_b,ult)`,
+        clauseRef: 'СП 63.13330 п. 8.1.48—8.1.49',
+      },
+      {
+        stepTitle: 'Проверка продавливания без поперечной арматуры',
+        formula: 'F_прив ≤ F_b,ult',
+        substitution: `${designLoadWithMomentFactorKN.toFixed(1)} ${passes ? '≤' : '>'} ${fbUltKN.toFixed(1)} кН`,
+        result: passes ? 'выполняется (бетон воспринимает продавливание)' : (exceedsUpperLimit ? 'не выполняется: превышен предел 2·F_b,ult' : 'не выполняется: требуется поперечная арматура'),
+        clauseRef: 'СП 63.13330 п. 8.1.46',
+      },
+      {
+        stepTitle: 'Поперечное армирование зоны продавливания',
+        formula: 'q_sw = (F_прив − F_b,ult) / (0.8 · u);  F_прив ≤ 2·F_b,ult',
+        substitution: needsShearRebar && !exceedsUpperLimit
+          ? `q_sw = (${designLoadWithMomentFactorKN.toFixed(1)} − ${fbUltKN.toFixed(1)}) / (0,8·${perimeterM.toFixed(3)}) = ${requiredQswKNPerM.toFixed(1)} кН/м`
+          : `предел с арматурой 2·F_b,ult = ${maxAllowedWithRebarKN.toFixed(1)} кН`,
+        result: needsShearRebar
+          ? (exceedsUpperLimit ? 'Недостаточно сечения (более 2·F_b,ult)' : `Требуется q_sw = ${requiredQswKNPerM.toFixed(1)} кН/м (шаг ≤ ${recommendedStirrupSpacingMm} мм)`)
+          : 'Не требуется (достаточно бетона)',
+        clauseRef: 'СП 63.13330 п. 8.1.50—8.1.52',
+      },
     ],
   };
 }

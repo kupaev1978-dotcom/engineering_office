@@ -9,13 +9,13 @@ import {
 const ALL_MODULES: readonly DesignerModule[] = [
   'snow-wind-floor', 'rc-slab', 'rc-column', 'nm-column', 'cfrp-strengthening',
   'slab-punching', 'anchors-base', 'steel-joints', 'geotech', 'retaining-dxf',
-  'timber-sp64', 'advanced-mech', 'rc-shear-crack', 'punching-shear',
-  'steel-buckling', 'steel-eccentric', 'steel-local', 'steel-corbel',
+  'timber-sp64', 'advanced-mech', 'rc-shear-crack', 'rc-adopted-rebar', 'rc-slab-transverse',
+  'steel-buckling', 'steel-eccentric', 'steel-local', 'steel-web-panel', 'steel-corbel', 'steel-friction',
   'footing-bearing', 'masonry', 'fire-resistance', 'elastic-foundation', 'seismic-sp14',
 ];
 
 describe('Группы «Проверок конструктора»', () => {
-  it('распределяет все 23 модуля по группам ровно один раз', () => {
+  it('распределяет все 26 модулей по группам ровно один раз', () => {
     const grouped = DESIGNER_CHECKS_GROUPS.flatMap(group => group.modules);
     expect(grouped).toHaveLength(ALL_MODULES.length);
     expect(new Set(grouped).size).toBe(ALL_MODULES.length);

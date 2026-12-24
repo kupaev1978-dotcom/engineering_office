@@ -249,6 +249,8 @@ export interface TraverseArgs {
   weldLegMm: number;
   /** Суммарная длина сварных швов проушины, мм. */
   weldLengthMm: number;
+  /** Расчётное сопротивление шва по металлу границы сплавления R_wz, МПа (по умолчанию 170). */
+  rwzMPa?: number;
 }
 
 export interface TraverseResult {
@@ -270,8 +272,12 @@ export interface TraverseResult {
   reserveRatio: number;
   shearStressMPa: number;
   weldStressMPa: number;
+  weldStressZMPa: number;
+  rwzMPa: number;
   strengthPasses: boolean;
   shearPasses: boolean;
+  weldPassesMetal: boolean;
+  weldPassesFusion: boolean;
   weldPasses: boolean;
   utilization: number;
   passes: boolean;
@@ -297,6 +303,8 @@ export function checkLiftingTraverse(args: TraverseArgs): TraverseResult {
   positive(args.eyeHeightMm, 'Высота проушины над осью трубы, мм');
   positive(args.weldLegMm, 'Катет сварного шва k_f, мм');
   positive(args.weldLengthMm, 'Суммарная длина сварных швов, мм');
+  const rwzMPa = args.rwzMPa ?? 170;
+  positive(rwzMPa, 'Расчётное сопротивление шва по границе сплавления R_wz, МПа');
 
   const props = traverseTubeProperties(args.tube);
   const steel = TRAVERSE_STEELS[args.steel];
@@ -317,16 +325,20 @@ export function checkLiftingTraverse(args: TraverseArgs): TraverseResult {
   // Срез: поперечная сила в трубе ≈ V/2 на каждую ветвь, стенка — 2·t·D
   const wallAreaMm2 = 2 * args.tube.wallMm * args.tube.outerMm * 0.5;
   const shearStressMPa = (branchVerticalKN * 1000) / Math.max(1e-6, wallAreaMm2);
-  // Сварной шов проушины: N_шва = полная нагрузка, τ = N/(0.7·k_f·l_w)
+  // Сварной шов проушины: N_шва = полная нагрузка, τ = N/(0.7·k_f·l_w) по металлу шва; τ_z = N/(1.0·k_f·l_w) по границе сплавления
   const weldStressMPa = (loadWeightKN * 1000) / (0.7 * args.weldLegMm * args.weldLengthMm);
+  const weldStressZMPa = (loadWeightKN * 1000) / (1.0 * args.weldLegMm * args.weldLengthMm);
 
   const strengthPasses = totalStressMPa <= steel.ryMPa + 1e-9;
   const shearPasses = shearStressMPa <= steel.rsMPa + 1e-9;
-  const weldPasses = weldStressMPa <= steel.rwfMPa + 1e-9;
+  const weldPassesMetal = weldStressMPa <= steel.rwfMPa + 1e-9;
+  const weldPassesFusion = weldStressZMPa <= rwzMPa + 1e-9;
+  const weldPasses = weldPassesMetal && weldPassesFusion;
   const utilization = Math.max(
     totalStressMPa / steel.ryMPa,
     shearStressMPa / steel.rsMPa,
     weldStressMPa / steel.rwfMPa,
+    weldStressZMPa / rwzMPa,
   );
   const passes = strengthPasses && shearPasses && weldPasses;
 
@@ -340,7 +352,7 @@ export function checkLiftingTraverse(args: TraverseArgs): TraverseResult {
     warnings.push(`Срез стенки трубы: τ = ${num(shearStressMPa, 1)} МПа > Rs = ${steel.rsMPa} МПа.`);
   }
   if (!weldPasses) {
-    warnings.push(`Сварной шов проушины: τ_w = ${num(weldStressMPa, 1)} МПа > Rwf = ${steel.rwfMPa} МПа — увеличьте катет или длину шва.`);
+    warnings.push(`Сварной шов проушины: τ_w = ${num(weldStressMPa, 1)} МПа (Rwf = ${steel.rwfMPa} МПа) или τ_w,z = ${num(weldStressZMPa, 1)} МПа (Rwz = ${rwzMPa} МПа) — увеличьте катет или длину шва.`);
   }
   if (args.branchAngleDeg > 60) {
     warnings.push('Угол ветви более 60° даёт большой распор в траверсе — проверьте, что проушины и шарниры рассчитаны на горизонтальную силу.');
@@ -395,11 +407,12 @@ export function checkLiftingTraverse(args: TraverseArgs): TraverseResult {
       clauseRef: 'СП 16.13330',
     },
     {
-      stepTitle: 'Сварной шов крепления проушины',
-      formula: 'τ_w = N/(0,7·k_f·l_w) ≤ Rwf',
-      substitution: `τ_w = ${num(loadWeightKN, 1)}·10³/(0,7·${num(args.weldLegMm, 1)}·${num(args.weldLengthMm, 0)}) = ${num(weldStressMPa, 1)} МПа ≤ ${steel.rwfMPa} МПа`,
+      stepTitle: 'Сварной шов крепления проушины: по металлу шва и границе сплавления',
+      formula: 'τ_w = N/(0,7·k_f·l_w) ≤ Rwf;  τ_w,z = N/(1,0·k_f·l_w) ≤ Rwz',
+      substitution: `τ_w = ${num(loadWeightKN, 1)}·10³/(0,7·${num(args.weldLegMm, 1)}·${num(args.weldLengthMm, 0)}) = ${num(weldStressMPa, 1)} МПа ≤ ${steel.rwfMPa} МПа; `
+        + `τ_w,z = ${num(loadWeightKN, 1)}·10³/(1,0·${num(args.weldLegMm, 1)}·${num(args.weldLengthMm, 0)}) = ${num(weldStressZMPa, 1)} МПа ≤ ${rwzMPa} МПа`,
       result: weldPasses ? 'шов проходит' : 'шов не проходит',
-      clauseRef: 'СП 16.13330 п. 14.1',
+      clauseRef: 'СП 16.13330 п. 14.1.16, формулы (176), (177)',
     },
   ];
 
@@ -418,8 +431,12 @@ export function checkLiftingTraverse(args: TraverseArgs): TraverseResult {
     reserveRatio,
     shearStressMPa,
     weldStressMPa,
+    weldStressZMPa,
+    rwzMPa,
     strengthPasses,
     shearPasses,
+    weldPassesMetal,
+    weldPassesFusion,
     weldPasses,
     utilization,
     passes,

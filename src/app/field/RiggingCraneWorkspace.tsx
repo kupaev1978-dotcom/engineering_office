@@ -105,6 +105,7 @@ export function RiggingCraneWorkspace({
   const [trEye, setTrEye] = useState('160');
   const [trWeldKf, setTrWeldKf] = useState('6');
   const [trWeldLen, setTrWeldLen] = useState('240');
+  const [trWeldRwz, setTrWeldRwz] = useState('170');
 
   const rigging = useMemo(() => {
     try {
@@ -190,12 +191,13 @@ export function RiggingCraneWorkspace({
           eyeHeightMm: parseNum(trEye),
           weldLegMm: parseNum(trWeldKf),
           weldLengthMm: parseNum(trWeldLen),
+          rwzMPa: trWeldRwz.trim() ? parseNum(trWeldRwz) : undefined,
         }),
       };
     } catch (error) {
       return { ok: false as const, tube, error: error instanceof Error ? error.message : 'Проверьте параметры траверсы.' };
     }
-  }, [trMass, trDyn, trSpan, trAngle, trTubeId, trSteel, trEye, trWeldKf, trWeldLen]);
+  }, [trMass, trDyn, trSpan, trAngle, trTubeId, trSteel, trEye, trWeldKf, trWeldLen, trWeldRwz]);
 
   const patchChartRow = (id: string, patch: Partial<ChartRow>) =>
     setChartRows(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
@@ -256,6 +258,7 @@ export function RiggingCraneWorkspace({
           { key: 'eye', label: 'Высота проушины над осью трубы', value: parseNum(trEye), unitId: 'mm' },
           { key: 'kf', label: 'Катет шва проушины k_f', value: parseNum(trWeldKf), unitId: 'mm' },
           { key: 'lw', label: 'Суммарная длина швов проушины', value: parseNum(trWeldLen), unitId: 'mm' },
+          { key: 'rwz', label: 'R_wz границы сплавления', value: parseNum(trWeldRwz || '170'), unitId: 'MPa' },
         ],
         results: [
           { key: 'branch', label: 'Усилие в ветви N_в', value: res.branchTensionKN, unitId: 'kN', precision: 2 },
@@ -263,7 +266,8 @@ export function RiggingCraneWorkspace({
           { key: 'moment', label: 'Момент в траверсе M', value: res.momentKNM, unitId: 'kN_m', precision: 3 },
           { key: 'sigma', label: 'Напряжение σ = N/A + M/W', value: res.totalStressMPa, unitId: 'MPa', precision: 1 },
           { key: 'tau', label: 'Срез стенки трубы τ', value: res.shearStressMPa, unitId: 'MPa', precision: 1 },
-          { key: 'weld', label: 'Напряжение в шве проушины τ_w', value: res.weldStressMPa, unitId: 'MPa', precision: 1 },
+          { key: 'weld', label: 'Напряжение в шве проушины τ_w (R_wf)', value: res.weldStressMPa, unitId: 'MPa', precision: 1 },
+          { key: 'weldZ', label: 'Напряжение по границе сплавления τ_w,z (R_wz)', value: res.weldStressZMPa, unitId: 'MPa', precision: 1 },
           { key: 'reserve', label: 'Запас по прочности Ry/σ', value: res.reserveRatio, precision: 2 },
           { key: 'passes', label: 'Траверса проходит', value: res.passes },
         ],
@@ -515,6 +519,7 @@ export function RiggingCraneWorkspace({
               <label>Высота проушины над осью трубы h, мм<input inputMode="decimal" value={trEye} onChange={e => setTrEye(e.target.value)} /></label>
               <label>Катет шва проушины k_f, мм<input inputMode="decimal" value={trWeldKf} onChange={e => setTrWeldKf(e.target.value)} /></label>
               <label>Суммарная длина швов проушины, мм<input inputMode="decimal" value={trWeldLen} onChange={e => setTrWeldLen(e.target.value)} /></label>
+              <label>R_wz границы сплавления, МПа<input inputMode="decimal" value={trWeldRwz} onChange={e => setTrWeldRwz(e.target.value)} /></label>
             </div>
 
             <div style={{ marginTop: 18 }}>
@@ -526,7 +531,7 @@ export function RiggingCraneWorkspace({
                     <div className="metric-card"><span>Усилие в ветви</span><b>{fmt(traverse.res.branchTensionKN, 2)} кН</b><small>{fmt(traverse.res.branchTensionKN / 9.80665, 2)} тс на ветвь · вертикально {fmt(traverse.res.branchVerticalKN, 2)} кН</small></div>
                     <div className="metric-card"><span>Горизонтальный распор H</span><b>{fmt(traverse.res.horizontalThrustKN, 2)} кН</b><small>Момент от проушины M = {fmt(traverse.res.momentKNM, 3)} кН·м</small></div>
                     <div className="metric-card"><span>Напряжение в трубе</span><b>{fmt(traverse.res.totalStressMPa, 1)} МПа</b><small>сжатие {fmt(traverse.res.axialStressMPa, 1)} + изгиб {fmt(traverse.res.bendingStressMPa, 1)} · Ry = {TRAVERSE_STEELS[trSteel].ryMPa} МПа</small></div>
-                    <div className="metric-card"><span>Срез и шов проушины</span><b>{fmt(traverse.res.shearStressMPa, 1)} / {fmt(traverse.res.weldStressMPa, 1)} МПа</b><small>{traverse.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'} · запас Ry/σ = {fmt(traverse.res.reserveRatio, 2)}</small></div>
+                    <div className="metric-card"><span>Срез и шов проушины</span><b>{fmt(traverse.res.shearStressMPa, 1)} / {fmt(traverse.res.weldStressMPa, 1)} МПа</b><small>шов по сплавлению {fmt(traverse.res.weldStressZMPa, 1)} / {fmt(traverse.res.rwzMPa, 0)} МПа · {traverse.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'} · запас Ry/σ = {fmt(traverse.res.reserveRatio, 2)}</small></div>
                   </div>
                   {stepsBlock(traverse.res)}
                   <div className="info-banner" style={{ marginTop: 10 }}>{traverse.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}</div>
