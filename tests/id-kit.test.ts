@@ -458,8 +458,8 @@ describe('Единый комплект ИД', () => {
       kokkList: [makeKokk(), makeKokk({ id: 'k2', elementId: 'el2', ttkCode: 'КОКК-2', overallStatus: 'rejected' })],
       testReports: [
         makeTestReport(),
-        makeTestReport({ id: 'tr-fail', protocolNumber: '46', elementId: 'el2', actId: 'a-unsigned', strength28dMPa: 12 }),
-        makeTestReport({ id: 'tr-unlinked', protocolNumber: '47', elementId: null, actId: null }),
+        makeTestReport({ id: 'tr-fail', protocolNumber: '46', elementId: 'el2', actId: 'a-unsigned', concreteClass: 'B30', strength28dMPa: 12 }),
+        makeTestReport({ id: 'tr-unlinked', protocolNumber: '47', elementId: null, actId: null, concreteClass: 'B20' }),
       ],
       notices: [makeNotice(), makeNotice({ id: 'n2', number: '4', kind: 'finish', status: 'draft' })],
       installLogs: [],
@@ -569,7 +569,7 @@ describe('Единый комплект ИД', () => {
       dataBase64: bytesToBase64(new Uint8Array([1, 2, 3, 4])),
       createdAt: TS,
     };
-    const zip = readZip(new Uint8Array(await buildIdKitZip({
+    const zip = readZip(new Uint8Array(await (await buildIdKitZip({
       projectName: 'ЖК Север',
       objectName: 'ЖК Север, корпус 1',
       participants: tpl,
@@ -586,7 +586,7 @@ describe('Единый комплект ИД', () => {
       testReports: input.testReports,
       notices: input.notices,
       installLogs: [makeInstall()],
-    }).arrayBuffer()));
+    })).arrayBuffer()));
     expect(zip.has('01_Опись_и_аудит/Комплект_ИД.docx')).toBe(true);
     expect(zip.has('01_Опись_и_аудит/Комплект_ИД.xlsx')).toBe(true);
     expect(zip.has('01_Опись_и_аудит/Аудит_комплектности.txt')).toBe(true);
