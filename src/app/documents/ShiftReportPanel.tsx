@@ -9,6 +9,7 @@ import type { ConstructionNoticeRecord } from '../../core/pto/notices';
 import type { TestReportRecord } from '../../core/pto/testReports';
 import type { InstallLogEntry } from '../../core/pto/installLog';
 import type { ProjectParticipantsTemplate } from '../../core/pto/acts';
+import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 import type { PprDocumentRecord } from '../../core/pto/ppr';
 import type { ProjectSearchKind } from '../../core/search/projectSearch';
 import {
@@ -259,7 +260,7 @@ export function ShiftReportPanel({
     if (!displayedReport) return;
     setBusy(true);
     try {
-      const blob = buildShiftReportDocx(displayedReport);
+      const blob = buildShiftReportDocx(displayedReport, resolveCustomerDocTemplate(participants));
       const safeName = (displayedReport.objectName || displayedReport.projectName || 'объект')
         .replace(/[^\p{L}\p{N}.-]+/gu, '_')
         .slice(0, 40);
@@ -279,7 +280,7 @@ export function ShiftReportPanel({
 
   const printPdf = () => {
     if (!displayedReport) return;
-    if (!printHtmlDocument(buildShiftReportPrintHtml(displayedReport))) {
+    if (!printHtmlDocument(buildShiftReportPrintHtml(displayedReport, resolveCustomerDocTemplate(participants)))) {
       onNotify('Не удалось открыть печать отчёта за смену в этом браузере.');
     }
   };

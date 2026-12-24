@@ -43,6 +43,7 @@ import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { IdTransferPanel } from './IdTransferPanel';
 import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
 import { signActByAllParties } from '../../core/pto/signing';
+import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -90,6 +91,7 @@ export function ExecutiveActsPanel({
   const [signatureFilter, setSignatureFilter] = useState<'all' | 'waiting'>('all');
   const [busy, setBusy] = useState(false);
   const [selectedActIds, setSelectedActIds] = useState<string[]>([]);
+  const docTemplate = useMemo(() => resolveCustomerDocTemplate(tpl), [tpl]);
 
   // Interactive navigator: Object -> Level -> Axis -> Element (Roadmap Stage 5)
   const [navObjectId, setNavObjectId] = useState('');
@@ -140,6 +142,8 @@ export function ExecutiveActsPanel({
       if (!editingId) {
         setObjectName(savedTpl.objectFullName || `${project.code} · ${project.name}`);
         setSignatures(ensureActSignatures(savedTpl));
+        const savedDocTpl = resolveCustomerDocTemplate(savedTpl);
+        if (savedDocTpl.defaultNormRef) setNormComplianceRef(savedDocTpl.defaultNormRef);
       }
     } else {
       const freshTpl = emptyParticipantsTemplate(project.id, `${project.code} · ${project.name}`);
@@ -149,7 +153,10 @@ export function ExecutiveActsPanel({
         setSignatures(ensureActSignatures(freshTpl));
       }
     }
-    if (!editingId) setActNumber(String(sorted.length + 1));
+    if (!editingId) {
+      const prefix = resolveCustomerDocTemplate(savedTpl ?? null).actNumberPrefix;
+      setActNumber(`${prefix}${sorted.length + 1}`);
+    }
   };
 
   useEffect(() => {
@@ -196,7 +203,7 @@ export function ExecutiveActsPanel({
 
   const handleTemplateSwitch = (nextId: ActFormTemplateId) => {
     setTemplateId(nextId);
-    setNormComplianceRef(getActTemplateMeta(nextId).defaultNormRef);
+    setNormComplianceRef(docTemplate.defaultNormRef || getActTemplateMeta(nextId).defaultNormRef);
   };
 
   const saveParticipants = async () => {
@@ -280,7 +287,7 @@ export function ExecutiveActsPanel({
 
   const resetActForm = () => {
     setEditingId(null);
-    setActNumber(String(acts.length + 1));
+    setActNumber(`${docTemplate.actNumberPrefix}${acts.length + 1}`);
     setWorkDescription('');
     setLocationAxis('');
     setTestingAndSurveys('');
@@ -417,10 +424,11 @@ export function ExecutiveActsPanel({
     const actPhotos = attachments.filter(a => act.attachmentIds.includes(a.id));
     const safeNum = act.actNumber.replace(/[^\p{L}\p{N}-]+/gu, '_') || 'act';
     const blob = format === 'docx'
-      ? buildActDocx(act, actPhotos)
+      ? buildActDocx(act, actPhotos, docTemplate)
       : buildActXlsx(act, {
           materialsList: batches.filter(b => !act.elementId || b.elementId === act.elementId),
           geodeticList: geodeticPoints.filter(g => !act.elementId || g.elementId === act.elementId),
+          docTemplate,
         });
     const fileName = `${act.templateId}-${safeNum}.${format}`;
     const outcome = await deliverExportFile(blob, fileName, share, `${getActTemplateMeta(act.templateId).shortName} № ${act.actNumber}`);
@@ -432,7 +440,7 @@ export function ExecutiveActsPanel({
     const actPhotos = attachments.filter(a => act.attachmentIds.includes(a.id));
     const w = window.open('', '_blank');
     if (!w) { onNotify('Разрешите всплывающие окна для печати акта.'); return; }
-    w.document.write(buildActHtmlForPrint(act, actPhotos));
+    w.document.write(buildActHtmlForPrint(act, actPhotos, docTemplate));
     w.document.close();
   };
 
@@ -481,6 +489,7 @@ export function ExecutiveActsPanel({
         attachments,
         batches,
         geodeticPoints,
+        docTemplate,
       });
       const fileName = `acts-batch-${picked.length}pcs-${new Date().toISOString().slice(0, 10)}.zip`;
       const outcome = await deliverExportFile(blob, fileName, share, `Пакет актов (${picked.length} шт.)`);
@@ -513,6 +522,7 @@ export function ExecutiveActsPanel({
         geodeticPoints,
         pourLogs,
         weldingLogs,
+        docTemplate,
       });
       const fileName = `tom-id-${project.code}-${new Date().toISOString().slice(0, 10)}.zip`;
       const outcome = await deliverExportFile(blob, fileName, share, `Том ИД ${project.name}`);

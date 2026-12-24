@@ -1,4 +1,5 @@
 import type { ActSigningProcess } from './signing';
+import type { CustomerDocTemplate } from './docTemplates';
 
 export type ActFormTemplateId =
   | 'aosr-344'
@@ -122,6 +123,8 @@ export interface ProjectParticipantsTemplate {
   repDesignerBasis: string;
   repSubcontractor: string;
   repSubcontractorBasis: string;
+  /** Шаблон документов под требования заказчика (реквизиты, формулировки, состав полей). */
+  docTemplate?: CustomerDocTemplate;
   updatedAt: string;
   revision: number;
 }

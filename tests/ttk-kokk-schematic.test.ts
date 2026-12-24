@@ -12,8 +12,8 @@ function textsOf(svg: string): string {
 }
 
 describe('Схема контроля качества КОКК/ТТК', () => {
-  it('строит полную схему со всеми контрольными точками для каждого из 20 шаблонов ТТК', () => {
-    expect(BUILTIN_TTK_TEMPLATES.length).toBeGreaterThanOrEqual(20);
+  it('строит полную схему со всеми контрольными точками для каждого встроенного шаблона ТТК', () => {
+    expect(BUILTIN_TTK_TEMPLATES.length).toBeGreaterThanOrEqual(26);
     const distinct = new Set<string>();
     for (const tpl of BUILTIN_TTK_TEMPLATES) {
       const res = buildTtkSchematicSvg(tpl);
@@ -43,7 +43,8 @@ describe('Схема контроля качества КОКК/ТТК', () => {
     // Каждый вид работ имеет свою пиктограмму, а не общую заглушку.
     const kinds = new Set(BUILTIN_TTK_TEMPLATES.map(t => t.svgSchematicType));
     expect(distinct.size).toBe(kinds.size);
-    expect(kinds.size).toBe(20);
+    expect(kinds.size).toBe(BUILTIN_TTK_TEMPLATES.length);
+    expect(kinds.size).toBeGreaterThanOrEqual(26);
   });
 
   it('показывает стадии контроля в схеме и не обрезает легенду молча', () => {

@@ -24,6 +24,12 @@ import {
 } from './testReports';
 import type { WorkAcceptanceEntry } from './workLogs';
 import type { ProjectParticipantsTemplate } from './acts';
+import {
+  customerRequisiteFields,
+  resolveDocTemplate,
+  splitWordingParagraphs,
+  type CustomerDocTemplate,
+} from './docTemplates';
 import type { ProjectSearchKind } from '../search/projectSearch';
 import { summarizeWorkSchedule } from './operations';
 import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
@@ -520,14 +526,21 @@ export function createShiftReportDocument(args: {
 }
 
 /** Отчёт за смену в Word (.docx): итоги, разделы за день и подписи. */
-export function buildShiftReportDocx(report: ShiftReportData): Blob {
+export function buildShiftReportDocx(report: ShiftReportData, docTemplate?: CustomerDocTemplate | null): Blob {
+  const docTpl = resolveDocTemplate(docTemplate);
+  const reqFields = docTpl.fields.shiftCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const shiftWording = splitWordingParagraphs(docTpl.shiftWording);
   const blocks: DocxBlock[] = [
+    ...(docTpl.headerNote
+      ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
+      : []),
     { kind: 'paragraph', text: 'ОТЧЁТ ПРОРАБА ЗА СМЕНУ · ОПЕРАТИВНЫЙ КОНТРОЛЬ', align: 'right', small: true },
     { kind: 'title', text: 'Отчёт за смену', subtitle: `${report.objectName} · ${report.date}` },
     { kind: 'field', label: 'Проект', value: report.projectName || '—' },
     { kind: 'field', label: 'Объект', value: report.objectName || '—' },
   ];
   if (report.objectAddress) blocks.push({ kind: 'field', label: 'Адрес объекта', value: report.objectAddress });
+  for (const req of reqFields) blocks.push({ kind: 'field', label: req.label, value: req.value });
   blocks.push({ kind: 'field', label: 'Дата смены', value: report.date });
   blocks.push({ kind: 'field', label: 'Производитель работ (прораб)', value: report.foremanName || '________________' });
   blocks.push({ kind: 'field', label: 'Стройконтроль', value: report.supervisorName || '________________' });
@@ -555,19 +568,44 @@ export function buildShiftReportDocx(report: ShiftReportData): Blob {
     });
   });
 
-  blocks.push({
-    kind: 'signatures',
-    items: [
-      { role: 'Производитель работ (прораб)', signer: report.foremanName || '________________', basis: `подпись, дата ${report.date}` },
-      { role: 'Стройконтроль', signer: report.supervisorName || '________________', basis: `подпись, дата ${report.date}` },
-    ],
-  });
+  if (shiftWording.length > 0) {
+    blocks.push({ kind: 'heading', text: `${report.sections.length + 2}. Дополнительные требования заказчика`, level: 1 });
+    for (const line of shiftWording) blocks.push({ kind: 'paragraph', text: line });
+  }
+
+  if (docTpl.fields.shiftSignatures) {
+    blocks.push({
+      kind: 'signatures',
+      items: [
+        { role: 'Производитель работ (прораб)', signer: report.foremanName || '________________', basis: `подпись, дата ${report.date}` },
+        { role: 'Стройконтроль', signer: report.supervisorName || '________________', basis: `подпись, дата ${report.date}` },
+      ],
+    });
+  }
   blocks.push({ kind: 'paragraph', text: `Сформировано: ${new Date(report.generatedAt).toLocaleString('ru-RU')} · Инженерный офис PRO`, align: 'right', small: true });
   return buildDocx({ blocks });
 }
 
 /** Печатная форма A4 отчёта за смену. */
-export function buildShiftReportPrintHtml(report: ShiftReportData): string {
+export function buildShiftReportPrintHtml(report: ShiftReportData, docTemplate?: CustomerDocTemplate | null): string {
+  const docTpl = resolveDocTemplate(docTemplate);
+  const reqFields = docTpl.fields.shiftCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const shiftWording = splitWordingParagraphs(docTpl.shiftWording);
+  const headerNoteHtml = docTpl.headerNote
+    ? `<p style="text-align:center;font-weight:700;font-size:12px;margin:0 0 6px">${escHtml(docTpl.headerNote)}</p>`
+    : '';
+  const reqFieldsHtml = reqFields.length > 0
+    ? `<br>${reqFields.map(req => `<b>${escHtml(req.label)}:</b> ${escHtml(req.value)}`).join('<br>')}`
+    : '';
+  const wordingHtml = shiftWording.length > 0
+    ? `<h2>Дополнительные требования заказчика</h2>${shiftWording.map(line => `<p>${escHtml(line)}</p>`).join('')}`
+    : '';
+  const signaturesHtml = docTpl.fields.shiftSignatures
+    ? `<div class="sigs">
+  <div class="sig"><b>Производитель работ (прораб)</b>${escHtml(report.foremanName || '________________')}<br>подпись, дата ${escHtml(report.date)}</div>
+  <div class="sig"><b>Стройконтроль</b>${escHtml(report.supervisorName || '________________')}<br>подпись, дата ${escHtml(report.date)}</div>
+</div>`
+    : '';
   const summaryRows = report.summaryRows.map(row => (
     `<tr><td>${escHtml(row.label)}</td><td>${escHtml(row.day)}</td><td>${escHtml(row.total)}</td></tr>`
   )).join('');
@@ -584,15 +622,14 @@ export function buildShiftReportPrintHtml(report: ShiftReportData): string {
   return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Отчёт за смену · ${escHtml(report.objectName)} · ${escHtml(report.date)}</title>
 <style>body{font-family:Arial,sans-serif;font-size:11.5px;color:#111;margin:18px}h1{font-size:16px;margin:0 0 4px}h2{font-size:13px;margin:14px 0 6px;border-bottom:1px solid #999;padding-bottom:2px}table{width:100%;border-collapse:collapse;margin:6px 0}th,td{border:1px solid #333;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f1f5f9}.meta{margin:4px 0 8px;line-height:1.45;color:#333}.empty{font-style:italic;color:#555}.sigs{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:26px}.sig{border-top:1px solid #000;padding-top:4px;font-size:10.5px}.sig b{display:block;font-size:11px}.print-hint{margin-top:12px;font-size:10px;color:#666}@media print{@page{size:A4;margin:12mm}.print-hint{display:none}}</style>
 </head><body>
+${headerNoteHtml}
 <h1>ОТЧЁТ ПРОРАБА ЗА СМЕНУ</h1>
-<div class="meta"><b>Объект:</b> ${escHtml(report.objectName)}${report.objectAddress ? `, ${escHtml(report.objectAddress)}` : ''}<br><b>Проект:</b> ${escHtml(report.projectName)} · <b>Дата смены:</b> ${escHtml(report.date)}<br><b>Прораб:</b> ${escHtml(report.foremanName || '________________')} · <b>Стройконтроль:</b> ${escHtml(report.supervisorName || '________________')}</div>
+<div class="meta"><b>Объект:</b> ${escHtml(report.objectName)}${report.objectAddress ? `, ${escHtml(report.objectAddress)}` : ''}<br><b>Проект:</b> ${escHtml(report.projectName)} · <b>Дата смены:</b> ${escHtml(report.date)}<br><b>Прораб:</b> ${escHtml(report.foremanName || '________________')} · <b>Стройконтроль:</b> ${escHtml(report.supervisorName || '________________')}${reqFieldsHtml}</div>
 <h2>1. Итоги за смену и нарастающим итогом</h2>
 <table><thead><tr><th>Вид записей</th><th>За смену</th><th>Нарастающим итогом</th></tr></thead><tbody>${summaryRows}</tbody></table>
 ${sectionsHtml}
-<div class="sigs">
-  <div class="sig"><b>Производитель работ (прораб)</b>${escHtml(report.foremanName || '________________')}<br>подпись, дата ${escHtml(report.date)}</div>
-  <div class="sig"><b>Стройконтроль</b>${escHtml(report.supervisorName || '________________')}<br>подпись, дата ${escHtml(report.date)}</div>
-</div>
+${wordingHtml}
+${signaturesHtml}
 <div class="print-hint">Сформировано: ${escHtml(new Date(report.generatedAt).toLocaleString('ru-RU'))} · Инженерный офис PRO · Печать / Сохранить в PDF</div>
 </body></html>`;
 }

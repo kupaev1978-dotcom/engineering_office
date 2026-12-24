@@ -14,6 +14,7 @@ import { buildNoticeDocx, NOTICE_KIND_LABELS, NOTICE_STATUS_LABELS, type Constru
 import { buildTestReportDocx, evaluateTestReport, resolveLinkedActs, TEST_REPORT_KIND_LABELS, type TestReportRecord } from './testReports';
 import type { KokkInspectionRecord } from './ttkKokk';
 import { BATCH_STATUS_LABELS, type MaterialBatchRecord } from './workLogs';
+import type { CustomerDocTemplate } from './docTemplates';
 
 /** Вид документа в едином реестре комплекта ИД. */
 export type IdKitCategoryId =
@@ -1160,6 +1161,7 @@ export async function buildIdKitZip(args: {
   testReports: readonly TestReportRecord[];
   notices: readonly ConstructionNoticeRecord[];
   installLogs: readonly InstallLogEntry[];
+  docTemplate?: CustomerDocTemplate | null;
 }): Promise<Blob> {
   const batchScanOwnerIds = [...new Set(
     args.attachments.filter(att => att.ownerKind === 'batch').map(att => att.ownerId),
@@ -1223,13 +1225,14 @@ export async function buildIdKitZip(args: {
     const actAttachments = args.attachments.filter(att => act.attachmentIds.includes(att.id));
     entries.push({
       path: `02_Акты_АОСР/${act.templateId}-N${safeNum}.docx`,
-      data: new Uint8Array(await buildActDocx(act, actAttachments).arrayBuffer()),
+      data: new Uint8Array(await buildActDocx(act, actAttachments, args.docTemplate).arrayBuffer()),
     });
     entries.push({
       path: `02_Акты_АОСР/${act.templateId}-N${safeNum}.xlsx`,
       data: new Uint8Array(await buildActXlsx(act, {
         materialsList: args.batches.filter(b => !act.elementId || b.elementId === act.elementId),
         geodeticList: args.geodeticPoints.filter(g => !act.elementId || g.elementId === act.elementId),
+        docTemplate: args.docTemplate,
       }).arrayBuffer()),
     });
   }
@@ -1254,6 +1257,7 @@ export async function buildIdKitZip(args: {
         evaluation,
         linkedActs,
         participants: args.participants,
+        docTemplate: args.docTemplate,
       }).arrayBuffer()),
     });
   }

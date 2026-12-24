@@ -838,3 +838,18 @@ button.shift-report-item:hover { border-color: #38bdf8; }
   .signing-party-head { flex-direction: column; }
   .signing-qr-panel { flex-direction: column; align-items: center; }
 }
+
+
+/* 3.8.0 Шаблоны документов под заказчика */
+.doc-template-group { padding: 12px; border: 1px solid var(--border, #30445a); border-radius: 12px; background: var(--surface-2, rgba(0, 0, 0, .08)); }
+.doc-template-group > b { font-size: 13px; }
+.doc-template-toggle { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text-secondary, #c6d0df); cursor: pointer; }
+.doc-template-toggle input { margin-top: 2px; width: 18px; height: 18px; flex: none; }
+.doc-template-preview { margin-top: 8px; padding: 14px; border: 1px dashed var(--border, #44586d); border-radius: 10px; background: rgba(10, 17, 28, .45); display: grid; gap: 6px; font-size: 12.5px; line-height: 1.5; color: #cfddeb; }
+.doc-template-preview-head { text-align: center; font-weight: 700; color: #eef5fc; }
+.doc-template-preview b { color: #eef5fc; }
+[data-theme="site-light"] .doc-template-group { background: #f8fafc; border-color: #cbd5e1; }
+[data-theme="site-light"] .doc-template-toggle { color: #334155; }
+[data-theme="site-light"] .doc-template-preview { background: #f8fafc; border-color: #94a3b8; color: #1e293b; }
+[data-theme="site-light"] .doc-template-preview-head,
+[data-theme="site-light"] .doc-template-preview b { color: #0f172a; }

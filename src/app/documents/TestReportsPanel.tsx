@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Edit3, FileText, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import type { ConstructionElement } from '../../core/projects/model';
 import { getActTemplateMeta, type ExecutiveActRecord, type ProjectParticipantsTemplate } from '../../core/pto/acts';
+import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 import {
   PRESSURE_TEST_KIND_LABELS,
   TEST_REPORT_KINDS,
@@ -270,6 +271,7 @@ export function TestReportsPanel({
       evaluation,
       linkedActs: resolveLinkedActs(record, acts),
       participants,
+      docTemplate: resolveCustomerDocTemplate(participants),
     });
     const safeNum = record.protocolNumber.replace(/[^\p{L}\p{N}-]+/gu, '_') || '1';
     const fileName = `protokol-${record.kind}-${safeNum}.docx`;
@@ -283,6 +285,7 @@ export function TestReportsPanel({
       record,
       evaluation,
       linkedActs: resolveLinkedActs(record, acts),
+      docTemplate: resolveCustomerDocTemplate(participants),
     }));
     if (!ok) onNotify('Не удалось открыть печать протокола в этом браузере.');
   };

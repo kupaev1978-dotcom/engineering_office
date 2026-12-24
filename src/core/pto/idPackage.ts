@@ -1,4 +1,5 @@
 import { getActTemplateMeta, getActSignatureSummary, type ExecutiveActRecord, type ProjectParticipantsTemplate } from './acts';
+import type { CustomerDocTemplate } from './docTemplates';
 import { evaluateConcreteMaturity, type ConcretePourLog } from './concreteMaturity';
 import { evaluateGeodeticPoint, type GeodeticMeasurement } from './geodeticSurvey';
 import type { FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from './model';
@@ -303,19 +304,21 @@ export async function buildExecutiveActsBatchZip(args: {
   geodeticPoints: readonly GeodeticMeasurement[];
   includeWord?: boolean;
   includeExcel?: boolean;
+  docTemplate?: CustomerDocTemplate | null;
 }): Promise<Blob> {
   const entries: Array<{ path: string; data: Uint8Array }> = [];
   for (const act of args.acts) {
     const safeNum = act.actNumber.replace(/[^\p{L}\p{N}-]+/gu, '_') || act.id.slice(0, 6);
     const actAtts = args.attachments.filter(a => act.attachmentIds.includes(a.id));
     if (args.includeWord !== false) {
-      const docxBlob = buildActDocx(act, actAtts);
+      const docxBlob = buildActDocx(act, actAtts, args.docTemplate);
       entries.push({ path: `Word/${act.templateId}-${safeNum}.docx`, data: new Uint8Array(await docxBlob.arrayBuffer()) });
     }
     if (args.includeExcel !== false) {
       const xlsxBlob = buildActXlsx(act, {
         materialsList: args.batches.filter(b => !act.elementId || b.elementId === act.elementId),
         geodeticList: args.geodeticPoints.filter(g => !act.elementId || g.elementId === act.elementId),
+        docTemplate: args.docTemplate,
       });
       entries.push({ path: `Excel/${act.templateId}-${safeNum}.xlsx`, data: new Uint8Array(await xlsxBlob.arrayBuffer()) });
     }
@@ -336,6 +339,7 @@ export async function buildFullIdPackageZip(args: {
   geodeticPoints: readonly GeodeticMeasurement[];
   pourLogs: readonly ConcretePourLog[];
   weldingLogs: readonly WeldingLogEntry[];
+  docTemplate?: CustomerDocTemplate | null;
 }): Promise<Blob> {
   const report = buildIdCompletenessReport(args);
   const entries: Array<{ path: string; data: Uint8Array }> = [
@@ -349,13 +353,14 @@ export async function buildFullIdPackageZip(args: {
     const actAtts = args.attachments.filter(a => act.attachmentIds.includes(a.id));
     entries.push({
       path: `02_Акты_освидетельствования/${act.templateId}-N${safeNum}.docx`,
-      data: new Uint8Array(await buildActDocx(act, actAtts).arrayBuffer()),
+      data: new Uint8Array(await buildActDocx(act, actAtts, args.docTemplate).arrayBuffer()),
     });
     entries.push({
       path: `02_Акты_освидетельствования/${act.templateId}-N${safeNum}.xlsx`,
       data: new Uint8Array(await buildActXlsx(act, {
         materialsList: args.batches.filter(b => !act.elementId || b.elementId === act.elementId),
         geodeticList: args.geodeticPoints.filter(g => !act.elementId || g.elementId === act.elementId),
+        docTemplate: args.docTemplate,
       }).arrayBuffer()),
     });
   }

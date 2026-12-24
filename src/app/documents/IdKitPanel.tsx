@@ -34,6 +34,7 @@ import {
   type IdKitScreen,
 } from '../../core/pto/idKit';
 import { buildIdCompletenessReport } from '../../core/pto/idPackage';
+import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { printHtmlDocument } from '../../infrastructure/export/print';
@@ -275,6 +276,7 @@ export function IdKitPanel({
         testReports: source.tests,
         notices: source.notices,
         installLogs: source.installs,
+        docTemplate: resolveCustomerDocTemplate(participants),
       });
       await deliverExportFile(blob, `Комплект-ИД-${safeProject}.zip`, false, 'Архив комплекта ИД');
       onNotify('Полный ZIP-том комплекта ИД собран и выгружен.');

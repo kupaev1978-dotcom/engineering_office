@@ -79,13 +79,15 @@ import { InstallLogPanel } from './InstallLogPanel';
 import { ShiftReportPanel } from './ShiftReportPanel';
 import { IdKitPanel } from './IdKitPanel';
 import { SigningPanel } from './SigningPanel';
+import { DocTemplatesPanel } from './DocTemplatesPanel';
 
-type DocTab = 'id-kit' | 'signing' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
+type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
   'id-kit': { title: 'Комплект ИД', hint: 'Единый том исполнительной документации: готовность, что мешает сдаче, матрица по элементам, реестр и ZIP', Icon: FolderArchive },
   signing: { title: 'Подписание и согласование', hint: 'Маршрут подписания актов: ответственные и сроки, напоминания о просрочке, журнал действий, электронная подпись и QR-подтверждение', Icon: Edit3 },
+  'doc-templates': { title: 'Шаблоны документов', hint: 'Шаблоны актов, протоколов и отчётов под требования заказчика: реквизиты, формулировки, состав полей', Icon: FileText },
   'shift-report': { title: 'Отчёт за смену', hint: 'Сводка за день: выполненные работы, приёмки КС-6а, заливки и прогрев, замечания, протоколы, геодезия, извещения, журналы сварки и монтажа · Word/PDF', Icon: FileCheck2 },
   install: { title: 'Журнал монтажных работ', hint: 'Монтаж сборных ЖБ и стальных конструкций: строповка, временное закрепление, отметки и допуски СП 70, геодезический контроль', Icon: HardHat },
   tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
@@ -759,6 +761,7 @@ export function DocumentsWorkspace({
   const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
     { id: 'id-kit', title: 'Комплект ИД', detail: 'Единый том ИД · готовность, блокеры, ZIP-сборка', Icon: FolderArchive },
     { id: 'signing', title: 'Подписание и согласование', detail: 'Сроки и ответственные · напоминания · журнал · ЭП и QR', Icon: Edit3 },
+    { id: 'doc-templates', title: 'Шаблоны документов', detail: 'Под заказчика · реквизиты, формулировки, состав полей', Icon: FileText },
     { id: 'shift-report', title: 'Отчёт за смену', detail: 'Сводка за день · Word/PDF · сохранение в документы', Icon: FileCheck2 },
     { id: 'install', title: 'Журнал монтажных работ', detail: 'ЖБ и стальные конструкции · строповка · допуски СП 70 · геодезия', Icon: HardHat },
     { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
@@ -847,6 +850,13 @@ export function DocumentsWorkspace({
           )}
           {tab === 'signing' && (
             <SigningPanel
+              projectId=""
+              projectName="Проект не выбран"
+              onNotify={onNotify}
+            />
+          )}
+          {tab === 'doc-templates' && (
+            <DocTemplatesPanel
               projectId=""
               projectName="Проект не выбран"
               onNotify={onNotify}
@@ -960,6 +970,15 @@ export function DocumentsWorkspace({
               projectId={projectId}
               projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
               onNotify={onNotify}
+            />
+          )}
+
+          {tab === 'doc-templates' && (
+            <DocTemplatesPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              onNotify={onNotify}
+              onChanged={refresh}
             />
           )}
 

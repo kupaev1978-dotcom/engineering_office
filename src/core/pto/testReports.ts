@@ -1,5 +1,11 @@
 import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
 import { getActTemplateMeta, type ExecutiveActRecord, type ProjectParticipantsTemplate } from './acts';
+import {
+  customerRequisiteFields,
+  resolveDocTemplate,
+  splitWordingParagraphs,
+  type CustomerDocTemplate,
+} from './docTemplates';
 
 /** Вид протокола испытаний. */
 export type TestReportKind = 'concrete' | 'pressure' | 'insulation' | 'soil';
@@ -331,11 +337,18 @@ export function buildTestReportDocx(args: {
   evaluation: TestReportEvaluation;
   linkedActs?: readonly ExecutiveActRecord[];
   participants?: ProjectParticipantsTemplate | null;
+  docTemplate?: CustomerDocTemplate | null;
 }): Blob {
   const { record, evaluation } = args;
   const linked = args.linkedActs ?? [];
   const p = args.participants ?? null;
+  const docTpl = resolveDocTemplate(args.docTemplate);
+  const reqFields = docTpl.fields.testCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const testWording = splitWordingParagraphs(docTpl.testWording);
   const blocks: DocxBlock[] = [
+    ...(docTpl.headerNote
+      ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
+      : []),
     {
       kind: 'title',
       text: 'ПРОТОКОЛ ИСПЫТАНИЙ',
@@ -343,6 +356,7 @@ export function buildTestReportDocx(args: {
     },
     { kind: 'field', label: 'Номер и дата протокола', value: `№ ${record.protocolNumber} от ${record.protocolDate}` },
     { kind: 'field', label: 'Объект капитального строительства', value: record.objectName || '—' },
+    ...reqFields.map(req => ({ kind: 'field' as const, label: req.label, value: req.value })),
     { kind: 'field', label: 'Конструкция / элемент / оси', value: record.locationAxis.trim() || '—' },
     { kind: 'field', label: 'Нормативное основание', value: record.normRef.trim() || '—' },
     { kind: 'field', label: 'Лаборатория / исполнитель испытаний', value: `${record.labName.trim() || '—'}${record.performer.trim() ? ` · ${record.performer.trim()}` : ''}` },
@@ -360,7 +374,13 @@ export function buildTestReportDocx(args: {
     { kind: 'paragraph', text: `Оценка: ${evaluation.verdictLabel}. ${evaluation.headline}` },
     ...(record.conclusion.trim() ? [{ kind: 'paragraph' as const, text: record.conclusion.trim() }] : []),
     ...(record.note.trim() ? [{ kind: 'paragraph' as const, text: `Примечание: ${record.note.trim()}` }] : []),
-    ...(evaluation.warnings.length > 0
+    ...(testWording.length > 0
+      ? [
+        { kind: 'heading' as const, text: 'Дополнительные требования заказчика', level: 1 as const },
+        ...testWording.map(text => ({ kind: 'paragraph' as const, text })),
+      ]
+      : []),
+    ...(docTpl.fields.testWarnings && evaluation.warnings.length > 0
       ? [
         { kind: 'heading' as const, text: 'Допущения и предупреждения', level: 1 as const },
         ...evaluation.warnings.map((w, i) => ({ kind: 'paragraph' as const, text: `${i + 1}. ${w}` })),
@@ -386,13 +406,26 @@ export function buildTestReportPrintHtml(args: {
   evaluation: TestReportEvaluation;
   linkedActs?: readonly ExecutiveActRecord[];
   dateLabel?: string;
+  docTemplate?: CustomerDocTemplate | null;
 }): string {
   const { record, evaluation } = args;
   const printed = args.dateLabel ?? new Date().toLocaleDateString('ru-RU');
+  const docTpl = resolveDocTemplate(args.docTemplate);
+  const reqFields = docTpl.fields.testCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const testWording = splitWordingParagraphs(docTpl.testWording);
+  const headerNoteHtml = docTpl.headerNote
+    ? `<div style="text-align:center;font-weight:700;font-size:10pt;margin-bottom:6px">${esc(docTpl.headerNote)}</div>`
+    : '';
+  const reqFieldsHtml = reqFields
+    .map(req => `<tr><td>${esc(req.label)}</td><td>${esc(req.value)}</td></tr>`)
+    .join('');
+  const wordingHtml = testWording.length > 0
+    ? `<h2>Дополнительные требования заказчика</h2>${testWording.map(line => `<p>${esc(line)}</p>`).join('')}`
+    : '';
   const metricsHtml = evaluation.metrics.length > 0
     ? evaluation.metrics.map(m => `<tr><td>${esc(m.label)}</td><td><b>${esc(m.value)}</b></td></tr>`).join('')
     : '<tr><td>Показатели не заполнены</td><td>—</td></tr>';
-  const warningsHtml = evaluation.warnings.length > 0
+  const warningsHtml = docTpl.fields.testWarnings && evaluation.warnings.length > 0
     ? `<h2>Допущения и предупреждения</h2><ol>${evaluation.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ol>`
     : '';
   const verdictClass = evaluation.verdict === 'pass' ? 'ok' : evaluation.verdict === 'fail' ? 'bad' : 'info';
@@ -419,10 +452,12 @@ li { margin-bottom: 3px; }
 </style></head><body>
 <div class="noprint"><button onclick="window.print()" style="font-size:14px;padding:8px 14px">Печать / Сохранить в PDF</button></div>
 <div class="head"><span>Инженерный офис PRO · протоколы испытаний</span><span>${esc(printed)}</span></div>
+${headerNoteHtml}
 <h1>ПРОТОКОЛ ИСПЫТАНИЙ № ${esc(record.protocolNumber)}</h1>
 <div class="sub">${esc(TEST_REPORT_KIND_LABELS[record.kind])} · от ${esc(record.protocolDate)}</div>
 <table class="fields">
 <tr><td>Объект капитального строительства</td><td>${esc(record.objectName)}</td></tr>
+${reqFieldsHtml}
 <tr><td>Конструкция / элемент / оси</td><td>${esc(record.locationAxis || '—')}</td></tr>
 <tr><td>Нормативное основание</td><td>${esc(record.normRef || '—')}</td></tr>
 <tr><td>Лаборатория / исполнитель</td><td>${esc(record.labName || '—')}${record.performer ? ` · ${esc(record.performer)}` : ''}</td></tr>
@@ -434,6 +469,7 @@ li { margin-bottom: 3px; }
 <h2>2. Заключение</h2>
 <p>${esc(record.conclusion.trim() || `${evaluation.verdictLabel}. ${evaluation.headline}`)}</p>
 ${record.note.trim() ? `<p>Примечание: ${esc(record.note.trim())}</p>` : ''}
+${wordingHtml}
 ${warningsHtml}
 <div class="sign">
   <div>
