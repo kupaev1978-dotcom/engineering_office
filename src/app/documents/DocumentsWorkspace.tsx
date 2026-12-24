@@ -1031,6 +1031,8 @@ export function DocumentsWorkspace({
               acceptances={acceptances}
               batches={batches}
               inspections={inspections}
+              geodeticPoints={geodeticPoints}
+              weldingLogs={weldingLogs}
               participants={participantsTpl}
               onNotify={onNotify}
               onWorkAdded={refresh}

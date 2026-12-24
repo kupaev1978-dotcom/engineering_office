@@ -7,7 +7,9 @@ import {
   calculatePtoEnvelopeQuantities,
   evaluateGanttSchedule,
 } from '../src/core/pto/formsKsAndSchedule';
-import type { WorkScheduleTask, WorkVolumeItem } from '../src/core/pto/model';
+import type { FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../src/core/pto/model';
+import type { ProjectParticipantsTemplate } from '../src/core/pto/acts';
+import type { GeodeticMeasurement } from '../src/core/pto/geodeticSurvey';
 import type { WorkAcceptanceEntry } from '../src/core/pto/workLogs';
 import { readZip, utf8 } from '../src/infrastructure/backup/zip';
 
@@ -52,6 +54,128 @@ describe('KS-2, KS-3, KS-6 Excel books, PTO envelope takeoff, and Gantt schedule
     }).arrayBuffer()));
     expect(ks6.has('xl/worksheets/sheet1.xml')).toBe(true);
     expect(ks6.has('xl/worksheets/sheet2.xml')).toBe(true);
+    for (let n = 1; n <= 7; n += 1) {
+      expect(ks6.has(`xl/worksheets/sheet${n}.xml`)).toBe(true);
+    }
+    const book = utf8.decode(ks6.get('xl/workbook.xml')!);
+    expect(book).toContain('Раздел 1 (Титул)');
+    expect(book).toContain('Раздел 7 (Замечания)');
+  });
+
+  it('assembles all 7 sections of the RD 11-05-2007 general work journal from subsystems', async () => {
+    const participants: ProjectParticipantsTemplate = {
+      projectId: 'p1', objectFullName: 'Жилой дом, корпус 2', developerOrg: 'ООО Застройщик',
+      contractorOrg: 'ООО Генподряд', subcontractorOrg: 'ООО Субподряд', designerOrg: 'АО Проектировщик',
+      repDeveloper: 'Петров П.П.', repDeveloperBasis: 'Приказ № 15 от 01.02.2026',
+      repContractor: 'Иванов И.И.', repContractorBasis: 'Приказ № 3 от 10.01.2026',
+      repContractorQuality: 'Сидоров С.С.', repContractorQualityBasis: 'Приказ № 4 от 10.01.2026',
+      repDesigner: 'Кузнецов К.К.', repDesignerBasis: 'Договор № 7 от 01.12.2025',
+      repSubcontractor: 'Орлов О.О.', repSubcontractorBasis: 'Договор субподряда № 2',
+      updatedAt: ts, revision: 1,
+    };
+    const workItems: WorkVolumeItem[] = [{
+      id: 'w1', projectId: 'p1', elementId: 'e1', code: 'ВОР-1',
+      name: 'Бетонирование ростверка В25', unitLabel: 'м³', plannedQuantity: 100,
+      completedQuantity: 60, normativeMaterialQty: 100, actualMaterialQty: 61, unitRateCost: 10000,
+      sourceSolidId: null, sourceSolidRevision: null, note: '', createdAt: ts, updatedAt: ts, revision: 1,
+    }];
+    const acceptances: WorkAcceptanceEntry[] = [
+      { id: 'a1', projectId: 'p1', workItemId: 'w1', acceptedDate: '2026-12-10', quantity: 35, actRef: 'КС-6а №2', performer: 'Иванов И.И.', note: '', createdAt: ts },
+    ];
+    const weldingLogs: WeldingLogEntry[] = [
+      {
+        id: 'weld1', projectId: 'p1', elementId: 'e1', weldDate: '2026-12-12', jointLocation: 'Стык 3',
+        steelGrade: 'С255', electrodeOrWire: 'Э46', welderStamp: 'СВ-7', inspectionMethod: 'ВИК + УЗК',
+        result: 'accepted', note: 'Без замечаний', createdAt: ts, updatedAt: ts, revision: 1,
+      },
+      {
+        id: 'weld2', projectId: 'p1', elementId: null, weldDate: '2026-12-13', jointLocation: 'Стык 4',
+        steelGrade: 'С345', electrodeOrWire: 'Э50', welderStamp: 'СВ-9', inspectionMethod: 'УЗК',
+        result: 'rework', note: 'Пора включений', createdAt: ts, updatedAt: ts, revision: 1,
+      },
+    ];
+    const geodeticPoints: GeodeticMeasurement[] = [
+      {
+        id: 'g1', projectId: 'p1', elementId: 'e1', axisLabel: 'Ось А/1', designXM: 10, designYM: 20,
+        dxMm: 4, dyMm: 3, dhMm: 5, allowedPlanMm: 10, allowedElevMm: 10, measuredDate: '2026-12-11',
+        note: '', createdAt: ts, updatedAt: ts, revision: 1,
+      },
+      {
+        id: 'g2', projectId: 'p1', elementId: null, axisLabel: 'Ось Б/2', designXM: 12, designYM: 24,
+        dxMm: 14, dyMm: 2, dhMm: 12, allowedPlanMm: 10, allowedElevMm: 10, measuredDate: '2026-12-14',
+        note: 'Смещение по оси', createdAt: ts, updatedAt: ts, revision: 1,
+      },
+    ];
+    const inspections: FieldInspectionRecord[] = [
+      {
+        id: 'i1', projectId: 'p1', elementId: 'e1', kind: 'defect', title: 'Трещина в бетоне',
+        locationAxis: 'Ось А/1', description: 'Раскрытие 0,3 мм', normativeRef: 'СП 70.13330',
+        responsible: 'Иванов И.И.', dueDate: '2026-12-01', status: 'open', attachmentIds: [],
+        createdAt: '2026-11-20T08:00:00.000Z', updatedAt: '2026-11-25T08:00:00.000Z', revision: 1,
+      },
+      {
+        id: 'i2', projectId: 'p1', elementId: null, kind: 'aosr', title: 'Освидетельствование армирования',
+        locationAxis: 'Ось Б/2', description: '', normativeRef: 'РД 11-02-2006', responsible: '',
+        dueDate: null, status: 'verified', attachmentIds: [],
+        createdAt: '2026-12-05T08:00:00.000Z', updatedAt: '2026-12-06T08:00:00.000Z', revision: 1,
+      },
+    ];
+
+    const ks6 = readZip(new Uint8Array(await buildKs6JournalXlsx({
+      projectName: 'ЖК Север',
+      participants,
+      workItems,
+      acceptances,
+      inspections,
+      geodeticPoints,
+      weldingLogs,
+      elements: [{ id: 'e1', code: 'К-1', name: 'Стойка' }],
+      journalNumber: '5',
+      objectAddress: 'г. Тверь, ул. Строителей, 1',
+      buildingPermit: '№ 12-РС от 01.02.2026',
+      journalIssuedDate: '2026-02-02',
+      today: '2026-12-15',
+    }).arrayBuffer()));
+
+    const sheet = (n: number) => utf8.decode(ks6.get(`xl/worksheets/sheet${n}.xml`)!);
+    expect(sheet(1)).toContain('ОБЩИЙ ЖУРНАЛ РАБОТ № 5');
+    expect(sheet(1)).toContain('г. Тверь, ул. Строителей, 1');
+    expect(sheet(1)).toContain('№ 12-РС от 01.02.2026');
+    expect(sheet(1)).toContain('ООО Застройщик');
+    expect(sheet(1)).toContain('ООО Генподряд');
+    expect(sheet(1)).toContain('2026-11-20'); // дата начала по данным журнала
+    expect(sheet(1)).toContain('2026-12-14'); // дата окончания по данным журнала
+
+    expect(sheet(2)).toContain('Иванов И.И.');
+    expect(sheet(2)).toContain('Сидоров С.С.');
+    expect(sheet(2)).toContain('ООО Генподряд');
+    expect(sheet(2)).toContain('Приказ № 3 от 10.01.2026');
+
+    expect(sheet(3)).toContain('ВОР-1 · Бетонирование ростверка В25');
+    expect(sheet(3)).toContain('КС-6а №2');
+
+    expect(sheet(4)).toContain('СВ-7');
+    expect(sheet(4)).toContain('С255');
+    expect(sheet(4)).toContain('Принято');
+    expect(sheet(4)).toContain('На исправление');
+    expect(sheet(4)).toContain('К-1 · Стойка · Стык 3');
+
+    expect(sheet(5)).toContain('Проходит');
+    expect(sheet(5)).toContain('Не проходит');
+    expect(sheet(5)).toContain('Точек: 2');
+    expect(sheet(5)).toContain('не проходит: 1');
+    expect(sheet(5)).toContain('Ось Б/2');
+    expect(sheet(5)).toContain('Смещение по оси');
+
+    expect(sheet(6)).toContain('Трещина в бетоне');
+    expect(sheet(6)).toContain('Освидетельствование армирования');
+
+    expect(sheet(7)).toContain('Трещина в бетоне');
+    expect(sheet(7)).toContain('просрочено');
+    expect(sheet(7)).toContain('СП 70.13330');
+    expect(sheet(7)).toContain('Замечаний и предписаний: 1');
+    expect(sheet(7)).not.toContain('Освидетельствование армирования'); // раздел 6, но не раздел 7 (kind = aosr)
+    expect(sheet(7).split('Трещина в бетоне').length - 1).toBe(1);
   });
 
   it('computes envelope masonry/roof quantities and evaluates Gantt delays', () => {

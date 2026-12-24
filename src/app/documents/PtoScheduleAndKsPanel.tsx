@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Calendar, ClipboardList, FileSpreadsheet, FileText, Plus, Send, Timer, Trash2 } from 'lucide-react';
 import type { ConstructionElement, ProjectRegistry } from '../../core/projects/model';
 import type { ProjectParticipantsTemplate } from '../../core/pto/acts';
-import type { FieldInspectionRecord, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
+import type { FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
+import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
 import type { MaterialBatchRecord, WorkAcceptanceEntry } from '../../core/pto/workLogs';
 import {
   buildKs2Xlsx,
@@ -49,6 +50,8 @@ export function PtoScheduleAndKsPanel({
   acceptances,
   batches,
   inspections,
+  geodeticPoints,
+  weldingLogs,
   participants,
   onNotify,
   onWorkAdded,
@@ -61,6 +64,8 @@ export function PtoScheduleAndKsPanel({
   acceptances: WorkAcceptanceEntry[];
   batches: MaterialBatchRecord[];
   inspections: FieldInspectionRecord[];
+  geodeticPoints: GeodeticMeasurement[];
+  weldingLogs: WeldingLogEntry[];
   participants: ProjectParticipantsTemplate | null;
   onNotify: (msg: string) => void;
   onWorkAdded?: () => Promise<void> | void;
@@ -73,6 +78,12 @@ export function PtoScheduleAndKsPanel({
   const [overheadPct, setOverheadPct] = useState('12');
   const [profitPct, setProfitPct] = useState('8');
   const [vatPct, setVatPct] = useState('20');
+  // Титульный лист общего журнала работ (раздел 1 РД 11-05-2007)
+  const [journalNumber, setJournalNumber] = useState('1');
+  const [journalIssued, setJournalIssued] = useState(() => new Date().toISOString().slice(0, 10));
+  const [journalPermit, setJournalPermit] = useState('');
+  const [journalStart, setJournalStart] = useState('');
+  const [journalEnd, setJournalEnd] = useState('');
 
   // Завершающие формы КС-11 и КС-14
   const [closeObjectName, setCloseObjectName] = useState('');
@@ -208,6 +219,30 @@ export function PtoScheduleAndKsPanel({
   const gantt = useMemo(() => evaluateGanttSchedule(scheduleTasks), [scheduleTasks]);
   const levelRows = useMemo(() => buildVorByLevelSummary(workItems, registry), [workItems, registry]);
   const requisitionRows = useMemo(() => buildMaterialRequisitionRows(workItems, batches), [workItems, batches]);
+
+  const journalAutoDates = useMemo(() => {
+    const dates = [
+      ...acceptances.map(a => a.acceptedDate),
+      ...weldingLogs.map(w => w.weldDate),
+      ...geodeticPoints.map(g => g.measuredDate),
+      ...inspections.map(i => i.createdAt.slice(0, 10)),
+    ].filter(Boolean).sort();
+    return { start: dates[0] ?? '', end: dates[dates.length - 1] ?? '' };
+  }, [acceptances, weldingLogs, geodeticPoints, inspections]);
+
+  const journalSections = useMemo(() => {
+    const personsFilled = [participants?.repContractor, participants?.repContractorQuality, participants?.repDeveloper, participants?.repDesigner, participants?.repSubcontractor]
+      .filter(v => v?.trim()).length;
+    return [
+      { num: 1, name: 'титул', count: 1 },
+      { num: 2, name: 'лица', count: personsFilled },
+      { num: 3, name: 'работы', count: acceptances.length },
+      { num: 4, name: 'сварка', count: weldingLogs.length },
+      { num: 5, name: 'геодезия', count: geodeticPoints.length },
+      { num: 6, name: 'стройконтроль', count: inspections.length },
+      { num: 7, name: 'замечания', count: inspections.filter(i => i.kind === 'defect').length },
+    ];
+  }, [participants, acceptances, weldingLogs, geodeticPoints, inspections]);
 
   const laborComputed = useMemo(() => {
     try {
@@ -451,6 +486,15 @@ export function PtoScheduleAndKsPanel({
             workItems,
             acceptances,
             inspections,
+            geodeticPoints,
+            weldingLogs,
+            elements,
+            journalNumber: journalNumber.trim() || '1',
+            objectAddress: closeObjectAddress.trim() || projectObject?.address || '',
+            buildingPermit: journalPermit.trim(),
+            constructionStart: journalStart || undefined,
+            constructionEnd: journalEnd || undefined,
+            journalIssuedDate: journalIssued || undefined,
           });
     const fileName = `${kind}-${projectName.replace(/[^\p{L}\p{N}-]+/gu, '_')}-${ksDate}.xlsx`;
     const res = await deliverExportFile(blob, fileName, share, `ПТО ${kind.toUpperCase()}`);
@@ -549,7 +593,7 @@ export function PtoScheduleAndKsPanel({
           <div>
             <span className="kicker">СМЕТЫ И ОФИЦИАЛЬНЫЕ ФОРМЫ EXCEL (.XLSX)</span>
             <h3>КС-2, КС-3 и Общий журнал работ КС-6 (РД-11-05-2007)</h3>
-            <p className="muted-copy">Автоматическая сборка из приёмок КС-6а и расценок ВОР (строк за период: {ksRows.length}).</p>
+            <p className="muted-copy">Автоматическая сборка из приёмок КС-6а и расценок ВОР (строк за период: {ksRows.length}). Общий журнал КС-6 выгружается одним файлом со всеми 7 разделами РД 11-05-2007: титул, список лиц, работы, сварка, геодезия, стройконтроль, замечания и предписания.</p>
           </div>
           <FileSpreadsheet size={19} />
         </div>
@@ -562,10 +606,22 @@ export function PtoScheduleAndKsPanel({
           <label>Сметная прибыль, %<input inputMode="decimal" value={profitPct} onChange={e => setProfitPct(e.target.value)} /></label>
           <label>НДС, %<input inputMode="decimal" value={vatPct} onChange={e => setVatPct(e.target.value)} /></label>
         </div>
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <label>Журнал КС-6 · номер<input value={journalNumber} onChange={e => setJournalNumber(e.target.value)} /></label>
+          <label>Журнал КС-6 · дата выдачи<input type="date" value={journalIssued} onChange={e => setJournalIssued(e.target.value)} /></label>
+          <label>Начало строительства<input type="date" value={journalStart} onChange={e => setJournalStart(e.target.value)} /><small className="muted-copy">по умолчанию: {journalAutoDates.start || '—'} (из данных журнала)</small></label>
+          <label>Окончание строительства<input type="date" value={journalEnd} onChange={e => setJournalEnd(e.target.value)} /><small className="muted-copy">по умолчанию: {journalAutoDates.end || '—'} (из данных журнала)</small></label>
+          <label className="form-wide">Разрешение на строительство (номер, дата, кем выдано)<input value={journalPermit} onChange={e => setJournalPermit(e.target.value)} placeholder="№ ___ от ___.___.____, выдано ___" /></label>
+        </div>
+        <div className="info-banner" style={{ marginTop: 10 }}>
+          <b>Общий журнал работ КС-6 · разделы РД 11-05-2007:</b>{' '}
+          {journalSections.map(s => `${s.num} ${s.name}: ${s.count}`).join(' · ')}.
+          <small className="muted-copy" style={{ display: 'block' }}>Раздел 1 (титул) — из реквизитов сторон, адреса объекта и полей выше; раздел 2 (список лиц) — из шаблона участников; разделы 3–7 — из ВОР/КС-6а, журнала сварки, геодезии СП 70 и журнала замечаний.</small>
+        </div>
         <div className="section-actions" style={{ marginTop: 12 }}>
           <button className="primary-button" disabled={ksRows.length === 0} onClick={() => void exportKs('ks2', false)}><FileSpreadsheet size={15} /> КС-2 (.xlsx)</button>
           <button className="primary-button" disabled={ksRows.length === 0} onClick={() => void exportKs('ks3', false)}><FileSpreadsheet size={15} /> КС-3 (.xlsx)</button>
-          <button className="secondary-button" disabled={workItems.length === 0 && acceptances.length === 0} onClick={() => void exportKs('ks6', false)}><FileSpreadsheet size={15} /> Общий журнал КС-6 (.xlsx)</button>
+          <button className="secondary-button" disabled={workItems.length === 0 && acceptances.length === 0 && inspections.length === 0 && geodeticPoints.length === 0 && weldingLogs.length === 0} onClick={() => void exportKs('ks6', false)}><FileSpreadsheet size={15} /> Общий журнал КС-6 · 7 разделов (.xlsx)</button>
           <button className="secondary-button" disabled={workItems.length === 0} onClick={() => void exportRequisition(false)}><FileSpreadsheet size={15} /> Сводка по этажам и Заявка (.xlsx)</button>
           <button className="secondary-button" disabled={ksRows.length === 0} onClick={() => void exportKs('ks2', true)}><Send size={15} /> КС-2 на ноутбук</button>
         </div>

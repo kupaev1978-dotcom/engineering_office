@@ -1,6 +1,8 @@
 import type { ProjectRegistry } from '../projects/model';
 import type { ProjectParticipantsTemplate } from './acts';
-import type { FieldInspectionRecord, WorkScheduleTask, WorkVolumeItem } from './model';
+import type { FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from './model';
+import { INSPECTION_STATUS_LABELS } from './model';
+import { evaluateGeodeticPoint, summarizeGeodeticSurvey, type GeodeticMeasurement } from './geodeticSurvey';
 import type { MaterialBatchRecord, WorkAcceptanceEntry } from './workLogs';
 import { buildXlsx, type XlsxSheetSpec } from '../../infrastructure/export/ooxml';
 
@@ -199,14 +201,96 @@ export function buildKs3Xlsx(args: {
   }]);
 }
 
-/** Общий журнал работ (КС-6 / РД-11-05-2007): Раздел 3 (выполнение работ) и Раздел 6 (стройконтроль). */
+/**
+ * Общий журнал работ (КС-6 / РД-11-05-2007): все 7 разделов одним xlsx — титул, список лиц,
+ * выполнение работ, сварка, геодезия, строительный контроль, замечания и предписания.
+ */
 export function buildKs6JournalXlsx(args: {
   projectName: string;
   participants: ProjectParticipantsTemplate | null;
   workItems: readonly WorkVolumeItem[];
   acceptances: readonly WorkAcceptanceEntry[];
   inspections: readonly FieldInspectionRecord[];
+  geodeticPoints?: readonly GeodeticMeasurement[];
+  weldingLogs?: readonly WeldingLogEntry[];
+  elements?: readonly { id: string; code: string; name: string }[];
+  journalNumber?: string;
+  objectAddress?: string;
+  buildingPermit?: string;
+  constructionStart?: string;
+  constructionEnd?: string;
+  journalIssuedDate?: string;
+  today?: string;
 }): Blob {
+  const p = args.participants;
+  const journalNumber = (args.journalNumber ?? '').trim() || '1';
+  const geodeticPoints = args.geodeticPoints ?? [];
+  const weldingLogs = args.weldingLogs ?? [];
+  const elementMap = new Map((args.elements ?? []).map(e => [e.id, e.name ? `${e.code} · ${e.name}` : e.code]));
+  const elementRef = (id: string | null) => (id ? elementMap.get(id) ?? id : '—');
+
+  // Даты начала/окончания по титулу: если не заданы — берём крайние даты из подсистем журнала.
+  const knownDates = [
+    ...args.acceptances.map(a => a.acceptedDate),
+    ...weldingLogs.map(w => w.weldDate),
+    ...geodeticPoints.map(g => g.measuredDate),
+    ...args.inspections.map(i => i.createdAt.slice(0, 10)),
+  ].filter(Boolean).sort();
+  const constructionStart = (args.constructionStart ?? '').trim() || knownDates[0] || '—';
+  const constructionEnd = (args.constructionEnd ?? '').trim() || knownDates[knownDates.length - 1] || '—';
+  const journalIssuedDate = (args.journalIssuedDate ?? '').trim() || '—';
+
+  const sec1Rows: XlsxSheetSpec['rows'] = [
+    [{ value: `ОБЩИЙ ЖУРНАЛ РАБОТ № ${journalNumber}`, style: 'banner' }, '', ''],
+    [{ value: 'Раздел 1. Титульный лист (РД 11-05-2007)', style: 'header' }, '', ''],
+    ['Объект капитального строительства:', p?.objectFullName?.trim() || args.projectName, ''],
+    ['Адрес (место расположения) объекта:', args.objectAddress?.trim() || '—', ''],
+    ['Вид работ:', 'Строительство, реконструкция, капитальный ремонт объекта капитального строительства', ''],
+    ['Дата начала строительства:', constructionStart, ''],
+    ['Дата окончания строительства:', constructionEnd, ''],
+    ['Застройщик (заказчик):', p?.developerOrg?.trim() || '—', ''],
+    ['Лицо, осуществляющее строительство (подрядчик):', p?.contractorOrg?.trim() || '—', ''],
+    ['Субподрядная организация:', p?.subcontractorOrg?.trim() || '—', ''],
+    ['Проектировщик (авторский надзор):', p?.designerOrg?.trim() || '—', ''],
+    ['Разрешение на строительство (номер, дата, кем выдано):', args.buildingPermit?.trim() || '—', ''],
+    ['Журнал выдан (дата):', journalIssuedDate, ''],
+    ['', '', ''],
+    ['Застройщик (заказчик):', p?.repDeveloper?.trim() || '_____________', p?.repDeveloperBasis?.trim() || ''],
+    ['Лицо, осуществляющее строительство:', p?.repContractor?.trim() || '_____________', p?.repContractorBasis?.trim() || ''],
+    ['', '', ''],
+    ['Примечание: разделы 2–7 журнала формируются автоматически из подсистем (участники, ВОР и КС-6а, журнал сварки, геодезия СП 70, замечания).', '', ''],
+  ];
+
+  const persons: Array<{ role: string; fio: string; org: string; basis: string }> = [
+    { role: 'Ответственный производитель работ (ведение журнала)', fio: p?.repContractor ?? '', org: p?.contractorOrg ?? '', basis: p?.repContractorBasis ?? '' },
+    { role: 'Специалист по организации строительства (стройконтроль подрядчика)', fio: p?.repContractorQuality ?? '', org: p?.contractorOrg ?? '', basis: p?.repContractorQualityBasis ?? '' },
+    { role: 'Представитель застройщика (заказчика)', fio: p?.repDeveloper ?? '', org: p?.developerOrg ?? '', basis: p?.repDeveloperBasis ?? '' },
+    { role: 'Представитель проектировщика (авторский надзор)', fio: p?.repDesigner ?? '', org: p?.designerOrg ?? '', basis: p?.repDesignerBasis ?? '' },
+    { role: 'Представитель субподрядной организации', fio: p?.repSubcontractor ?? '', org: p?.subcontractorOrg ?? '', basis: p?.repSubcontractorBasis ?? '' },
+  ];
+  const personsFilled = persons.some(x => x.fio.trim() || x.org.trim());
+  const sec2Rows: XlsxSheetSpec['rows'] = [
+    [{ value: `Общий журнал работ № ${journalNumber} · Раздел 2 (Список лиц, осуществляющих ведение журнала) · ${args.projectName}`, style: 'banner' }, '', '', '', ''],
+    [
+      { value: '№', style: 'header' },
+      { value: 'Фамилия, имя, отчество', style: 'header' },
+      { value: 'Должность / роль', style: 'header' },
+      { value: 'Наименование организации', style: 'header' },
+      { value: 'Основание (приказ, договор)', style: 'header' },
+    ],
+    ...persons.map((x, i) => [
+      i + 1,
+      x.fio.trim() || '—',
+      x.role,
+      x.org.trim() || '—',
+      x.basis.trim() || '—',
+    ]),
+    ['', '', '', '', ''],
+    [personsFilled
+      ? 'Список лиц сформирован из шаблона участников проекта (Акты АОСР → Реквизиты сторон).'
+      : 'Реквизиты сторон не заполнены: откройте «Акты АОСР» → «Реквизиты сторон» и сохраните шаблон — список лиц заполнится автоматически.', '', '', '', ''],
+  ];
+
   const itemMap = new Map(args.workItems.map(w => [w.id, w]));
   const sec3Rows: XlsxSheetSpec['rows'] = [
     [{ value: `Общий журнал работ (РД-11-05-2007 / КС-6) · Раздел 3 · ${args.projectName}`, style: 'banner' }, '', '', '', '', ''],
@@ -229,9 +313,76 @@ export function buildKs6JournalXlsx(args: {
           wi?.unitLabel ?? '—',
           a.quantity,
           a.actRef || '—',
-          a.performer || args.participants?.repContractor || '—',
+          a.performer || p?.repContractor || '—',
         ];
       }),
+  ];
+
+  const weldingSorted = weldingLogs.slice().sort((a, b) => a.weldDate.localeCompare(b.weldDate));
+  const weldingRework = weldingSorted.filter(w => w.result === 'rework').length;
+  const sec4Rows: XlsxSheetSpec['rows'] = [
+    [{ value: `Общий журнал работ · Раздел 4 (Сварка) · ${args.projectName}`, style: 'banner' }, '', '', '', '', '', '', '', ''],
+    [`Стыков: ${weldingSorted.length} · принято: ${weldingSorted.length - weldingRework} · на исправление: ${weldingRework}`, '', '', '', '', '', '', '', ''],
+    [
+      { value: '№', style: 'header' },
+      { value: 'Дата', style: 'header' },
+      { value: 'Элемент / стык', style: 'header' },
+      { value: 'Марка стали', style: 'header' },
+      { value: 'Электрод / проволока', style: 'header' },
+      { value: 'Клеймо сварщика', style: 'header' },
+      { value: 'Метод контроля', style: 'header' },
+      { value: 'Результат', style: 'header' },
+      { value: 'Примечание', style: 'header' },
+    ],
+    ...(weldingSorted.length > 0
+      ? weldingSorted.map((w, i) => [
+          i + 1,
+          w.weldDate,
+          [w.elementId ? elementRef(w.elementId) : '', w.jointLocation].filter(Boolean).join(' · ') || '—',
+          w.steelGrade || '—',
+          w.electrodeOrWire || '—',
+          w.welderStamp || '—',
+          w.inspectionMethod,
+          { value: w.result === 'accepted' ? 'Принято' : 'На исправление', style: w.result === 'accepted' ? 'pass' : 'warn' } as const,
+          w.note || '—',
+        ])
+      : [['—', '—', 'Записей о сварке нет — журнал сварки пуст', '', '', '', '', '', '']]),
+  ];
+
+  const geoEvaluated = geodeticPoints.map(pt => ({ pt, ev: evaluateGeodeticPoint(pt) }));
+  const geoSummary = summarizeGeodeticSurvey(geodeticPoints);
+  const sec5Rows: XlsxSheetSpec['rows'] = [
+    [{ value: `Общий журнал работ · Раздел 5 (Геодезия СП 70) · ${args.projectName}`, style: 'banner' }, '', '', '', '', '', '', '', '', ''],
+    [`Точек: ${geoSummary.total} · проходит: ${geoSummary.passing} · не проходит: ${geoSummary.failing} · макс. отклонение в плане: ${geoSummary.maxRadialMm.toFixed(1)} мм · по высоте: ${geoSummary.maxAbsElevMm.toFixed(1)} мм`, '', '', '', '', '', '', '', '', ''],
+    [
+      { value: '№', style: 'header' },
+      { value: 'Дата', style: 'header' },
+      { value: 'Оси / точка', style: 'header' },
+      { value: 'Элемент', style: 'header' },
+      { value: 'Координаты X; Y, м', style: 'header' },
+      { value: 'ΔX / ΔY / ΔH, мм', style: 'header' },
+      { value: 'r в плане, мм', style: 'header' },
+      { value: 'Допуск план / высота, мм', style: 'header' },
+      { value: 'Результат', style: 'header' },
+      { value: 'Примечание', style: 'header' },
+    ],
+    ...(geoEvaluated.length > 0
+      ? geoEvaluated
+          .slice()
+          .sort((a, b) => a.pt.measuredDate.localeCompare(b.pt.measuredDate))
+          .map(({ pt, ev }, i) => [
+            i + 1,
+            pt.measuredDate,
+            pt.axisLabel || '—',
+            elementRef(pt.elementId),
+            `X=${pt.designXM}; Y=${pt.designYM}`,
+            `${pt.dxMm} / ${pt.dyMm} / ${pt.dhMm}`,
+            Number(ev.radialPlanMm.toFixed(1)),
+            `${pt.allowedPlanMm} / ${pt.allowedElevMm}`,
+            { value: ev.passes ? 'Проходит' : 'Не проходит', style: ev.passes ? 'pass' : 'warn' } as const,
+            pt.note || '—',
+          ])
+      : [['—', '—', 'Замеров геодезического контроля нет', '', '', '', '', '', '', '']]),
   ];
 
   const sec6Rows: XlsxSheetSpec['rows'] = [
@@ -252,9 +403,57 @@ export function buildKs6JournalXlsx(args: {
     ]),
   ];
 
+  const today = args.today ?? new Date().toISOString().slice(0, 10);
+  const defects = args.inspections
+    .filter(i => i.kind === 'defect')
+    .slice()
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const overdue = defects.filter(d => d.dueDate && d.dueDate < today && (d.status === 'open' || d.status === 'in_progress'));
+  const defectCounts = {
+    open: defects.filter(d => d.status === 'open').length,
+    inProgress: defects.filter(d => d.status === 'in_progress').length,
+    resolved: defects.filter(d => d.status === 'resolved').length,
+    verified: defects.filter(d => d.status === 'verified').length,
+  };
+  const sec7Rows: XlsxSheetSpec['rows'] = [
+    [{ value: `Общий журнал работ · Раздел 7 (Замечания и предписания) · ${args.projectName}`, style: 'banner' }, '', '', '', '', '', '', ''],
+    [`Замечаний и предписаний: ${defects.length} · открыто: ${defectCounts.open} · в работе: ${defectCounts.inProgress} · устранено: ${defectCounts.resolved} · принято: ${defectCounts.verified} · просрочено: ${overdue.length}`, '', '', '', '', '', '', ''],
+    [
+      { value: '№', style: 'header' },
+      { value: 'Дата выдачи', style: 'header' },
+      { value: 'Замечание / предписание', style: 'header' },
+      { value: 'Место (оси / элемент)', style: 'header' },
+      { value: 'Нормативное основание', style: 'header' },
+      { value: 'Срок устранения', style: 'header' },
+      { value: 'Статус', style: 'header' },
+      { value: 'Отметка об устранении', style: 'header' },
+    ],
+    ...(defects.length > 0
+      ? defects.map((d, i) => {
+          const closed = d.status === 'resolved' || d.status === 'verified';
+          const isOverdue = Boolean(d.dueDate && d.dueDate < today && (d.status === 'open' || d.status === 'in_progress'));
+          return [
+            i + 1,
+            d.createdAt.slice(0, 10),
+            `${d.title}: ${d.description}`,
+            [d.locationAxis, d.elementId ? elementRef(d.elementId) : ''].filter(Boolean).join(' · ') || '—',
+            d.normativeRef || '—',
+            d.dueDate || '—',
+            { value: isOverdue ? `${INSPECTION_STATUS_LABELS[d.status]} (просрочено)` : INSPECTION_STATUS_LABELS[d.status], style: closed ? 'pass' : 'warn' } as const,
+            closed ? `Устранено ${d.updatedAt.slice(0, 10)}` : '—',
+          ];
+        })
+      : [['—', '—', 'Замечаний и предписаний нет', '', '', '', '', '']]),
+  ];
+
   return buildXlsx([
+    { name: 'Раздел 1 (Титул)', colWidths: [44, 46, 30], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 2 }, { sRow: 1, sCol: 0, eRow: 1, eCol: 2 }], rows: sec1Rows },
+    { name: 'Раздел 2 (Список лиц)', colWidths: [5, 30, 36, 30, 26], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 4 }], rows: sec2Rows },
     { name: 'Раздел 3 (Работы)', colWidths: [13, 40, 8, 20, 18, 28], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 5 }], rows: sec3Rows },
+    { name: 'Раздел 4 (Сварка)', colWidths: [5, 12, 28, 12, 18, 14, 14, 16, 24], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 8 }, { sRow: 1, sCol: 0, eRow: 1, eCol: 8 }], rows: sec4Rows },
+    { name: 'Раздел 5 (Геодезия)', colWidths: [5, 12, 18, 24, 18, 20, 12, 18, 14, 22], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 9 }, { sRow: 1, sCol: 0, eRow: 1, eCol: 9 }], rows: sec5Rows },
     { name: 'Раздел 6 (Контроль)', colWidths: [13, 42, 16, 22, 16], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 4 }], rows: sec6Rows },
+    { name: 'Раздел 7 (Замечания)', colWidths: [5, 12, 40, 24, 20, 13, 20, 22], merges: [{ sRow: 0, sCol: 0, eRow: 0, eCol: 7 }, { sRow: 1, sCol: 0, eRow: 1, eCol: 7 }], rows: sec7Rows },
   ]);
 }
 
