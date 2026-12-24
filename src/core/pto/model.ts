@@ -40,10 +40,41 @@ export interface FieldInspectionRecord {
   revision: number;
 }
 
+/** Стадия фото в паре «до/после». */
+export type PhotoStage = 'before' | 'after';
+
+/** Геометка точки съёмки. */
+export interface PhotoGeo {
+  lat: number;
+  lon: number;
+  accuracyM?: number | null;
+  source?: 'exif' | 'gps' | 'manual';
+}
+
+/** Метаданные фотофиксации: место и время съёмки, привязка к объекту, альбом и пара «до/после». */
+export interface PhotoCaptureMeta {
+  capturedAt?: string;
+  geo?: PhotoGeo | null;
+  /** Ось / участок / захватка в осях. */
+  axis?: string;
+  /** Этаж / отметка. */
+  level?: string;
+  /** Конструктивный элемент проекта. */
+  elementId?: string | null;
+  /** Альбом по захватке. */
+  album?: string;
+  stage?: PhotoStage | null;
+  comment?: string;
+  author?: string;
+  source?: 'camera' | 'file';
+  /** Геометка или время подставлены из EXIF снимка. */
+  exif?: boolean;
+}
+
 export interface FieldAttachment {
   id: string;
   projectId: string;
-  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing' | 'scheme';
+  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing' | 'scheme' | 'photo';
   ownerId: string;
   fileName: string;
   mimeType: string;
@@ -51,6 +82,8 @@ export interface FieldAttachment {
   sha256: string;
   dataBase64: string;
   createdAt: string;
+  /** Данные фотофиксации 2.0 (для фото с площадки). */
+  photo?: PhotoCaptureMeta;
 }
 
 export interface WorkScheduleTask {

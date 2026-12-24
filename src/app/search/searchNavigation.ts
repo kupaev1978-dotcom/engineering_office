@@ -70,6 +70,8 @@ export function resolveSearchNavigation(record: ProjectSearchRecord): SearchNavi
       };
     case 'drawing':
       return { page: 'geometry', screen: undefined, focus: null };
+    case 'photo':
+      return { page: 'documents', screen: 'photo', focus: null };
     default:
       return { page: 'documents', screen: undefined, focus: null };
   }

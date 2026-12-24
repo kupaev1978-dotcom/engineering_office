@@ -56,7 +56,7 @@ export const SEARCH_KIND_LABELS: Record<ProjectSearchKind, string> = {
 
 export type ProjectSearchAttachment = Pick<
   FieldAttachment,
-  'id' | 'projectId' | 'ownerKind' | 'ownerId' | 'fileName' | 'sizeBytes' | 'createdAt'
+  'id' | 'projectId' | 'ownerKind' | 'ownerId' | 'fileName' | 'sizeBytes' | 'createdAt' | 'photo'
 >;
 
 /** Все данные, из которых строится локальный поисковый индекс. */
@@ -163,6 +163,7 @@ const ATTACHMENT_OWNER_LABELS: Record<FieldAttachment['ownerKind'], string> = {
   act: 'к акту',
   drawing: 'к чертежу',
   scheme: 'к схеме',
+  photo: 'к фотофиксации',
 };
 
 const CALC_STATUS_SHORT: Record<string, string> = {
@@ -499,14 +500,23 @@ export function buildProjectSearchRecords(input: ProjectSearchInput): ProjectSea
       ownerKind = 'act';
     }
     const ownerLabel = ATTACHMENT_OWNER_LABELS[ownerKind] ?? 'вложение';
+    const photoMeta = attachment.photo;
+    const photoDetails = photoMeta
+      ? [photoMeta.album, photoMeta.axis, photoMeta.level, photoMeta.comment]
+        .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+        .join(' ')
+      : '';
+    const photoDate = photoMeta?.capturedAt && Number.isFinite(Date.parse(photoMeta.capturedAt))
+      ? photoMeta.capturedAt
+      : attachment.createdAt;
     push({
       kind: 'attachment',
       id: attachment.id,
       projectId: attachment.projectId,
       title: attachment.fileName,
       subtitle: ['Вложение', ownerLabel, formatAttachmentSize(attachment.sizeBytes)].filter(Boolean).join(' · '),
-      date: attachment.createdAt,
-      searchText: `${attachment.fileName} ${ownerLabel}`,
+      date: photoDate,
+      searchText: `${attachment.fileName} ${ownerLabel} ${photoDetails}`.trim(),
       attachmentOwner: { kind: ownerKind, id: attachment.ownerId },
     });
   }

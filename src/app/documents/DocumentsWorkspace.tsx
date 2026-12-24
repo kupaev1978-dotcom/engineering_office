@@ -82,6 +82,7 @@ import { SigningPanel } from './SigningPanel';
 import { DocTemplatesPanel } from './DocTemplatesPanel';
 import { IdExchangePanel } from './IdExchangePanel';
 import { TeamSyncPanel } from './TeamSyncPanel';
+import { PhotoFixationPanel } from './PhotoFixationPanel';
 import {
   DOCUMENT_AREA_LABELS,
   TEAM_ROLE_LABELS,
@@ -92,7 +93,7 @@ import {
 } from '../../core/pto/teamAccess';
 import { TEAM_CHANGED_EVENT, loadProjectTeam } from '../../infrastructure/sync/teamStorage';
 
-type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
+type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'photo' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
@@ -101,6 +102,7 @@ const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeo
   'doc-templates': { title: 'Шаблоны документов', hint: 'Шаблоны актов, протоколов и отчётов под требования заказчика: реквизиты, формулировки, состав полей', Icon: FileText },
   'id-exchange': { title: 'Обмен и интеграция ИД', hint: 'Выгрузка и загрузка комплекта ИД в XML, PDF/A и ЭЦП/ЭДО, импорт схем DWG/DXF и API для внешних систем', Icon: Send },
   'team-sync': { title: 'Синхронизация и роли команды', hint: 'Облачная синхронизация данных между устройствами и роли участников: инженер ПТО, прораб, стройконтроль, заказчик', Icon: Cloud },
+  photo: { title: 'Фотофиксация', hint: 'Геометка и время съёмки, привязка к оси, этажу и элементу, альбомы по захваткам, пары «до/после» и быстрый просмотр по QR-коду', Icon: Camera },
   'shift-report': { title: 'Отчёт за смену', hint: 'Сводка за день: выполненные работы, приёмки КС-6а, заливки и прогрев, замечания, протоколы, геодезия, извещения, журналы сварки и монтажа · Word/PDF', Icon: FileCheck2 },
   install: { title: 'Журнал монтажных работ', hint: 'Монтаж сборных ЖБ и стальных конструкций: строповка, временное закрепление, отметки и допуски СП 70, геодезический контроль', Icon: HardHat },
   tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
@@ -129,6 +131,7 @@ const DOC_TAB_AREA: Record<DocTab, DocumentArea> = {
   'doc-templates': 'templates',
   'id-exchange': 'exchange',
   'team-sync': 'team',
+  photo: 'journals',
   'shift-report': 'journals',
   install: 'journals',
   tests: 'tests',
@@ -837,6 +840,7 @@ export function DocumentsWorkspace({
     { id: 'doc-templates', title: 'Шаблоны документов', detail: 'Под заказчика · реквизиты, формулировки, состав полей', Icon: FileText },
     { id: 'id-exchange', title: 'Обмен и интеграция ИД', detail: 'XML, PDF/A, ЭЦП/ЭДО · DWG/DXF · API', Icon: Send },
     { id: 'team-sync', title: 'Синхронизация и роли', detail: 'Облако между устройствами · роли ПТО · доступ и подписание', Icon: Cloud },
+    { id: 'photo', title: 'Фотофиксация', detail: 'Геометка и время · оси, этажи, элементы · альбомы и до/после · QR', Icon: Camera },
     { id: 'shift-report', title: 'Отчёт за смену', detail: 'Сводка за день · Word/PDF · сохранение в документы', Icon: FileCheck2 },
     { id: 'install', title: 'Журнал монтажных работ', detail: 'ЖБ и стальные конструкции · строповка · допуски СП 70 · геодезия', Icon: HardHat },
     { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
@@ -965,6 +969,15 @@ export function DocumentsWorkspace({
             <TeamSyncPanel
               projectId=""
               projectName="Проект не выбран"
+              onNotify={onNotify}
+            />
+          )}
+          {tab === 'photo' && (
+            <PhotoFixationPanel
+              projectId=""
+              projectName="Проект не выбран"
+              elements={[]}
+              levels={[]}
               onNotify={onNotify}
             />
           )}
@@ -1129,6 +1142,17 @@ export function DocumentsWorkspace({
               projectId={projectId}
               projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
               projectCode={projects.find(p => p.id === projectId)?.code ?? ''}
+              onNotify={onNotify}
+              onChanged={refresh}
+            />
+          )}
+
+          {tab === 'photo' && (
+            <PhotoFixationPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              elements={projectElements}
+              levels={(registry?.levels ?? []).filter(level => level.projectId === projectId)}
               onNotify={onNotify}
               onChanged={refresh}
             />
