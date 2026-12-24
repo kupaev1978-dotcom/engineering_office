@@ -8,6 +8,7 @@ import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttk
 import type { PprDocumentRecord } from '../../core/pto/ppr';
 import type { IdTransferRecord } from '../../core/pto/idTransfer';
 import type { ConstructionNoticeRecord } from '../../core/pto/notices';
+import type { TestReportRecord } from '../../core/pto/testReports';
 
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
@@ -160,6 +161,15 @@ export const ptoRepository = {
   saveNotice: (record: ConstructionNoticeRecord) => database.constructionNotices.put(record),
 
   deleteNotice: (id: string) => database.constructionNotices.delete(id),
+
+  listTestReports: (projectId?: string) =>
+    projectId
+      ? database.testReports.where('projectId').equals(projectId).toArray()
+      : database.testReports.toArray(),
+
+  saveTestReport: (record: TestReportRecord) => database.testReports.put(record),
+
+  deleteTestReport: (id: string) => database.testReports.delete(id),
 
   listSchedule: (projectId?: string) =>
     projectId
