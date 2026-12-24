@@ -115,16 +115,27 @@ import {
   type SeismicityPoints,
 } from '../../core/structural/seismicSp14';
 import {
+  ALL_BATCH_CHECK_KINDS,
   BATCH_CHECK_ELEMENT_HINTS,
   BATCH_CHECK_ELEMENT_TYPES,
   BATCH_CHECK_LABELS,
+  BATCH_CHECK_SHORT_LABELS,
   BATCH_LOAD_LABELS,
   runBatchCheck,
+  runBatchChecksForAllKinds,
+  summarizeBatchByKind,
   summarizeBatchOutcomes,
   type BatchCheckInput,
   type BatchCheckKind,
   type BatchCheckOutcome,
 } from '../../core/structural/batchChecks';
+import {
+  LOOP_STEEL_GRADES,
+  TRAVERSE_STEELS,
+  TRAVERSE_TUBES,
+  type LoopSteelGrade,
+  type TraverseSteel,
+} from '../../core/field/mountingLoopsAndTraverse';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
@@ -155,6 +166,21 @@ type DesignerModule =
   | 'fire-resistance'
   | 'elastic-foundation'
   | 'seismic-sp14';
+
+/** Проверка пакетного режима → модуль формы, из которой берутся её общие параметры. */
+const BATCH_KIND_MODULE: Partial<Record<BatchCheckKind, DesignerModule>> = {
+  'rc-shear-crack': 'rc-shear-crack',
+  'punching-shear': 'punching-shear',
+  'steel-buckling': 'steel-buckling',
+  'footing-bearing': 'footing-bearing',
+  masonry: 'masonry',
+  'steel-local': 'steel-local',
+  'steel-corbel': 'steel-corbel',
+  'masonry-anchor': 'anchors-base',
+  'fire-resistance': 'fire-resistance',
+  'elastic-strip': 'elastic-foundation',
+  'elastic-slab': 'elastic-foundation',
+};
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (value: number, digits = 2) => (
@@ -410,6 +436,37 @@ export function DesignerChecksWorkspace({
   const [batchOutcomes, setBatchOutcomes] = useState<BatchCheckOutcome[] | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
   const [batchShowAll, setBatchShowAll] = useState(false);
+  const [batchAllKinds, setBatchAllKinds] = useState(false);
+  // Параметры петель и траверсы для пакетного режима (их формы — в «Строповка и кран»).
+  const [bLoopMass, setBLoopMass] = useState('4.2');
+  const [bLoopCount, setBLoopCount] = useState('4');
+  const [bLoopWorking, setBLoopWorking] = useState('3');
+  const [bLoopAngle, setBLoopAngle] = useState('0');
+  const [bLoopDyn, setBLoopDyn] = useState('1.4');
+  const [bLoopGrade, setBLoopGrade] = useState<LoopSteelGrade>('A240');
+  const [bLoopDia, setBLoopDia] = useState('14');
+  const [bLoopAnchor, setBLoopAnchor] = useState('450');
+  const [bTraverseMass, setBTraverseMass] = useState('6.0');
+  const [bTraverseDyn, setBTraverseDyn] = useState('1.1');
+  const [bTraverseSpan, setBTraverseSpan] = useState('2.4');
+  const [bTraverseAngle, setBTraverseAngle] = useState('20');
+  const [bTraverseTubeId, setBTraverseTubeId] = useState('108x5');
+  const [bTraverseSteel, setBTraverseSteel] = useState<TraverseSteel>('C245');
+  const [bTraverseEye, setBTraverseEye] = useState('160');
+  const [bTraverseWeldKf, setBTraverseWeldKf] = useState('6');
+  const [bTraverseWeldLen, setBTraverseWeldLen] = useState('240');
+
+  const batchKindSummary = useMemo(() => summarizeBatchByKind(batchOutcomes ?? []), [batchOutcomes]);
+  const batchElementRows = useMemo(() => {
+    const map = new Map<string, { code: string; name: string }>();
+    for (const o of batchOutcomes ?? []) map.set(o.elementId, { code: o.code, name: o.name });
+    return [...map.entries()];
+  }, [batchOutcomes]);
+  const batchCellOutcomes = useMemo(() => {
+    const map = new Map<string, BatchCheckOutcome>();
+    for (const o of batchOutcomes ?? []) map.set(`${o.elementId}||${o.kind}`, o);
+    return map;
+  }, [batchOutcomes]);
 
   const activeTransfer = transfers.find(t => t.id === selectedTransferId) ?? transfers[0] ?? null;
 
@@ -1391,21 +1448,48 @@ export function DesignerChecksWorkspace({
     } finally { setSaving(false); }
   };
 
-  const batchDefaultLoadText = () => (
-    batchKind === 'rc-shear-crack' ? nscQ
-      : batchKind === 'punching-shear' ? npsF
-      : batchKind === 'steel-buckling' ? nsbN
-      : batchKind === 'masonry' ? masN
-      : nfbN
+  const batchLoadLabel = (kind: BatchCheckKind = batchKind) => (
+    kind === 'steel-corbel'
+      ? (cbKind === 'uniform' ? 'q, кН/м' : 'P, кН')
+      : BATCH_LOAD_LABELS[kind]
   );
+
+  const batchDefaultLoadText = (kind: BatchCheckKind = batchKind) => {
+    switch (kind) {
+      case 'rc-shear-crack': return nscQ;
+      case 'punching-shear': return npsF;
+      case 'steel-buckling': return nsbN;
+      case 'masonry': return masN;
+      case 'steel-local': return slLambda;
+      case 'steel-corbel': return cbKind === 'uniform' ? cbQ : cbP;
+      case 'masonry-anchor': return maN;
+      case 'fire-resistance': return frLoad;
+      case 'elastic-strip': return efQ;
+      case 'elastic-slab': return efsN;
+      case 'mounting-loops': return bLoopMass;
+      case 'lifting-traverse': return bTraverseMass;
+      case 'footing-bearing':
+      default: return nfbN;
+    }
+  };
+
+  const selectBatchKind = (next: BatchCheckKind) => {
+    setBatchKind(next);
+    setBatchIds([]);
+    setBatchOutcomes(null);
+    const target = BATCH_KIND_MODULE[next];
+    if (target) setMod(target);
+    if (next === 'masonry-anchor') setAncMode('masonry');
+    if (next === 'elastic-strip' || next === 'elastic-slab') setEfKind(next === 'elastic-slab' ? 'slab' : 'strip');
+  };
 
   const batchCandidates = useMemo(() => elements.filter(e =>
     e.projectId === effectiveProjId
-    && (batchShowAll || BATCH_CHECK_ELEMENT_TYPES[batchKind].includes(e.elementType)),
-  ), [elements, effectiveProjId, batchKind, batchShowAll]);
+    && (batchAllKinds || batchShowAll || BATCH_CHECK_ELEMENT_TYPES[batchKind].includes(e.elementType)),
+  ), [elements, effectiveProjId, batchKind, batchShowAll, batchAllKinds]);
 
-  const buildBatchInput = (): BatchCheckInput => {
-    if (batchKind === 'rc-shear-crack') {
+  const buildBatchInput = (kind: BatchCheckKind = batchKind): BatchCheckInput => {
+    if (kind === 'rc-shear-crack') {
       return {
         kind: 'rc-shear-crack',
         args: {
@@ -1416,7 +1500,7 @@ export function DesignerChecksWorkspace({
         },
       };
     }
-    if (batchKind === 'punching-shear') {
+    if (kind === 'punching-shear') {
       return {
         kind: 'punching-shear',
         args: {
@@ -1426,7 +1510,7 @@ export function DesignerChecksWorkspace({
         },
       };
     }
-    if (batchKind === 'steel-buckling') {
+    if (kind === 'steel-buckling') {
       return {
         kind: 'steel-buckling',
         args: {
@@ -1435,13 +1519,143 @@ export function DesignerChecksWorkspace({
         },
       };
     }
-    if (batchKind === 'masonry') {
+    if (kind === 'masonry') {
       return {
         kind: 'masonry',
         args: {
           material: masMat, resistanceMPa: parseNum(masR), widthMm: parseNum(masB), heightMm: parseNum(masH),
           wallHeightM: parseNum(masWallH), support: masSupport, axialForceKN: parseNum(masN),
           momentKNM: parseNum(masM || '0'),
+        },
+      };
+    }
+    if (kind === 'steel-local') {
+      return {
+        kind: 'steel-local',
+        args: {
+          memberKind: slKind,
+          heightMm: parseNum(slH), webThicknessMm: parseNum(slTw),
+          flangeWidthMm: parseNum(slBf), flangeThicknessMm: parseNum(slTf),
+          ryMPa: parseNum(slRy),
+          memberSlenderness: parseNum(slLambda),
+          weldType: slWeld,
+          hasLocalStress: slLocalStress,
+          stiffenerSpacingMm: slSpacing.trim() ? parseNum(slSpacing) : null,
+        },
+      };
+    }
+    if (kind === 'steel-corbel') {
+      return {
+        kind: 'steel-corbel',
+        args: {
+          profileId: cbProfile,
+          lengthM: parseNum(cbL),
+          loadKind: cbKind,
+          pointLoadKN: parseNum(cbP || '0'),
+          uniformLoadKNM: parseNum(cbQ || '0'),
+          ryMPa: parseNum(cbRy),
+          gammaC: parseNum(cbGammaC || '1'),
+          deflectionLimitDenom: parseNum(cbDefl || '200'),
+          includeSelfWeight: cbSelfWeight,
+          webThicknessMm: cbTw.trim() ? parseNum(cbTw) : undefined,
+          flangeThicknessMm: cbTf.trim() ? parseNum(cbTf) : undefined,
+          bracingSpacingM: cbBracing.trim() ? parseNum(cbBracing) : null,
+          loadToTopFlange: cbTopFlange,
+          loadEccentricityMm: parseNum(cbEcc || '0'),
+          weldLegMm: parseNum(cbKf),
+          rwfMPa: parseNum(cbRwf),
+        },
+      };
+    }
+    if (kind === 'masonry-anchor') {
+      return {
+        kind: 'masonry-anchor',
+        args: {
+          material: maMat,
+          resistanceMPa: parseNum(maR),
+          anchorKind: maKind,
+          steel: maSteel,
+          diameterMm: parseNum(maD),
+          embedmentMm: parseNum(maHef),
+          wallThicknessMm: parseNum(maWall),
+          anchorCount: Math.round(parseNum(maCount)),
+          spacingMm: parseNum(maStep),
+          edgeDistanceMm: parseNum(maEdge),
+          tensionKN: parseNum(maN || '0'),
+          shearKN: parseNum(maV || '0'),
+          eccentricityMm: parseNum(maE || '0'),
+          washerDiameterMm: parseNum(maWasher || '0') || undefined,
+          ratedPulloutPerAnchorKN: maRatedN.trim() ? parseNum(maRatedN) : undefined,
+          ratedShearPerAnchorKN: maRatedV.trim() ? parseNum(maRatedV) : undefined,
+        },
+      };
+    }
+    if (kind === 'mounting-loops') {
+      return {
+        kind: 'mounting-loops',
+        args: {
+          elementMassTons: parseNum(bLoopMass),
+          loopCount: Math.round(parseNum(bLoopCount)),
+          workingLoops: Math.round(parseNum(bLoopWorking)),
+          slingAngleDeg: parseNum(bLoopAngle || '0'),
+          dynamicFactor: parseNum(bLoopDyn || '1.4'),
+          steelGrade: bLoopGrade,
+          providedDiameterMm: parseNum(bLoopDia),
+          anchorageLengthMm: parseNum(bLoopAnchor),
+        },
+      };
+    }
+    if (kind === 'lifting-traverse') {
+      const tube = TRAVERSE_TUBES.find(t => t.id === bTraverseTubeId) ?? TRAVERSE_TUBES[4];
+      return {
+        kind: 'lifting-traverse',
+        args: {
+          loadMassTons: parseNum(bTraverseMass),
+          dynamicFactor: parseNum(bTraverseDyn || '1.1'),
+          spanM: parseNum(bTraverseSpan),
+          branchAngleDeg: parseNum(bTraverseAngle),
+          tube,
+          steel: bTraverseSteel,
+          eyeHeightMm: parseNum(bTraverseEye),
+          weldLegMm: parseNum(bTraverseWeldKf),
+          weldLengthMm: parseNum(bTraverseWeldLen),
+        },
+      };
+    }
+    if (kind === 'fire-resistance') {
+      return {
+        kind: 'fire-resistance',
+        args: {
+          memberKind: frKind,
+          buildingDegree: frDegree,
+          loadUtilization: parseNum(frLoad),
+          thicknessMm: parseNum(frThickness || '0'),
+          axisDistanceMm: parseNum(frAxis || '0'),
+          areaCm2: parseNum(frArea || '0'),
+          heatedPerimeterCm: parseNum(frPerimeter || '0'),
+        },
+      };
+    }
+    if (kind === 'elastic-strip') {
+      return {
+        kind: 'elastic-strip',
+        args: {
+          lengthM: parseNum(efL), widthM: parseNum(efB), thicknessM: parseNum(efH),
+          elasticModulusMPa: parseNum(efE), subgradeModulusKNM3: parseNum(efK),
+          uniformLoadKNPerM: parseNum(efQ), pointLoadKN: parseNum(efP || '0'),
+          pointLoadPositionM: parseNum(efPa || '0'), soilResistanceKPa: parseNum(efR),
+          allowableSettlementMm: parseNum(efSlim),
+        },
+      };
+    }
+    if (kind === 'elastic-slab') {
+      return {
+        kind: 'elastic-slab',
+        args: {
+          widthBM: parseNum(efsB), lengthLM: parseNum(efsL), verticalLoadKN: parseNum(efsN),
+          momentXKNM: parseNum(efsMx || '0'), momentYKNM: parseNum(efsMy || '0'),
+          subgradeModulusKNM3: parseNum(efsK), soilResistanceKPa: parseNum(efsR),
+          allowableTilt: parseNum(efsTilt), allowableSettlementMm: parseNum(efsSlim),
         },
       };
     }
@@ -1465,21 +1679,30 @@ export function DesignerChecksWorkspace({
   const runBatchChecks = () => {
     const chosen = batchCandidates.filter(e => batchIds.includes(e.id));
     if (chosen.length === 0) { onNotify('Отметьте хотя бы один элемент для пакетного прогона.'); return; }
-    const fallback = parseNum(batchDefaultLoadText());
+    const fallback = parseNum(batchDefaultLoadText(batchKind));
     const loads: Record<string, number> = {};
     for (const el of chosen) {
       const raw = batchLoads[el.id];
       const value = raw === undefined || raw.trim() === '' ? fallback : parseNum(raw);
       if (Number.isFinite(value)) loads[el.id] = value;
     }
-    const outcomes = runBatchCheck(
-      buildBatchInput(),
-      chosen.map(el => ({ id: el.id, code: el.code, name: el.name, elementType: el.elementType })),
-      loads,
-    );
+    const chosenElements = chosen.map(el => ({ id: el.id, code: el.code, name: el.name, elementType: el.elementType }));
+    const outcomes = batchAllKinds
+      ? runBatchChecksForAllKinds(
+        ALL_BATCH_CHECK_KINDS.map(kind => buildBatchInput(kind)),
+        chosenElements,
+        { loadByElement: loads, loadKind: batchKind },
+      )
+      : runBatchCheck(buildBatchInput(batchKind), chosenElements, loads);
     setBatchOutcomes(outcomes);
+    if (outcomes.length === 0) {
+      onNotify('Для выбранных элементов нет применимых проверок.');
+      return;
+    }
     const sum = summarizeBatchOutcomes(outcomes);
-    onNotify(`Пакетный прогон: ${sum.total} элем. · прошло ${sum.passed} · не прошло ${sum.failed.length}.`);
+    onNotify(batchAllKinds
+      ? `Все проверки: ${sum.total} проверок по ${chosen.length} элем. · прошло ${sum.passed} · не прошло ${sum.failed.length}.`
+      : `Пакетный прогон: ${sum.total} элем. · прошло ${sum.passed} · не прошло ${sum.failed.length}.`);
   };
 
   const saveBatchChecks = async () => {
@@ -1487,27 +1710,39 @@ export function DesignerChecksWorkspace({
     if (!effectiveProjId) { onNotify('Сначала создайте проект.'); return; }
     setBatchSaving(true);
     try {
+      const records: Array<Awaited<ReturnType<typeof createFieldCalculationRecord>>> = [];
+      const errors: string[] = [];
       for (const o of batchOutcomes) {
-        const rec = await createFieldCalculationRecord({
-          projectId: effectiveProjId,
-          elementId: o.elementId,
-          moduleId: `designer-batch-${o.kind}`,
-          title: `${BATCH_CHECK_LABELS[o.kind]} · ${o.code} ${o.name}`,
-          inputs: [],
-          results: [
-            { key: 'passes', label: 'Проверка пройдена', value: o.passes },
-            ...o.details.map((d, i) => ({ key: `d${i + 1}`, label: d.label, value: d.value })),
-          ],
-          steps: o.steps,
-          warnings: o.error ? [o.error] : undefined,
-          workspace: 'constructor',
-        });
-        await calculationRepository.save(rec.task, rec.revision);
+        try {
+          const rec = await createFieldCalculationRecord({
+            projectId: effectiveProjId,
+            elementId: o.elementId,
+            moduleId: `designer-batch-${o.kind}`,
+            title: `${BATCH_CHECK_LABELS[o.kind]} · ${o.code} ${o.name}`,
+            inputs: [],
+            results: [
+              { key: 'passes', label: 'Проверка пройдена', value: o.passes },
+              ...o.details.map((d, i) => ({ key: `d${i + 1}`, label: d.label, value: d.value })),
+            ],
+            steps: o.steps,
+            warnings: o.error ? [o.error] : undefined,
+            workspace: 'constructor',
+          });
+          records.push(rec);
+        } catch (error) {
+          const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+          errors.push(`${o.code} · ${BATCH_CHECK_LABELS[o.kind]}: ${detail}`);
+        }
       }
-      onCalculationSaved?.();
-      onNotify(`Пакетный прогон сохранён в «Расчёты»: ${batchOutcomes.length} записей.`);
+      if (records.length > 0) await calculationRepository.saveMany(records);
+      if (records.length > 0) onCalculationSaved?.();
+      if (errors.length === 0) {
+        onNotify(`Пакетный прогон сохранён в «Расчёты»: ${records.length} записей.`);
+      } else {
+        onNotify(`Сохранено ${records.length} из ${batchOutcomes.length}; ошибка: ${errors[0]}`);
+      }
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : 'Не удалось сохранить пакетные проверки.');
+      onNotify(e instanceof Error ? `${e.name}: ${e.message}` : 'Не удалось сохранить пакетные проверки.');
     } finally { setBatchSaving(false); }
   };
 
@@ -3235,28 +3470,91 @@ export function DesignerChecksWorkspace({
       <div className="surface-card settings-section" style={{ marginTop: 14 }}>
         <div className="card-title">
           <div>
-            <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · СП 63 / 16 / 22 / 15</span>
+            <span className="kicker">ПАКЕТНЫЙ РЕЖИМ · ВСЕ ПРОВЕРКИ СП 63 / 16 / 22 / 15 / 2.13130</span>
             <h3>Прогнать проверки сразу по всем элементам</h3>
-            <p className="muted-copy">Общие параметры берутся из формы выбранной проверки выше, а нагрузка задаётся для каждого элемента своя. Не прошедшие элементы выводятся отдельным списком.</p>
+            <p className="muted-copy">
+              Общие параметры берутся из форм проверок выше, а нагрузка задаётся для каждого элемента своя.
+              Включите «все применимые проверки», чтобы по каждому элементу выполнить все подходящие проверки
+              и получить сводную таблицу «проходит / не проходит» по всем видам сразу.
+            </p>
           </div>
         </div>
         <div className="form-grid">
           <label>Проверка
-            <select value={batchKind} onChange={e => { const next = e.target.value as BatchCheckKind; setBatchKind(next); setMod(next); setBatchIds([]); setBatchOutcomes(null); }}>
-              <option value="rc-shear-crack">{BATCH_CHECK_LABELS['rc-shear-crack']}</option>
-              <option value="punching-shear">{BATCH_CHECK_LABELS['punching-shear']}</option>
-              <option value="steel-buckling">{BATCH_CHECK_LABELS['steel-buckling']}</option>
-              <option value="footing-bearing">{BATCH_CHECK_LABELS['footing-bearing']}</option>
-              <option value="masonry">{BATCH_CHECK_LABELS.masonry}</option>
+            <select value={batchKind} onChange={e => selectBatchKind(e.target.value as BatchCheckKind)}>
+              {ALL_BATCH_CHECK_KINDS.map(kind => <option key={kind} value={kind}>{BATCH_CHECK_LABELS[kind]}</option>)}
             </select>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input type="checkbox" checked={batchShowAll} onChange={e => { setBatchShowAll(e.target.checked); setBatchIds([]); setBatchOutcomes(null); }} />
-            Показывать все элементы проекта (не только «{BATCH_CHECK_ELEMENT_HINTS[batchKind]}»)
+            <input type="checkbox" checked={batchAllKinds} onChange={e => { setBatchAllKinds(e.target.checked); setBatchIds([]); setBatchOutcomes(null); }} />
+            Все применимые проверки по каждому элементу (сводно по всем видам)
           </label>
+          {!batchAllKinds && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={batchShowAll} onChange={e => { setBatchShowAll(e.target.checked); setBatchIds([]); setBatchOutcomes(null); }} />
+              Показывать все элементы проекта (не только «{BATCH_CHECK_ELEMENT_HINTS[batchKind]}»)
+            </label>
+          )}
         </div>
+        {batchAllKinds && (
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Для каждого элемента выполняются все проверки, подходящие к его типу. Индивидуальная нагрузка из таблицы ниже
+            применяется к выбранной в списке проверке, для остальных берутся расчётные значения из их форм.
+          </p>
+        )}
+        {batchKind === 'mounting-loops' && (
+          <div className="form-grid" style={{ marginTop: 10 }}>
+            <label>Масса изделия G, т<input inputMode="decimal" value={bLoopMass} onChange={e => { setBLoopMass(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Петель по проекту<input inputMode="numeric" value={bLoopCount} onChange={e => { setBLoopCount(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Рабочих петель в расчёте<input inputMode="numeric" value={bLoopWorking} onChange={e => { setBLoopWorking(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Угол ветви от вертикали α, °<input inputMode="decimal" value={bLoopAngle} onChange={e => { setBLoopAngle(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Коэффициент динамичности k_д<input inputMode="decimal" value={bLoopDyn} onChange={e => { setBLoopDyn(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Класс стали петли
+              <select value={bLoopGrade} onChange={e => { setBLoopGrade(e.target.value as LoopSteelGrade); setBatchOutcomes(null); }}>
+                {(Object.keys(LOOP_STEEL_GRADES) as LoopSteelGrade[]).map(g => (
+                  <option key={g} value={g}>{LOOP_STEEL_GRADES[g].label}</option>
+                ))}
+              </select>
+            </label>
+            <label>Диаметр петли по проекту, мм<input inputMode="decimal" value={bLoopDia} onChange={e => { setBLoopDia(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Длина анкеровки, мм<input inputMode="decimal" value={bLoopAnchor} onChange={e => { setBLoopAnchor(e.target.value); setBatchOutcomes(null); }} /></label>
+          </div>
+        )}
+        {batchKind === 'lifting-traverse' && (
+          <div className="form-grid" style={{ marginTop: 10 }}>
+            <label>Масса груза G, т<input inputMode="decimal" value={bTraverseMass} onChange={e => { setBTraverseMass(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Коэффициент динамичности k_д<input inputMode="decimal" value={bTraverseDyn} onChange={e => { setBTraverseDyn(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Длина траверсы (между ветвями), м<input inputMode="decimal" value={bTraverseSpan} onChange={e => { setBTraverseSpan(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Угол ветви от вертикали β, °<input inputMode="decimal" value={bTraverseAngle} onChange={e => { setBTraverseAngle(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Труба траверсы
+              <select value={bTraverseTubeId} onChange={e => { setBTraverseTubeId(e.target.value); setBatchOutcomes(null); }}>
+                {TRAVERSE_TUBES.map(t => <option key={t.id} value={t.id}>Труба {t.outerMm}×{t.wallMm} мм</option>)}
+              </select>
+            </label>
+            <label>Сталь траверсы
+              <select value={bTraverseSteel} onChange={e => { setBTraverseSteel(e.target.value as TraverseSteel); setBatchOutcomes(null); }}>
+                {(Object.keys(TRAVERSE_STEELS) as TraverseSteel[]).map(s => (
+                  <option key={s} value={s}>{TRAVERSE_STEELS[s].label} · Ry = {TRAVERSE_STEELS[s].ryMPa} МПа</option>
+                ))}
+              </select>
+            </label>
+            <label>Высота проушины над осью трубы h, мм<input inputMode="decimal" value={bTraverseEye} onChange={e => { setBTraverseEye(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Катет шва проушины k_f, мм<input inputMode="decimal" value={bTraverseWeldKf} onChange={e => { setBTraverseWeldKf(e.target.value); setBatchOutcomes(null); }} /></label>
+            <label>Суммарная длина швов проушины, мм<input inputMode="decimal" value={bTraverseWeldLen} onChange={e => { setBTraverseWeldLen(e.target.value); setBatchOutcomes(null); }} /></label>
+          </div>
+        )}
+        {(batchKind === 'masonry-anchor' || batchKind === 'elastic-strip' || batchKind === 'elastic-slab') && (
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Общие параметры этой проверки задаются в форме выбранного модуля выше (анкер в кладку — в «Анкеры и закладные → Анкер в кладку»,
+            упругое основание — в «Упругое основание»). Для запуска оставьте отмеченные элементы и нажмите «Прогнать проверку».
+          </p>
+        )}
         {batchCandidates.length === 0 ? (
-          <p className="muted-copy" style={{ marginTop: 8 }}>В проекте нет элементов типа «{BATCH_CHECK_ELEMENT_HINTS[batchKind]}» — создайте их в «Проектах и объектах» или включите показ всех элементов.</p>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            {batchAllKinds
+              ? 'В проекте нет элементов — создайте их в «Проектах и объектах».'
+              : `В проекте нет элементов типа «${BATCH_CHECK_ELEMENT_HINTS[batchKind]}» — создайте их в «Проектах и объектах» или включите показ всех элементов.`}
+          </p>
         ) : (
           <>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
@@ -3280,7 +3578,7 @@ export function DesignerChecksWorkspace({
             {batchIds.length > 0 && (
               <div className="table-wrap" style={{ marginTop: 10 }}>
                 <table className="data-table">
-                  <thead><tr><th>Элемент</th><th>Тип</th><th>{BATCH_LOAD_LABELS[batchKind]}</th></tr></thead>
+                  <thead><tr><th>Элемент</th><th>Тип</th><th>{batchLoadLabel(batchKind)}{batchAllKinds ? ' (выбранная проверка)' : ''}</th></tr></thead>
                   <tbody>
                     {batchCandidates.filter(el => batchIds.includes(el.id)).map(el => (
                       <tr key={el.id}>
@@ -3291,7 +3589,7 @@ export function DesignerChecksWorkspace({
                             inputMode="decimal"
                             style={{ width: 96 }}
                             aria-label={`Нагрузка ${el.code}`}
-                            value={batchLoads[el.id] ?? batchDefaultLoadText()}
+                            value={batchLoads[el.id] ?? batchDefaultLoadText(batchKind)}
                             onChange={e => { const v = e.target.value; setBatchLoads(old => ({ ...old, [el.id]: v })); setBatchOutcomes(null); }}
                           />
                         </td>
@@ -3304,7 +3602,9 @@ export function DesignerChecksWorkspace({
             <div className="section-actions" style={{ marginTop: 10 }}>
               <button className="secondary-button" onClick={() => { setBatchIds(batchCandidates.map(e => e.id)); setBatchOutcomes(null); }}>Отметить все ({batchCandidates.length})</button>
               <button className="secondary-button" onClick={() => { setBatchIds([]); setBatchLoads({}); setBatchOutcomes(null); }}>Снять отметки</button>
-              <button className="primary-button" disabled={batchIds.length === 0} onClick={runBatchChecks}>Прогнать проверку ({batchIds.length} элем.)</button>
+              <button className="primary-button" disabled={batchIds.length === 0} onClick={runBatchChecks}>
+                {batchAllKinds ? `Прогнать все проверки (${batchIds.length} элем.)` : `Прогнать проверку (${batchIds.length} элем.)`}
+              </button>
               {batchOutcomes && batchOutcomes.length > 0 && (
                 <button className="secondary-button" disabled={batchSaving} onClick={() => void saveBatchChecks()}>
                   <Save size={15} /> {batchSaving ? 'Сохранение…' : 'Сохранить все в «Расчёты»'}
@@ -3315,12 +3615,73 @@ export function DesignerChecksWorkspace({
         )}
         {batchOutcomes && batchOutcomes.length > 0 && (
           <>
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              <div className="metric-card"><span>Проверок выполнено</span><b>{batchOutcomes.length}</b><small>По отмеченным элементам</small></div>
+              <div className="metric-card"><span>Проходит</span><b>{batchOutcomes.filter(o => o.passes).length}</b><small>Без замечаний</small></div>
+              <div className="metric-card"><span>Не проходит</span><b>{batchOutcomes.filter(o => !o.passes).length}</b><small>Требуется решение</small></div>
+              <div className="metric-card"><span>Элементов</span><b>{batchElementRows.length}</b><small>Задействовано в прогоне</small></div>
+            </div>
+            {batchKindSummary.length > 1 && (
+              <>
+                <div className="table-wrap" style={{ marginTop: 12 }}>
+                  <table className="data-table">
+                    <thead><tr><th>Сводка по видам проверок</th><th>Проверено</th><th>Проходит</th><th>Не проходит</th><th>Итог</th></tr></thead>
+                    <tbody>
+                      {batchKindSummary.map(row => (
+                        <tr key={row.kind}>
+                          <td>{BATCH_CHECK_LABELS[row.kind]}</td>
+                          <td>{row.total}</td>
+                          <td>{row.passed}</td>
+                          <td>{row.failed}</td>
+                          <td>
+                            <span className={`status-pill ${row.failed === 0 ? 'verified' : 'warning'}`}>
+                              {row.failed === 0 ? 'Все проходят' : 'Есть не прошедшие'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="table-wrap" style={{ marginTop: 12 }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Элемент</th>
+                        {batchKindSummary.map(row => (
+                          <th key={row.kind} title={BATCH_CHECK_LABELS[row.kind]}>{BATCH_CHECK_SHORT_LABELS[row.kind]}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batchElementRows.map(([elId, el]) => (
+                        <tr key={elId}>
+                          <td>{el.code} · {el.name}</td>
+                          {batchKindSummary.map(row => {
+                            const o = batchCellOutcomes.get(`${elId}||${row.kind}`);
+                            return (
+                              <td key={row.kind} title={o?.headline}>
+                                {o ? (
+                                  <span className={`status-pill ${o.passes ? 'verified' : 'warning'}`}>
+                                    {o.passes ? '✓' : o.error ? '!' : '✗'}
+                                  </span>
+                                ) : <small className="muted-copy">—</small>}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
             <div className="table-wrap" style={{ marginTop: 12 }}>
               <table className="data-table">
                 <thead><tr><th>Элемент</th><th>Проверка</th><th>Статус</th><th>Результат</th></tr></thead>
                 <tbody>
                   {batchOutcomes.map(o => (
-                    <tr key={o.elementId}>
+                    <tr key={`${o.elementId}||${o.kind}`}>
                       <td>{o.code} · {o.name}</td>
                       <td>{BATCH_CHECK_LABELS[o.kind]}</td>
                       <td><span className={`status-pill ${o.passes ? 'verified' : 'warning'}`}>{o.passes ? 'Проходит' : o.error ? 'Ошибка данных' : 'Не проходит'}</span></td>
@@ -3335,7 +3696,7 @@ export function DesignerChecksWorkspace({
                 <b>Не прошедшие проверку ({batchOutcomes.filter(o => !o.passes).length}):</b>
                 <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                   {batchOutcomes.filter(o => !o.passes).map(o => (
-                    <li key={o.elementId}>{o.code} · {o.name}: {o.headline}</li>
+                    <li key={`${o.elementId}||${o.kind}`}>{o.code} · {o.name} · {BATCH_CHECK_SHORT_LABELS[o.kind]}: {o.headline}</li>
                   ))}
                 </ul>
               </div>
