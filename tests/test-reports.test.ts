@@ -74,7 +74,7 @@ describe('реестр протоколов испытаний', () => {
     expect(ev7.headline).toContain('28 суток не испытаны');
 
     const rB30 = report({ id: 'r30', protocolDate: '2026-12-22', kind: 'concrete', concreteClass: 'B30', strength28dMPa: 29 });
-    const evB30 = evaluateTestReport({ record: rB30, allReports: [r1, r2, r30] });
+    const evB30 = evaluateTestReport({ record: rB30, allReports: [r1, r2, rB30] });
     expect(evB30.slidingAverageMPa).toBeCloseTo(29, 6);
     expect(evB30.verdict).toBe('fail');
   });
