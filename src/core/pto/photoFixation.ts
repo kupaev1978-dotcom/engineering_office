@@ -70,7 +70,9 @@ function textOf(value: unknown): string {
 export function isPhotoAttachment(attachment: FieldAttachment | null | undefined): boolean {
   if (!attachment) return false;
   if (!PHOTO_OWNER_KINDS.includes(attachment.ownerKind)) return false;
-  if (typeof attachment.mimeType === 'string' && attachment.mimeType.startsWith('image/')) return true;
+  const mime = typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
+  if (mime.startsWith('image/')) return true;
+  if (mime && mime !== 'application/octet-stream' && mime !== 'binary/octet-stream') return false;
   return /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(attachment.fileName || '');
 }
 
