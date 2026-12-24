@@ -195,7 +195,7 @@ describe('журнал монтажных работ', () => {
     expect(sorted.map(e => e.id)).toEqual(['a', 'c', 'b']);
   });
 
-  it('сводит итоги и выгружает журнал в Word и печать A4 (альбомная)', () => {
+  it('сводит итоги и выгружает журнал в Word и печать A4 (альбомная)', async () => {
     const ok = entry({
       id: 'e1', logNumber: '1', installDate: '2026-12-20',
       elementMark: 'ПК 60.15-4', locationAxis: 'Ось Б/2, отм. +3,300',
