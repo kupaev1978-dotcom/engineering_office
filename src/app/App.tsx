@@ -18,6 +18,10 @@ import { P2pSyncPanel } from './P2pSyncPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useHashRoute } from './navigation/hashRoute';
 import { AppNavProvider } from './navigation/AppNav';
+import { requestRecordFocus } from './navigation/recordFocus';
+import { GlobalSearchPalette } from './search/GlobalSearchPalette';
+import { resolveSearchNavigation } from './search/searchNavigation';
+import type { ProjectSearchRecord } from '../core/search/projectSearch';
 import { SiteTodayHub } from './field/SiteTodayHub';
 import { HelpGuideModal } from './HelpGuideModal';
 import {
@@ -343,7 +347,6 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [projectRegistry, setProjectRegistry] = useState<ProjectRegistry>(() => ({ ...EMPTY_PROJECT_REGISTRY }));
   const [activeProjectId, setActiveProjectId] = useState<string>(() => {
@@ -463,17 +466,29 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const filteredNav = useMemo(
-    () => navItems.filter(item => isNavigationItemVisible(workspace, item) && `${item.label} ${item.group}`.toLowerCase().includes(query.toLowerCase())),
-    [workspace, query],
+  const visibleNav = useMemo(
+    () => navItems.filter(item => isNavigationItemVisible(workspace, item)),
+    [workspace],
   );
-  const groups = [...new Set(filteredNav.map(item => item.group))];
+  const navGroups = [...new Set(visibleNav.map(item => item.group))];
   const notify = (message: string) => {
     if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
     setToast(message);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   };
-  const navigate = (next: Page) => { go(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); setQuery(''); };
+  const navigate = (next: Page) => { go(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); };
+  const openSearchResult = (record: ProjectSearchRecord) => {
+    const plan = resolveSearchNavigation(record);
+    setActiveProjectId(record.projectId);
+    if (plan.focus) requestRecordFocus(plan.focus);
+    go(plan.page, plan.screen);
+    setSidebarOpen(false);
+    setSearchOpen(false);
+    setAlertsOpen(false);
+  };
+  const openSearchSection = (pageId: string) => {
+    if (pageId in pageMeta) navigate(pageId as Page);
+  };
   const demoAction = () => go('projects');
 
   const saveRegistry = async (restored: Awaited<ReturnType<typeof readBackup>>) => {
@@ -574,15 +589,14 @@ export function App() {
           <button className={workspace === 'pto' ? 'chosen' : ''} onClick={() => { setWorkspace('pto'); go('overview'); }}><ClipboardList size={16} /> ПТО {workspace === 'pto' && <Check size={14} />}</button>
         </div>
         <div className="nav-tools">
-          <button onClick={() => setSearchOpen(v => !v)}><Search size={16} /> Быстрый поиск <kbd>⌘ K</kbd></button>
-          {searchOpen && <input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="Найти раздел…" aria-label="Поиск раздела" />}
+          <button onClick={() => setSearchOpen(true)}><Search size={16} /> Быстрый поиск <kbd>⌘ K</kbd></button>
         </div>
         <nav className="main-nav">
-          {filteredNav.length === 0 && <div className="nav-empty">Разделы не найдены</div>}
-          {groups.map(group => (
+          {visibleNav.length === 0 && <div className="nav-empty">Разделы не найдены</div>}
+          {navGroups.map(group => (
             <div className="nav-group" key={group}>
               <span className="nav-label">{group}</span>
-              {filteredNav.filter(item => item.group === group).map(item => {
+              {visibleNav.filter(item => item.group === group).map(item => {
                 const Icon = item.icon;
                 return (
                   <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)}>
@@ -707,6 +721,15 @@ export function App() {
           </section>
         </div>
       )}
+
+      <GlobalSearchPalette
+        open={searchOpen}
+        sections={visibleNav.map(item => ({ id: item.id, label: item.label, group: item.group }))}
+        preferredProjectId={activeProjectId}
+        onClose={() => setSearchOpen(false)}
+        onOpenSection={openSearchSection}
+        onOpenRecord={openSearchResult}
+      />
 
       <HelpGuideModal open={helpOpen} onClose={() => setHelpOpen(false)} onNavigate={navigate} />
 

@@ -68,6 +68,7 @@ import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttk
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 import { BlankFormsPanel } from './BlankFormsPanel';
 import { ElementPassportPanel } from './ElementPassportPanel';
 import { NoticesPanel } from './NoticesPanel';
@@ -253,6 +254,21 @@ export function DocumentsWorkspace({
   useEffect(() => {
     if (!projectElements.some(e => e.id === passportElementId)) setPassportElementId(projectElements[0]?.id ?? '');
   }, [projectElements, passportElementId]);
+
+  // Переход из быстрого поиска: выбрать элемент или подсветить запись нужного раздела.
+  useRecordFocus(
+    ['element', 'workItem', 'inspection', 'batch', 'pourLog', 'welding', 'geodetic'],
+    target => {
+      if (target.kind === 'element') {
+        setPassportElementId(target.elementId ?? target.id);
+      }
+      if (target.kind === 'inspection') {
+        setStatusFilter('all');
+      }
+      flashRecordElement(target.kind === 'element' ? target.elementId ?? target.id : target.id);
+    },
+    { accept: target => target.projectId === projectId, readyKey: projectId },
+  );
 
   const summary = useMemo(() => summarizeWorkSchedule(workItems), [workItems]);
   const geoSummary = useMemo(() => summarizeGeodeticSurvey(geodeticPoints), [geodeticPoints]);
@@ -1127,7 +1143,7 @@ export function DocumentsWorkspace({
                           const pct = item.plannedQuantity > 0 ? Math.min(999, (item.completedQuantity / item.plannedQuantity) * 100) : 0;
                           const periodSum = sumAcceptancesForItem(acceptances, item.id, ksFromDate || undefined, ksToDate || undefined);
                           return (
-                            <tr key={item.id}>
+                            <tr key={item.id} data-record-id={item.id}>
                               <td>{item.code}</td>
                               <td>{item.name}<small className="muted-copy">{item.note || '—'}</small></td>
                               <td>
@@ -1285,7 +1301,7 @@ export function DocumentsWorkspace({
                     {filteredInspections.map(rec => {
                       const photos = attachments.filter(a => rec.attachmentIds.includes(a.id));
                       return (
-                        <article className="geometry-item" key={rec.id}>
+                        <article className="geometry-item" key={rec.id} data-record-id={rec.id}>
                           <div className="geometry-item-head">
                             <div>
                               <b>{rec.title}</b>
@@ -1340,7 +1356,7 @@ export function DocumentsWorkspace({
                       const evalRes = evaluateConcreteMaturity(log);
                       const draft = tempDrafts[log.id] ?? { hours: String((log.readings[log.readings.length - 1]?.hoursFromPour ?? 0) + 12), temp: '20', note: '' };
                       return (
-                        <article className="geometry-item" key={log.id}>
+                        <article className="geometry-item" key={log.id} data-record-id={log.id}>
                           <div className="geometry-item-head">
                             <div>
                               <b>{log.structureName} ({log.concreteClass}, {fmt(log.volumeM3, 1)} м³)</b>
@@ -1429,7 +1445,7 @@ export function DocumentsWorkspace({
                         {batches.map(b => {
                           const scans = attachments.filter(a => a.ownerKind === 'batch' && a.ownerId === b.id);
                           return (
-                            <tr key={b.id}>
+                            <tr key={b.id} data-record-id={b.id}>
                               <td>{b.deliveryDate}</td>
                               <td><b>{b.materialName}</b><small className="muted-copy">{b.targetClass} · {b.supplier || '—'} · {fmt(b.quantity, 2)} {b.unitLabel}</small></td>
                               <td>{b.batchNumber || '—'} / {b.invoiceRef || '—'}</td>
@@ -1495,7 +1511,7 @@ export function DocumentsWorkspace({
                       <thead><tr><th>Дата</th><th>Узел / стык</th><th>Сталь / электрод</th><th>Клеймо</th><th>Контроль</th><th>Статус</th><th></th></tr></thead>
                       <tbody>
                         {weldingLogs.map(w => (
-                          <tr key={w.id}>
+                          <tr key={w.id} data-record-id={w.id}>
                             <td>{w.weldDate}</td>
                             <td><b>{w.jointLocation}</b></td>
                             <td>{w.steelGrade} · {w.electrodeOrWire}</td>
@@ -1575,7 +1591,7 @@ export function DocumentsWorkspace({
                         {geodeticPoints.map(pt => {
                           const ev = evaluateGeodeticPoint(pt);
                           return (
-                            <tr key={pt.id}>
+                            <tr key={pt.id} data-record-id={pt.id}>
                               <td><b>{pt.axisLabel}</b></td>
                               <td>{fmt(pt.designXM, 2)}; {fmt(pt.designYM, 2)}</td>
                               <td>{pt.dxMm} / {pt.dyMm} / <b>{fmt(ev.radialPlanMm, 1)}</b></td>

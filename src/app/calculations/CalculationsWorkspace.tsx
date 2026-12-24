@@ -9,6 +9,7 @@ import { findStaleCalculationTasks } from '../../core/pto/operations';
 import { PLATFORM_VERSION } from '../../core/identity';
 import { formatQuantity } from '../../core/units/model';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 import { geometryRepository } from '../../infrastructure/database/geometryRepository';
 import { solidRepository } from '../../infrastructure/database/solidRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -61,6 +62,11 @@ export function CalculationsWorkspace({
   const [verifyNoteInput, setVerifyNoteInput] = useState('');
   const [benchmarkReport, setBenchmarkReport] = useState<VerificationBenchmarkSuiteReport | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useRecordFocus(['calculation'], target => {
+    setSelectedTaskId(target.id);
+    flashRecordElement(target.id);
+  });
 
   const refresh = async () => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -244,7 +250,7 @@ export function CalculationsWorkspace({
                 {tasks.map(task => {
                   const ver = getCalculationVerificationSummary(task);
                   return (
-                  <tr key={task.id} className={selectedTaskId === task.id ? 'selected-row' : ''} onClick={() => setSelectedTaskId(task.id)}>
+                  <tr key={task.id} className={selectedTaskId === task.id ? 'selected-row' : ''} data-record-id={task.id} onClick={() => setSelectedTaskId(task.id)}>
                     <td>{task.title}{staleTaskMap.has(task.id) && <small style={{ display: 'block', color: '#f59e0b' }}>⚠ {staleTaskMap.get(task.id)}</small>}</td>
                     <td>{moduleLabel(task.moduleId)}</td>
                     <td><span className={`status-pill ${ver.badgeClass}`} title={ver.detail}>{ver.label}</span></td>

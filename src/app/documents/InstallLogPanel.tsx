@@ -24,6 +24,7 @@ import {
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { printHtmlDocument } from '../../infrastructure/export/print';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 
 type NumericField =
   | 'slingBranches' | 'slingAngleDeg' | 'elementMassT' | 'slingSafeLoadT'
@@ -89,6 +90,12 @@ export function InstallLogPanel({
   })));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useRecordFocus(
+    ['install'],
+    target => flashRecordElement(target.id),
+    { accept: target => target.projectId === projectId, readyKey: projectId },
+  );
 
   const makeDraft = (rows: readonly InstallLogEntry[], kind: InstallKind): InstallLogEntry =>
     createInstallLogEntry({
@@ -442,7 +449,7 @@ export function InstallLogPanel({
                 {displayEntries.map(rec => {
                   const ev = evaluations.get(rec.id) ?? evaluateInstallLogEntry({ entry: rec, geodeticPoints });
                   return (
-                    <tr key={rec.id}>
+                    <tr key={rec.id} data-record-id={rec.id}>
                       <td>
                         <b>№ {rec.logNumber} · {rec.installDate}</b>
                         <small className="muted-copy" style={{ display: 'block' }}>{INSTALL_KIND_LABELS[rec.kind]}</small>

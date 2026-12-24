@@ -38,6 +38,7 @@ import { createFieldCalculationRecord } from '../../core/field/calculationSnapsh
 import { exportCalculationReport } from '../calculations/reportExport';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
 
@@ -145,6 +146,12 @@ export function PtoScheduleAndKsPanel({
   });
   const [enirStage, setEnirStage] = useState<EnirStage | 'all'>('all');
   const [enirSaving, setEnirSaving] = useState(false);
+
+  useRecordFocus(
+    ['schedule'],
+    target => flashRecordElement(target.id),
+    { accept: target => target.projectId === projectId, readyKey: projectId },
+  );
 
   const refreshSchedule = async () => {
     if (!projectId) { setScheduleTasks([]); return; }
@@ -782,7 +789,7 @@ export function PtoScheduleAndKsPanel({
               <thead><tr><th>Работа</th><th>Сроки</th><th>План / Факт</th><th>Ресурсы</th><th>Статус</th><th></th></tr></thead>
               <tbody>
                 {gantt.tasks.map(t => (
-                  <tr key={t.id}>
+                  <tr key={t.id} data-record-id={t.id}>
                     <td><b>{t.title}</b><small className="muted-copy">{t.assignedCrew || '—'}</small></td>
                     <td>{t.startDate} → {t.endDate}<small className="muted-copy">{t.durationDays} дн.{t.datesRepaired ? ' · сроки восстановлены' : ''}</small></td>
                     <td style={{ minWidth: 160 }}>

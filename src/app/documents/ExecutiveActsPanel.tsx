@@ -32,6 +32,7 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { IdTransferPanel } from './IdTransferPanel';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -105,6 +106,12 @@ export function ExecutiveActsPanel({
   const [pendingFiles, setPendingFiles] = useState<Array<{ fileName: string; mimeType: string; bytes: Uint8Array; sha256: string; dataBase64: string; ownerKind: 'inspection' | 'act' }>>([]);
   const photoRef = useRef<HTMLInputElement>(null);
   const scanRef = useRef<HTMLInputElement>(null);
+
+  useRecordFocus(
+    ['act'],
+    target => flashRecordElement(target.id),
+    { accept: target => target.projectId === project.id, readyKey: project.id },
+  );
 
   const loadActs = async () => {
     const [list, savedTpl] = await Promise.all([
@@ -737,7 +744,7 @@ export function ExecutiveActsPanel({
               const actPhotos = attachments.filter(a => act.attachmentIds.includes(a.id));
               const checked = selectedActIds.includes(act.id);
               return (
-                <article className="geometry-item" key={act.id}>
+                <article className="geometry-item" key={act.id} data-record-id={act.id}>
                   <div className="geometry-item-head">
                     <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                       <input type="checkbox" checked={checked} onChange={() => toggleSelectAct(act.id)} style={{ width: 20, height: 20, marginTop: 2 }} aria-label={`Выбрать акт ${act.actNumber}`} />

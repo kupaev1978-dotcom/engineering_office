@@ -20,6 +20,7 @@ import {
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { printHtmlDocument } from '../../infrastructure/export/print';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 
 function nextNoticeNumber(rows: readonly ConstructionNoticeRecord[]): string {
   const numbers = rows
@@ -58,6 +59,12 @@ export function NoticesPanel({
   );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useRecordFocus(
+    ['notice'],
+    target => flashRecordElement(target.id),
+    { accept: target => target.projectId === projectId, readyKey: projectId },
+  );
 
   useEffect(() => {
     let active = true;
@@ -283,7 +290,7 @@ export function NoticesPanel({
               </thead>
               <tbody>
                 {notices.map(rec => (
-                  <tr key={rec.id}>
+                  <tr key={rec.id} data-record-id={rec.id}>
                     <td>
                       <b>{NOTICE_KIND_LABELS[rec.kind]}</b>
                       <small className="muted-copy" style={{ display: 'block' }}>

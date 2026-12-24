@@ -101,7 +101,7 @@ export function ElementPassportPanel({
   }
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16 }} data-record-id={selectedElementId || undefined}>
       <section className="surface-card settings-section">
         <div className="card-title">
           <div>

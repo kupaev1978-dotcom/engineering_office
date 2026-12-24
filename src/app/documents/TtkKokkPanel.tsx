@@ -45,6 +45,7 @@ import { loadSiteWalkContext } from '../../core/field/siteContext';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 
 export function TtkKokkPanel({
   project,
@@ -105,6 +106,15 @@ export function TtkKokkPanel({
   const activeKokk = useMemo(
     () => kokkList.find(k => k.id === activeKokkId) ?? kokkList[0] ?? null,
     [kokkList, activeKokkId],
+  );
+
+  useRecordFocus(
+    ['kokk'],
+    target => {
+      setActiveKokkId(target.id);
+      flashRecordElement(target.id);
+    },
+    { accept: target => target.projectId === project?.id, readyKey: project?.id ?? '' },
   );
 
   const startKokkFromSelected = async () => {
@@ -461,7 +471,7 @@ export function TtkKokkPanel({
         ) : (() => {
           const stats = summarizeKokkInspection(activeKokk);
           return (
-            <div style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 12 }} data-record-id={activeKokk.id}>
               <div className="metric-grid">
                 <div className="metric-card"><span>Выполнение карты</span><b>{stats.completionPct}%</b><small>{stats.passed + stats.fixed} из {stats.total} точек</small></div>
                 <div className="metric-card"><span>В допуске / испр.</span><b>{stats.passed + stats.fixed}</b><small>Ожидает: {stats.pending}</small></div>
