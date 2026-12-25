@@ -31,7 +31,7 @@ import { SiteTodayHub } from './field/SiteTodayHub';
 import { HelpGuideModal } from './HelpGuideModal';
 import {
   Activity, Bell, BookOpen, Boxes, Building2, Calculator, Camera, Check,
-  ChevronDown, ChevronRight, ClipboardList, Database, DraftingCompass,
+  ChevronDown, ChevronRight, ClipboardList, Database, DraftingCompass, FileCheck2,
   FileText, HardDrive, HardHat, HelpCircle, Home, Menu, Moon, Plus, Ruler, Search,
   Settings, ShieldCheck, SlidersHorizontal, Sun, WifiOff, X
 } from 'lucide-react';
@@ -45,10 +45,11 @@ const LoadsWorkspace = lazy(() => import('./loads/LoadsWorkspace').then(m => ({ 
 const FieldCalculatorsWorkspace = lazy(() => import('./field/FieldCalculatorsWorkspace').then(m => ({ default: m.FieldCalculatorsWorkspace })));
 const DocumentsWorkspace = lazy(() => import('./documents/DocumentsWorkspace').then(m => ({ default: m.DocumentsWorkspace })));
 const StorageWorkspace = lazy(() => import('./storage/StorageWorkspace').then(m => ({ default: m.StorageWorkspace })));
+const SelfCheckWorkspace = lazy(() => import('./selfCheck/SelfCheckWorkspace').then(m => ({ default: m.SelfCheckWorkspace })));
 
 type Workspace = 'constructor' | 'pto';
 type ThemeMode = 'dark' | 'site-light';
-type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculations' | 'documents' | 'materials' | 'norms' | 'units' | 'storage' | 'settings';
+type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculations' | 'documents' | 'materials' | 'norms' | 'units' | 'storage' | 'self-check' | 'settings';
 
 const THEME_STORAGE_KEY = 'eo-theme-mode';
 const ACTIVE_PROJECT_KEY = 'eo-active-project-id';
@@ -65,6 +66,7 @@ const pageMeta: Record<Page, { title: string; subtitle: string }> = {
   norms: { title: 'Нормативная база', subtitle: 'Реестр СП, ГОСТ, статусы проверки и проектные нормативные профили.' },
   units: { title: 'Единицы измерения', subtitle: 'Преобразование инженерных величин и контроль размерностей.' },
   storage: { title: 'Хранилище', subtitle: 'Объём фото, сканов, шаблонов и расчётов по объектам, свободное место браузера и разгрузка локальной базы.' },
+  'self-check': { title: 'Самопроверка', subtitle: 'Сквозные сценарии на изолированном демо-проекте: набор, акт и подпись, Word, том ИД, запрет записи и слияние синхронизации.' },
   settings: { title: 'Настройки', subtitle: 'Параметры интерфейса, тема площадки, обмен проектами и резервные копии.' },
 };
 
@@ -80,6 +82,7 @@ const navItems: { id: Page; label: string; icon: typeof Home; group: string; wor
   { id: 'norms', label: 'Нормативная база', icon: BookOpen, group: 'Справочники' },
   { id: 'units', label: 'Единицы измерения', icon: Ruler, group: 'Справочники' },
   { id: 'storage', label: 'Хранилище', icon: HardDrive, group: 'Справочники' },
+  { id: 'self-check', label: 'Самопроверка', icon: FileCheck2, group: 'Справочники' },
 ];
 
 const workspaceInfo: Record<Workspace, { label: string; short: string; icon: typeof DraftingCompass; description: string }> = {
@@ -814,6 +817,7 @@ export function App() {
                page === 'calculations' ? <CalculationsWorkspace projects={projectRegistry.projects} activeProjectId={activeProjectId} onNotify={notify} onTasksChanged={() => void refreshCounts()} /> :
                page === 'norms' ? <NormsWorkspace onNotify={notify} /> :
                page === 'storage' ? <StorageWorkspace registry={projectRegistry} activeProjectId={activeProjectId} storageEstimate={storageEstimate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} /> :
+               page === 'self-check' ? <SelfCheckWorkspace onNotify={notify} onDataChanged={() => void refreshCounts(activeProjectId)} /> :
                page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} onOpenStorage={() => navigate('storage')} /> :
                <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} dayOneStats={dayOneStats} />}
             </Suspense>

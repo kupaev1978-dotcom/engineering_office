@@ -28,6 +28,31 @@ export const projectRepository = {
     });
   },
 
+  /** Добавляет или обновляет строки реестра, не затрагивая остальные проекты (для изолированных сценариев). */
+  async upsertRegistryRows(registry: ProjectRegistry): Promise<void> {
+    await database.transaction('rw', database.projects, database.objects, database.buildings, database.levels, database.elements, async () => {
+      await Promise.all([
+        registry.projects.length ? database.projects.bulkPut(registry.projects) : Promise.resolve(),
+        registry.objects.length ? database.objects.bulkPut(registry.objects) : Promise.resolve(),
+        registry.buildings.length ? database.buildings.bulkPut(registry.buildings) : Promise.resolve(),
+        registry.levels.length ? database.levels.bulkPut(registry.levels) : Promise.resolve(),
+        registry.elements.length ? database.elements.bulkPut(registry.elements) : Promise.resolve(),
+      ]);
+    });
+  },
+
+  /** Удаляет строки структуры одного проекта, не затрагивая другие проекты. */
+  async deleteRegistryRows(projectId: string): Promise<void> {
+    if (!projectId) return;
+    await database.transaction('rw', database.projects, database.objects, database.buildings, database.levels, database.elements, async () => {
+      await database.projects.delete(projectId);
+      await database.objects.where('projectId').equals(projectId).delete();
+      await database.buildings.where('projectId').equals(projectId).delete();
+      await database.levels.where('projectId').equals(projectId).delete();
+      await database.elements.where('projectId').equals(projectId).delete();
+    });
+  },
+
   async clear(): Promise<void> {
     await this.replace(EMPTY_PROJECT_REGISTRY);
   },
