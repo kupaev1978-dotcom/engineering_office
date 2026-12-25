@@ -9,6 +9,8 @@ import { buildIdCompletenessReport } from '../core/pto/idPackage';
 import { getActSignatureSummary } from '../core/pto/acts';
 import { buildDayOneProgress, isIdKitAssembled, type DayOneFacts } from '../core/onboarding/dayOne';
 import { DayOneStartCard } from './shared/DayOneStartCard';
+import { PilotOverview } from './overview/PilotOverview';
+import { buildPilotReadiness } from '../core/pilot/pilotMode';
 import { readBrowserStorageEstimate } from '../infrastructure/storage/storageService';
 import { projectRepository } from '../infrastructure/database/projectRepository';
 import { calculationRepository } from '../infrastructure/database/calculationRepository';
@@ -53,6 +55,17 @@ type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculat
 
 const THEME_STORAGE_KEY = 'eo-theme-mode';
 const ACTIVE_PROJECT_KEY = 'eo-active-project-id';
+const OVERVIEW_MODE_KEY = 'eo-overview-mode';
+
+type OverviewMode = 'pilot' | 'full';
+
+function readOverviewMode(): OverviewMode {
+  try {
+    return window.localStorage.getItem(OVERVIEW_MODE_KEY) === 'full' ? 'full' : 'pilot';
+  } catch {
+    return 'pilot';
+  }
+}
 
 const pageMeta: Record<Page, { title: string; subtitle: string }> = {
   overview: { title: 'Обзор', subtitle: 'Сводка рабочего пространства и быстрый доступ к инструментам.' },
@@ -154,10 +167,20 @@ function OverviewDashboard({
 }) {
   const meta = pageMeta.overview;
   const WIcon = workspaceInfo[workspace].icon;
+  const [overviewMode, setOverviewMode] = useState<OverviewMode>(readOverviewMode);
   const dayOneProgress = useMemo(
     () => buildDayOneProgress({ projectCount, ...dayOneStats }),
     [projectCount, dayOneStats],
   );
+  const pilotReadiness = useMemo(() => buildPilotReadiness(dayOneProgress), [dayOneProgress]);
+  const activeProject = registry.projects.find(project => project.id === activeProjectId) ?? null;
+  const activeElementCount = activeProject
+    ? registry.elements.filter(element => element.projectId === activeProject.id).length
+    : 0;
+  const setOverviewModePersisted = (next: OverviewMode) => {
+    setOverviewMode(next);
+    try { window.localStorage.setItem(OVERVIEW_MODE_KEY, next); } catch { /* ignore storage errors */ }
+  };
   const overdueAlertCount = alerts.filter(a => a.overdue).length;
   const criticalAlertCount = alerts.filter(a => a.severity === 'critical').length;
   const warningAlertCount = alerts.filter(a => a.severity === 'warning').length;
@@ -167,10 +190,38 @@ function OverviewDashboard({
         <div>
           <div className="breadcrumb">{workspaceInfo[workspace].label} <ChevronRight size={13} /> {meta.title}</div>
           <h1>{meta.title}</h1>
-          <p>{meta.subtitle}</p>
+          <p>{overviewMode === 'pilot' ? 'Пилотный режим: короткий путь от ВОР до акта и тома ИД. Полный обзор — одной кнопкой.' : meta.subtitle}</p>
         </div>
-        <button className="primary-button" onClick={onAction}><Plus size={17} /> Создать проект</button>
+        <div className="section-actions">
+          <button type="button" className="secondary-button" onClick={() => setOverviewModePersisted(overviewMode === 'pilot' ? 'full' : 'pilot')}>
+            {overviewMode === 'pilot' ? <><SlidersHorizontal size={15} /> Полный обзор</> : <><Home size={15} /> Пилотный режим</>}
+          </button>
+          {overviewMode === 'full' && (
+            <button className="primary-button" onClick={onAction}><Plus size={17} /> Создать проект</button>
+          )}
+        </div>
       </div>
+      {overviewMode === 'pilot' ? (
+        <PilotOverview
+          project={activeProject}
+          projectCount={projectCount}
+          elementCount={activeElementCount}
+          readiness={pilotReadiness}
+          workItemCount={dayOneStats.workItemCount}
+          actCount={dayOneStats.actCount}
+          signedActCount={dayOneStats.signedActCount}
+          idKitDocumentsCount={dayOneStats.idKitDocumentsCount}
+          onOpenProjects={() => onNavigate('projects')}
+          onOpenDocuments={screen => onNavigate('documents', screen)}
+          onOpenTarget={target => (
+            target.page === 'projects'
+              ? onNavigate('projects')
+              : onNavigate('documents', target.screen)
+          )}
+          onShowFull={() => setOverviewModePersisted('full')}
+        />
+      ) : (
+      <>
       <DayOneStartCard
         progress={dayOneProgress}
         onOpenStep={step => (
@@ -250,6 +301,8 @@ function OverviewDashboard({
           <div className="status-note">Справочные коэффициенты СП/ГОСТ требуют сверки с рабочим проектом.</div>
         </section>
       </div>
+      </>
+      )}
     </>
   );
 }
