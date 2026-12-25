@@ -121,7 +121,7 @@ describe('e2e: акт — подписание, печать и выгрузка
 
     const docx = readZip(new Uint8Array(await buildActDocx(stored).arrayBuffer()));
     const docXml = utf8.decode(docx.get('word/document.xml')!);
-    expect(docXml).toContain('АКТ ОСВЕТЕЛЬСТВОВАНИЯ');
+    expect(docXml).toContain('Дата составления');
     expect(docXml).toContain(stored.actNumber);
     expect(docXml).toContain(stored.locationAxis);
 
