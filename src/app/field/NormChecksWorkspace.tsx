@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { FileSpreadsheet, FileText, Save, Send, ShieldCheck } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import type { ConcreteClassId } from '../../core/field/rebar';
 import {
   checkFootingBearing,
@@ -360,12 +361,17 @@ export function NormChecksWorkspace({
         <ShieldCheck size={19} />
       </div>
 
-      <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${kind === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => { setKind('rc-shear-crack'); setAppliedExampleId(null); }}>СП 63 · Срез и трещины</button>
-        <button className={`field-tab-btn ${kind === 'punching' ? 'active' : ''}`} onClick={() => { setKind('punching'); setAppliedExampleId(null); }}>СП 63 · Продавливание</button>
-        <button className={`field-tab-btn ${kind === 'steel-buckling' ? 'active' : ''}`} onClick={() => { setKind('steel-buckling'); setAppliedExampleId(null); }}>СП 16 · Стойка</button>
-        <button className={`field-tab-btn ${kind === 'footing' ? 'active' : ''}`} onClick={() => { setKind('footing'); setAppliedExampleId(null); }}>СП 22 · Фундамент</button>
-      </div>
+      <ToolTabs
+        label="Вид проверки"
+        value={kind}
+        onChange={next => { setKind(next); setAppliedExampleId(null); }}
+        items={[
+          { id: 'rc-shear-crack', label: 'СП 63 · Срез и трещины' },
+          { id: 'punching', label: 'СП 63 · Продавливание' },
+          { id: 'steel-buckling', label: 'СП 16 · Стойка' },
+          { id: 'footing', label: 'СП 22 · Фундамент' },
+        ]}
+      />
 
       {normSpExample && (
         <SpExampleCard

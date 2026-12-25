@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { FileSpreadsheet, FileText, Plus, Save, Send, Trash2, Weight } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import {
   calculateCraneOutriggerSupport,
   calculateSlingTension,
@@ -450,12 +451,17 @@ export function RiggingCraneWorkspace({
           </div>
         </div>
 
-        <div className="field-tab-bar" style={{ marginTop: 10 }}>
-          <button className={`field-tab-btn ${sub === 'rigging' ? 'active' : ''}`} onClick={() => setSub('rigging')}><Weight size={15} /> Строповка и аутригер</button>
-          <button className={`field-tab-btn ${sub === 'crane' ? 'active' : ''}`} onClick={() => setSub('crane')}>Подбор крана</button>
-          <button className={`field-tab-btn ${sub === 'loops' ? 'active' : ''}`} onClick={() => setSub('loops')}>Монтажные петли</button>
-          <button className={`field-tab-btn ${sub === 'traverse' ? 'active' : ''}`} onClick={() => setSub('traverse')}>Траверса</button>
-        </div>
+        <ToolTabs
+          label="Раздел строповки и крана"
+          value={sub}
+          onChange={setSub}
+          items={[
+            { id: 'rigging', label: 'Строповка и аутригер', icon: <Weight size={15} /> },
+            { id: 'crane', label: 'Подбор крана' },
+            { id: 'loops', label: 'Монтажные петли' },
+            { id: 'traverse', label: 'Траверса' },
+          ]}
+        />
 
         {sub === 'rigging' ? (
           <>

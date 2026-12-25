@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, Droplets, FileSpreadsheet, FileText, Layers, Plus, Save, Send, Shield, Trash2, Weight } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import {
   buildMetalRollSpecification,
   calculateMetalSheetMassPerM2,
@@ -453,13 +454,18 @@ export function SiteEngineeringProWorkspace({
         </div>
       </div>
 
-      <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${sub === 'sheet-pile' ? 'active' : ''}`} onClick={() => setSub('sheet-pile')}><Shield size={15} /> Шпунт и водоотлив</button>
-        <button className={`field-tab-btn ${sub === 'slope-stability' ? 'active' : ''}`} onClick={() => setSub('slope-stability')}>Устойчивость откоса</button>
-        <button className={`field-tab-btn ${sub === 'stairs-ramps' ? 'active' : ''}`} onClick={() => setSub('stairs-ramps')}><ArrowUpRight size={15} /> Лестницы и пандусы → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'pipe-insulation' ? 'active' : ''}`} onClick={() => setSub('pipe-insulation')}><Droplets size={15} /> Изоляция труб (точка росы) → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'metal-mass' ? 'active' : ''}`} onClick={() => setSub('metal-mass')}><Weight size={15} /> Справочник масс МК / арматуры → ВОР</button>
-      </div>
+      <ToolTabs
+        label="Раздел инженерных расчётов"
+        value={sub}
+        onChange={setSub}
+        items={[
+          { id: 'sheet-pile', label: 'Шпунт и водоотлив', icon: <Shield size={15} /> },
+          { id: 'slope-stability', label: 'Устойчивость откоса' },
+          { id: 'stairs-ramps', label: 'Лестницы и пандусы → ВОР', icon: <ArrowUpRight size={15} /> },
+          { id: 'pipe-insulation', label: 'Изоляция труб (точка росы) → ВОР', icon: <Droplets size={15} /> },
+          { id: 'metal-mass', label: 'Справочник масс МК / арматуры → ВОР', icon: <Weight size={15} /> },
+        ]}
+      />
 
       {sub === 'sheet-pile' && (
         <div className="form-grid">

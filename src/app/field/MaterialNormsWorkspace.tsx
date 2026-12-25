@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { BookOpen, Droplets, FileSpreadsheet, FileText, Flame, Layers, PaintBucket, Ruler, Save, Send, Shield } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import {
   calculateConcreteAndRebarConsumables,
   calculateFinishingAndScreedNorms,
@@ -351,16 +352,21 @@ export function MaterialNormsWorkspace({
         </div>
       </div>
 
-      <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${sub === 'finishing-vor' ? 'active' : ''}`} onClick={() => setSub('finishing-vor')}><PaintBucket size={15} /> Отделка / стяжка → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'waterproofing-vor' ? 'active' : ''}`} onClick={() => setSub('waterproofing-vor')}><Droplets size={15} /> Гидроизоляция → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'steel-fire-vor' ? 'active' : ''}`} onClick={() => setSub('steel-fire-vor')}><Shield size={15} /> Огнезащита и АКЗ МК → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'masonry' ? 'active' : ''}`} onClick={() => setSub('masonry')}><Layers size={15} /> Кладка → ВОР</button>
-        <button className={`field-tab-btn ${sub === 'concrete-mix' ? 'active' : ''}`} onClick={() => setSub('concrete-mix')}><Layers size={15} /> Бетон, ПМД, проволока</button>
-        <button className={`field-tab-btn ${sub === 'pnsv' ? 'active' : ''}`} onClick={() => setSub('pnsv')}><Flame size={15} /> Прогрев ПНСВ-1.2</button>
-        <button className={`field-tab-btn ${sub === 'leveling' ? 'active' : ''}`} onClick={() => setSub('leveling')}><Ruler size={15} /> Нивелир (ГИ)</button>
-        <button className={`field-tab-btn ${sub === 'catalog' ? 'active' : ''}`} onClick={() => setSub('catalog')}><BookOpen size={15} /> Справочник норм</button>
-      </div>
+      <ToolTabs
+        label="Раздел норм материалов"
+        value={sub}
+        onChange={setSub}
+        items={[
+          { id: 'finishing-vor', label: 'Отделка / стяжка → ВОР', icon: <PaintBucket size={15} /> },
+          { id: 'waterproofing-vor', label: 'Гидроизоляция → ВОР', icon: <Droplets size={15} /> },
+          { id: 'steel-fire-vor', label: 'Огнезащита и АКЗ МК → ВОР', icon: <Shield size={15} /> },
+          { id: 'masonry', label: 'Кладка → ВОР', icon: <Layers size={15} /> },
+          { id: 'concrete-mix', label: 'Бетон, ПМД, проволока', icon: <Layers size={15} /> },
+          { id: 'pnsv', label: 'Прогрев ПНСВ-1.2', icon: <Flame size={15} /> },
+          { id: 'leveling', label: 'Нивелир (ГИ)', icon: <Ruler size={15} /> },
+          { id: 'catalog', label: 'Справочник норм', icon: <BookOpen size={15} /> },
+        ]}
+      />
 
       {sub === 'finishing-vor' && (
         <div className="form-grid">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Droplets, FileSpreadsheet, FileText, Plus, Save, Send, Trash2, Zap } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import {
   SITE_POWER_DEFAULTS,
   SITE_POWER_KIND_LABELS,
@@ -473,14 +474,19 @@ export function SitePlanWorkspace({
           </div>
         </div>
 
-        <div className="field-tab-bar" style={{ marginTop: 10 }}>
-          <button className={`field-tab-btn ${sub === 'power' ? 'active' : ''}`} onClick={() => setSub('power')}><Zap size={15} /> Электроснабжение</button>
-          <button className={`field-tab-btn ${sub === 'water' ? 'active' : ''}`} onClick={() => setSub('water')}><Droplets size={15} /> Водоснабжение</button>
-          <button className={`field-tab-btn ${sub === 'warehouses' ? 'active' : ''}`} onClick={() => setSub('warehouses')}>Склады</button>
-          <button className={`field-tab-btn ${sub === 'welfare' ? 'active' : ''}`} onClick={() => setSub('welfare')}>Бытовки</button>
-          <button className={`field-tab-btn ${sub === 'machinery' ? 'active' : ''}`} onClick={() => setSub('machinery')}>Техника</button>
-          <button className={`field-tab-btn ${sub === 'summary' ? 'active' : ''}`} onClick={() => setSub('summary')}>Сводная ППР</button>
-        </div>
+        <ToolTabs
+          label="Раздел стройгенплана"
+          value={sub}
+          onChange={setSub}
+          items={[
+            { id: 'power', label: 'Электроснабжение', icon: <Zap size={15} /> },
+            { id: 'water', label: 'Водоснабжение', icon: <Droplets size={15} /> },
+            { id: 'warehouses', label: 'Склады' },
+            { id: 'welfare', label: 'Бытовки' },
+            { id: 'machinery', label: 'Техника' },
+            { id: 'summary', label: 'Сводная ППР' },
+          ]}
+        />
 
         {sub === 'power' ? (
           <>

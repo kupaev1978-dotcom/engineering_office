@@ -164,6 +164,7 @@ import { SpExampleCard } from '../shared/SpExampleCard';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { countLabel } from '../../core/units/model';
+import { ToolTabs } from '../navigation/ToolTabs';
 import { DESIGNER_MODULE_LABELS, getDesignerGroup, type DesignerGroupId, type DesignerModule } from './designerChecksGroups';
 
 /** Проверка пакетного режима → модуль формы, из которой берутся её общие параметры. */
@@ -2492,11 +2493,12 @@ export function DesignerChecksWorkspace({
       </div>
 
       {groupModules.length > 0 && (
-        <div className="field-tab-bar" style={{ marginTop: 10 }}>
-          {groupModules.map(m => (
-            <button key={m} type="button" className={`field-tab-btn ${mod === m ? 'active' : ''}`} onClick={() => setMod(m)}>{DESIGNER_MODULE_LABELS[m]}</button>
-          ))}
-        </div>
+        <ToolTabs
+          label="Модуль проверки"
+          value={mod}
+          onChange={setMod}
+          items={groupModules.map(m => ({ id: m, label: DESIGNER_MODULE_LABELS[m] }))}
+        />
       )}
 
       <div className="form-grid" style={{ marginTop: 10 }}>

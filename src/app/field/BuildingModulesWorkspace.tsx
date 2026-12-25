@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare, FileSpreadsheet, FileText, Flame, Home, PaintBucket, Plus, Printer, Save, Search, Send, Thermometer, Trash2, Wind, Zap,
 } from 'lucide-react';
+import { ToolTabs } from '../navigation/ToolTabs';
 import {
   calculateElectricalLineModule,
   calculateFacadeModule,
@@ -1644,18 +1645,23 @@ export function BuildingModulesWorkspace({
         </div>
       </div>
 
-      <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${sub === 'thermal-sp50' ? 'active' : ''}`} onClick={() => setSub('thermal-sp50')}><Thermometer size={15} /> ТеплоРасчёт СП 50.2024</button>
-        <button className={`field-tab-btn ${sub === 'roof' ? 'active' : ''}`} onClick={() => setSub('roof')}><Home size={15} /> Кровля</button>
-        <button className={`field-tab-btn ${sub === 'facade' ? 'active' : ''}`} onClick={() => setSub('facade')}><Flame size={15} /> Фасад</button>
-        <button className={`field-tab-btn ${sub === 'finish' ? 'active' : ''}`} onClick={() => setSub('finish')}><PaintBucket size={15} /> Отделка</button>
-        <button className={`field-tab-btn ${sub === 'mep' ? 'active' : ''}`} onClick={() => setSub('mep')}><Wind size={15} /> Сети</button>
-        <button className={`field-tab-btn ${sub === 'electric' ? 'active' : ''}`} onClick={() => setSub('electric')}><Zap size={15} /> Электрика</button>
-        <button className={`field-tab-btn ${sub === 'heat-loss' ? 'active' : ''}`} onClick={() => setSub('heat-loss')}>Теплопотери и радиаторы</button>
-        <button className={`field-tab-btn ${sub === 'ventilation' ? 'active' : ''}`} onClick={() => setSub('ventilation')}>Вентиляция</button>
-        <button className={`field-tab-btn ${sub === 'water-supply' ? 'active' : ''}`} onClick={() => setSub('water-supply')}>Водоснабжение</button>
-        <button className={`field-tab-btn ${sub === 'checklist' ? 'active' : ''}`} onClick={() => setSub('checklist')}><CheckSquare size={15} /> Чек-листы</button>
-      </div>
+      <ToolTabs
+        label="Раздел строительных модулей"
+        value={sub}
+        onChange={setSub}
+        items={[
+          { id: 'thermal-sp50', label: 'ТеплоРасчёт СП 50.2024', icon: <Thermometer size={15} /> },
+          { id: 'roof', label: 'Кровля', icon: <Home size={15} /> },
+          { id: 'facade', label: 'Фасад', icon: <Flame size={15} /> },
+          { id: 'finish', label: 'Отделка', icon: <PaintBucket size={15} /> },
+          { id: 'mep', label: 'Сети', icon: <Wind size={15} /> },
+          { id: 'electric', label: 'Электрика', icon: <Zap size={15} /> },
+          { id: 'heat-loss', label: 'Теплопотери и радиаторы' },
+          { id: 'ventilation', label: 'Вентиляция' },
+          { id: 'water-supply', label: 'Водоснабжение' },
+          { id: 'checklist', label: 'Чек-листы', icon: <CheckSquare size={15} /> },
+        ]}
+      />
 
       {sub === 'thermal-sp50' && (
         <>

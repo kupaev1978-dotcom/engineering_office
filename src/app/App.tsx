@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { isNavigationItemVisible } from './navigation';
 import { ProjectsWorkspace } from './projects/ProjectsWorkspace';
 import { EMPTY_PROJECT_REGISTRY, type ProjectRegistry } from '../core/projects/model';
 import { PLATFORM_VERSION } from '../core/identity';
@@ -33,7 +32,7 @@ import { SiteTodayHub } from './field/SiteTodayHub';
 import { HelpGuideModal } from './HelpGuideModal';
 import {
   Activity, Bell, BookOpen, Boxes, Building2, Calculator, Camera, Check,
-  ChevronDown, ChevronRight, ClipboardList, Database, DraftingCompass, FileCheck2,
+  ChevronRight, Database, FileCheck2,
   FileText, HardDrive, HardHat, HelpCircle, Home, Menu, Moon, Plus, Ruler, Search,
   Settings, ShieldCheck, SlidersHorizontal, Sun, WifiOff, X
 } from 'lucide-react';
@@ -49,7 +48,6 @@ const DocumentsWorkspace = lazy(() => import('./documents/DocumentsWorkspace').t
 const StorageWorkspace = lazy(() => import('./storage/StorageWorkspace').then(m => ({ default: m.StorageWorkspace })));
 const SelfCheckWorkspace = lazy(() => import('./selfCheck/SelfCheckWorkspace').then(m => ({ default: m.SelfCheckWorkspace })));
 
-type Workspace = 'constructor' | 'pto';
 type ThemeMode = 'dark' | 'site-light';
 type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculations' | 'documents' | 'materials' | 'norms' | 'units' | 'storage' | 'self-check' | 'settings';
 
@@ -83,25 +81,21 @@ const pageMeta: Record<Page, { title: string; subtitle: string }> = {
   settings: { title: 'Настройки', subtitle: 'Параметры интерфейса, тема площадки, обмен проектами и резервные копии.' },
 };
 
-const navItems: { id: Page; label: string; icon: typeof Home; group: string; workspaces?: Workspace[] }[] = [
-  { id: 'overview', label: 'Обзор', icon: Home, group: 'Рабочее' },
-  { id: 'projects', label: 'Проекты и объекты', icon: Building2, group: 'Рабочее' },
-  { id: 'field', label: 'Полевые расчёты', icon: HardHat, group: 'Инструменты' },
-  { id: 'geometry', label: 'Геометрия PRO', icon: Ruler, group: 'Инструменты' },
-  { id: 'loads', label: 'Нагрузки и МКЭ', icon: Activity, group: 'Инструменты', workspaces: ['constructor'] },
-  { id: 'calculations', label: 'Расчёты', icon: Calculator, group: 'Инструменты', workspaces: ['constructor'] },
-  { id: 'documents', label: 'Документы и ПТО', icon: FileText, group: 'Инструменты' },
+const navItems: { id: Page; label: string; icon: typeof Home; group: string }[] = [
+  { id: 'overview', label: 'Обзор', icon: Home, group: 'Объект' },
+  { id: 'projects', label: 'Проекты и объекты', icon: Building2, group: 'Объект' },
+  { id: 'documents', label: 'Документы и ПТО', icon: FileText, group: 'Объект' },
+  { id: 'field', label: 'Полевые расчёты', icon: HardHat, group: 'Расчёты' },
+  { id: 'geometry', label: 'Геометрия PRO', icon: Ruler, group: 'Расчёты' },
+  { id: 'loads', label: 'Нагрузки и МКЭ', icon: Activity, group: 'Расчёты' },
+  { id: 'calculations', label: 'Расчёты', icon: Calculator, group: 'Расчёты' },
   { id: 'materials', label: 'Материалы', icon: Boxes, group: 'Справочники' },
   { id: 'norms', label: 'Нормативная база', icon: BookOpen, group: 'Справочники' },
   { id: 'units', label: 'Единицы измерения', icon: Ruler, group: 'Справочники' },
-  { id: 'storage', label: 'Хранилище', icon: HardDrive, group: 'Справочники' },
-  { id: 'self-check', label: 'Самопроверка', icon: FileCheck2, group: 'Справочники' },
+  { id: 'storage', label: 'Хранилище', icon: HardDrive, group: 'Сервис' },
+  { id: 'self-check', label: 'Самопроверка', icon: FileCheck2, group: 'Сервис' },
+  { id: 'settings', label: 'Настройки', icon: Settings, group: 'Сервис' },
 ];
-
-const workspaceInfo: Record<Workspace, { label: string; short: string; icon: typeof DraftingCompass; description: string }> = {
-  constructor: { label: 'Конструктор', short: 'К', icon: DraftingCompass, description: 'Расчёт 2D рам/ферм, балок, геометрия и конструктивные проверки' },
-  pto: { label: 'ПТО / Площадка', short: 'П', icon: ClipboardList, description: 'ВОР, КС-6а, входной контроль, геодезия, прогрев бетона и фотофиксация' },
-};
 
 function readInitialTheme(): ThemeMode {
   try {
@@ -129,7 +123,6 @@ const EMPTY_DAY_ONE_STATS: DayOneStats = {
 };
 
 function OverviewDashboard({
-  workspace,
   registry,
   activeProjectId,
   onSelectProject,
@@ -147,7 +140,6 @@ function OverviewDashboard({
   onOpenAlerts,
   dayOneStats,
 }: {
-  workspace: Workspace;
   registry: ProjectRegistry;
   activeProjectId: string;
   onSelectProject: (id: string) => void;
@@ -166,7 +158,6 @@ function OverviewDashboard({
   dayOneStats: DayOneStats;
 }) {
   const meta = pageMeta.overview;
-  const WIcon = workspaceInfo[workspace].icon;
   const [overviewMode, setOverviewMode] = useState<OverviewMode>(readOverviewMode);
   const dayOneProgress = useMemo(
     () => buildDayOneProgress({ projectCount, ...dayOneStats }),
@@ -188,7 +179,7 @@ function OverviewDashboard({
     <>
       <div className="page-heading">
         <div>
-          <div className="breadcrumb">{workspaceInfo[workspace].label} <ChevronRight size={13} /> {meta.title}</div>
+          <div className="breadcrumb">Главная <ChevronRight size={13} /> {meta.title}</div>
           <h1>{meta.title}</h1>
           <p>{overviewMode === 'pilot' ? 'Пилотный режим: короткий путь от ВОР до акта и тома ИД. Полный обзор — одной кнопкой.' : meta.subtitle}</p>
         </div>
@@ -239,17 +230,6 @@ function OverviewDashboard({
         onDataChanged={onDataChanged}
         onNotify={onNotify}
       />
-      <div className="welcome-card">
-        <div className="welcome-copy">
-          <span className="kicker">РАБОЧЕЕ ПРОСТРАНСТВО</span>
-          <h2>{workspaceInfo[workspace].label}</h2>
-          <p>{workspaceInfo[workspace].description}. Все данные, чертежи, ведомости и журналы работают автономно на устройстве.</p>
-          <button className="text-button" onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: 'field' }))}>
-            Открыть полевые расчёты <ChevronRight size={15} />
-          </button>
-        </div>
-        <div className="welcome-art"><WIcon size={74} strokeWidth={1.15} /><span className="art-ring ring-one" /><span className="art-ring ring-two" /></div>
-      </div>
       <div className="metric-grid">
         <Metric icon={Building2} label="Проекты" value={String(projectCount)} hint={projectCount === 0 ? 'Создайте первый объект' : 'Сохранены локально'} />
         <Metric icon={Calculator} label="Расчёты" value={String(calculationCount)} hint="Снимки и задачи с SHA-256" />
@@ -263,7 +243,7 @@ function OverviewDashboard({
             <QuickAction icon={HardHat} title="Полевые расчёты" detail="Арматура, бетон, грунт, СП 63/16/22" onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: 'field' }))} />
             <QuickAction icon={Camera} title="Документы ПТО и фото" detail="ВОР, КС-6а, геодезия, прогрев, АОСР" onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: 'documents' }))} />
             <QuickAction icon={Ruler} title="Геометрия PRO" detail="2D/DXF, слои, сечения Ix/Wx, 3D-объёмы" onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: 'geometry' }))} />
-            <QuickAction icon={Activity} title={workspace === 'constructor' ? 'Нагрузки и МКЭ' : 'Проекты и объекты'} detail={workspace === 'constructor' ? '2D рама, фермы, балка и сортамент' : 'Иерархия объекта и шаблон'} onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: workspace === 'constructor' ? 'loads' : 'projects' }))} />
+            <QuickAction icon={Activity} title="Нагрузки и МКЭ" detail="2D рама, фермы, балка и сортамент" onClick={() => window.dispatchEvent(new CustomEvent('eo:navigate', { detail: 'loads' }))} />
           </div>
         </section>
         <section className="surface-card status-card">
@@ -455,7 +435,6 @@ function SettingToggle({ title, description, value, onChange }: { title: string;
 }
 
 export function App() {
-  const [workspace, setWorkspace] = useState<Workspace>('constructor');
   const { route, go, back } = useHashRoute('overview');
   const page: Page = (route.page in pageMeta ? route.page : 'overview') as Page;
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -625,10 +604,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const visibleNav = useMemo(
-    () => navItems.filter(item => isNavigationItemVisible(workspace, item)),
-    [workspace],
-  );
+  const visibleNav = navItems;
   const navGroups = [...new Set(visibleNav.map(item => item.group))];
   const notify = (message: string) => {
     if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
@@ -755,7 +731,6 @@ export function App() {
   };
 
   const current = pageMeta[page];
-  const WorkspaceIcon = workspaceInfo[workspace].icon;
   const storageUsageText = storageEstimate?.usage !== undefined ? formatBytesMb(storageEstimate.usage) : 'Локально';
   const overdueAlertCount = alerts.filter(a => a.overdue).length;
   const criticalAlertCount = alerts.filter(a => a.severity === 'critical').length;
@@ -769,15 +744,6 @@ export function App() {
           <div className="brand-mark"><HardHat size={21} /></div>
           <div><b>Инженерный офис <em>PRO</em></b><small>Инженерная платформа</small></div>
           <button className="icon-button close-sidebar" aria-label="Закрыть меню" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
-        </div>
-        <div className="workspace-switch">
-          <span className="workspace-icon"><WorkspaceIcon size={18} /></span>
-          <div><small>РАБОЧЕЕ ПРОСТРАНСТВО</small><b>{workspaceInfo[workspace].label}</b></div>
-          <button className="icon-button" aria-label="Сменить рабочее пространство" onClick={() => { setWorkspace(workspace === 'constructor' ? 'pto' : 'constructor'); go('overview'); }}><ChevronDown size={17} /></button>
-        </div>
-        <div className="workspace-options">
-          <button className={workspace === 'constructor' ? 'chosen' : ''} onClick={() => { setWorkspace('constructor'); go('overview'); }}><DraftingCompass size={16} /> Конструктор {workspace === 'constructor' && <Check size={14} />}</button>
-          <button className={workspace === 'pto' ? 'chosen' : ''} onClick={() => { setWorkspace('pto'); go('overview'); }}><ClipboardList size={16} /> ПТО {workspace === 'pto' && <Check size={14} />}</button>
         </div>
         <div className="nav-tools">
           <button onClick={() => setSearchOpen(true)}><Search size={16} /> Быстрый поиск <kbd>⌘ K</kbd></button>
@@ -800,7 +766,6 @@ export function App() {
         </nav>
         <div className="sidebar-bottom">
           <div className="connection-card"><span className="connection-icon"><WifiOff size={16} /></span><div><b>Локальный режим</b><small>Работа без обязательной сети</small></div><span className="green-dot" /></div>
-          <button className={`nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')}><Settings size={17} /><span>Настройки</span></button>
           <button className="nav-item" onClick={() => { setHelpOpen(true); setSidebarOpen(false); }}><HelpCircle size={17} /><span>Справка</span></button>
           <div className="sidebar-version">ENGINEERING OFFICE PRO <span>{PLATFORM_VERSION}</span></div>
         </div>
@@ -811,7 +776,7 @@ export function App() {
           <div className="header-left">
             <button className="icon-button menu-button" aria-label="Открыть меню" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
             <div className="mobile-brand"><HardHat size={18} /> <b>Инженер PRO</b></div>
-            <div className="desktop-crumb"><span>{workspaceInfo[workspace].label}</span><ChevronRight size={14} /><b>{current.title}</b></div>
+            <div className="desktop-crumb"><span>Рабочее пространство</span><ChevronRight size={14} /><b>{current.title}</b></div>
           </div>
           <div className="header-actions">
             {projectRegistry.projects.length > 0 && (
@@ -872,7 +837,7 @@ export function App() {
                page === 'storage' ? <StorageWorkspace registry={projectRegistry} activeProjectId={activeProjectId} storageEstimate={storageEstimate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} /> :
                page === 'self-check' ? <SelfCheckWorkspace onNotify={notify} onDataChanged={() => void refreshCounts(activeProjectId)} /> :
                page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} onOpenStorage={() => navigate('storage')} /> :
-               <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} dayOneStats={dayOneStats} />}
+               <OverviewDashboard registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} dayOneStats={dayOneStats} />}
             </Suspense>
             </ErrorBoundary>
           )}
@@ -880,15 +845,19 @@ export function App() {
         </main>
         <nav className="mobile-bottom-nav">
           {([
-            { id: 'overview', label: 'Обзор', icon: Home },
-            { id: 'field', label: 'Калькулятор', icon: HardHat },
-            { id: 'geometry', label: 'Геометрия', icon: Ruler },
-            { id: 'documents', label: 'ПТО / Фото', icon: FileText },
+            { id: 'overview', label: 'Объект', icon: Home },
+            { id: 'documents', label: 'Документы', icon: FileText },
+            { id: 'field', label: 'Поле', icon: HardHat },
           ] as const).map(item => {
             const Icon = item.icon;
             return <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.label}</span></button>;
           })}
-          <button className={sidebarOpen ? 'active' : ''} onClick={() => setSidebarOpen(v => !v)}><Menu size={19} /><span>Меню</span></button>
+          <button
+            className={sidebarOpen || !['overview', 'documents', 'field'].includes(page) ? 'active' : ''}
+            onClick={() => setSidebarOpen(v => !v)}
+          >
+            <Menu size={19} /><span>Ещё</span>
+          </button>
         </nav>
       </div>
 

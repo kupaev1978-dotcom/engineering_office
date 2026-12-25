@@ -1068,3 +1068,12 @@ button.shift-report-item:hover { border-color: #38bdf8; }
 [data-theme="site-light"] .starter-kit-actions { border-top-color: #cbd5e1; }
 [data-theme="site-light"] .starter-kit-created { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
 [data-theme="site-light"] .starter-kit-created b { color: #047857; }
+
+/* Навигация: боковое меню прокручивается, подэкраны переносятся, нижние вкладки — 4 равные кнопки */
+.sidebar { overflow-y: auto; }
+.field-tab-bar { flex-wrap: wrap; overflow-x: visible; }
+@media (max-width: 720px) {
+  .sidebar { overflow-y: auto; }
+  .mobile-bottom-nav { display: flex; }
+  .mobile-bottom-nav button { flex: 1 1 0; min-width: 0; }
+}
