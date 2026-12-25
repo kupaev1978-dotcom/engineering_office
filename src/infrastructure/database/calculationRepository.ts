@@ -22,6 +22,7 @@ export const calculationRepository = {
     if (revisions.length > 0) await database.calculationRevisions.bulkPut(revisions);
   },
   revisions: (taskId: string) => database.calculationRevisions.where('taskId').equals(taskId).sortBy('revision'),
+  allRevisions: () => database.calculationRevisions.toArray(),
   async remove(id: string) {
     await database.transaction('rw', database.calculations, database.calculationRevisions, async () => {
       await database.calculationRevisions.where('taskId').equals(id).delete();

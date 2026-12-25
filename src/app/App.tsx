@@ -9,6 +9,7 @@ import { buildIdCompletenessReport } from '../core/pto/idPackage';
 import { getActSignatureSummary } from '../core/pto/acts';
 import { buildDayOneProgress, isIdKitAssembled, type DayOneFacts } from '../core/onboarding/dayOne';
 import { DayOneStartCard } from './shared/DayOneStartCard';
+import { readBrowserStorageEstimate } from '../infrastructure/storage/storageService';
 import { projectRepository } from '../infrastructure/database/projectRepository';
 import { calculationRepository } from '../infrastructure/database/calculationRepository';
 import { geometryRepository } from '../infrastructure/database/geometryRepository';
@@ -31,7 +32,7 @@ import { HelpGuideModal } from './HelpGuideModal';
 import {
   Activity, Bell, BookOpen, Boxes, Building2, Calculator, Camera, Check,
   ChevronDown, ChevronRight, ClipboardList, Database, DraftingCompass,
-  FileText, HardHat, HelpCircle, Home, Menu, Moon, Plus, Ruler, Search,
+  FileText, HardDrive, HardHat, HelpCircle, Home, Menu, Moon, Plus, Ruler, Search,
   Settings, ShieldCheck, SlidersHorizontal, Sun, WifiOff, X
 } from 'lucide-react';
 
@@ -43,10 +44,11 @@ const MaterialsWorkspace = lazy(() => import('./geometry/MaterialsWorkspace').th
 const LoadsWorkspace = lazy(() => import('./loads/LoadsWorkspace').then(m => ({ default: m.LoadsWorkspace })));
 const FieldCalculatorsWorkspace = lazy(() => import('./field/FieldCalculatorsWorkspace').then(m => ({ default: m.FieldCalculatorsWorkspace })));
 const DocumentsWorkspace = lazy(() => import('./documents/DocumentsWorkspace').then(m => ({ default: m.DocumentsWorkspace })));
+const StorageWorkspace = lazy(() => import('./storage/StorageWorkspace').then(m => ({ default: m.StorageWorkspace })));
 
 type Workspace = 'constructor' | 'pto';
 type ThemeMode = 'dark' | 'site-light';
-type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculations' | 'documents' | 'materials' | 'norms' | 'units' | 'settings';
+type Page = 'overview' | 'projects' | 'geometry' | 'field' | 'loads' | 'calculations' | 'documents' | 'materials' | 'norms' | 'units' | 'storage' | 'settings';
 
 const THEME_STORAGE_KEY = 'eo-theme-mode';
 const ACTIVE_PROJECT_KEY = 'eo-active-project-id';
@@ -62,6 +64,7 @@ const pageMeta: Record<Page, { title: string; subtitle: string }> = {
   materials: { title: 'Материалы', subtitle: 'Локальный каталог материалов, плотностей и стоимостных ориентиров.' },
   norms: { title: 'Нормативная база', subtitle: 'Реестр СП, ГОСТ, статусы проверки и проектные нормативные профили.' },
   units: { title: 'Единицы измерения', subtitle: 'Преобразование инженерных величин и контроль размерностей.' },
+  storage: { title: 'Хранилище', subtitle: 'Объём фото, сканов, шаблонов и расчётов по объектам, свободное место браузера и разгрузка локальной базы.' },
   settings: { title: 'Настройки', subtitle: 'Параметры интерфейса, тема площадки, обмен проектами и резервные копии.' },
 };
 
@@ -76,6 +79,7 @@ const navItems: { id: Page; label: string; icon: typeof Home; group: string; wor
   { id: 'materials', label: 'Материалы', icon: Boxes, group: 'Справочники' },
   { id: 'norms', label: 'Нормативная база', icon: BookOpen, group: 'Справочники' },
   { id: 'units', label: 'Единицы измерения', icon: Ruler, group: 'Справочники' },
+  { id: 'storage', label: 'Хранилище', icon: HardDrive, group: 'Справочники' },
 ];
 
 const workspaceInfo: Record<Workspace, { label: string; short: string; icon: typeof DraftingCompass; description: string }> = {
@@ -263,6 +267,7 @@ function SettingsPanel({
   onRestore,
   onMerged,
   onNotify,
+  onOpenStorage,
 }: {
   registry: ProjectRegistry;
   activeProjectId: string;
@@ -272,6 +277,7 @@ function SettingsPanel({
   onRestore: (data: Awaited<ReturnType<typeof readBackup>>) => Promise<void>;
   onMerged: () => Promise<void>;
   onNotify: (message: string) => void;
+  onOpenStorage: () => void;
 }) {
   const [compact, setCompact] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -353,6 +359,7 @@ function SettingsPanel({
         <div className="setting-row"><div><b>Режим приложения</b><span>Offline-first · PWA</span></div><span className="setting-value">Включён</span></div>
         <div className="setting-row"><div><b>Хранилище IndexedDB</b><span>{storageEstimate ? `${formatBytesMb(storageEstimate.usage)} из ${formatBytesMb(storageEstimate.quota)}${usagePct ? ` (${usagePct}%)` : ''}` : 'Локальная база в браузере'}</span></div><span className="setting-value">Активно</span></div>
         <div className="setting-row"><div><b>Сохранённые данные</b><span>{countLabel(registry.projects.length, 'проект', 'проекта', 'проектов')} · {countLabel(registry.objects.length, 'объект', 'объекта', 'объектов')} · {countLabel(registry.buildings.length, 'здание', 'здания', 'зданий')} · {countLabel(registry.levels.length, 'уровень', 'уровня', 'уровней')} · {countLabel(registry.elements.length, 'элемент', 'элемента', 'элементов')}</span></div><span className="setting-value">Локально</span></div>
+        <div className="setting-row"><div><b>Разгрузка базы</b><span>Объём вложений по объектам, сжатие фото, удаление вложений и выгрузка архивом.</span></div><button type="button" className="secondary-button compact-button" onClick={onOpenStorage}><HardDrive size={14} /> Открыть хранилище</button></div>
       </section>
       <section className="surface-card settings-section">
         <div className="card-title"><div><span className="kicker">ОБМЕН ПРОЕКТАМИ (ОБЪЕКТ — ОФИС)</span><h3>Выборочный экспорт и умное слияние</h3></div><Building2 size={18} /></div>
@@ -503,10 +510,8 @@ export function App() {
       // Сводка по базе — вспомогательная: её сбой не должен ломать экран и давать необработанный отказ.
       console.error('Не удалось обновить сводку по локальной базе', error);
     }
-    if (navigator.storage?.estimate) {
-      const est = await navigator.storage.estimate().catch(() => null);
-      if (est) setStorageEstimate({ usage: est.usage, quota: est.quota });
-    }
+    const est = await readBrowserStorageEstimate();
+    if (est) setStorageEstimate(est);
   };
 
   useEffect(() => {
@@ -808,7 +813,8 @@ export function App() {
                page === 'materials' ? <MaterialsWorkspace onNotify={notify} /> :
                page === 'calculations' ? <CalculationsWorkspace projects={projectRegistry.projects} activeProjectId={activeProjectId} onNotify={notify} onTasksChanged={() => void refreshCounts()} /> :
                page === 'norms' ? <NormsWorkspace onNotify={notify} /> :
-               page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} /> :
+               page === 'storage' ? <StorageWorkspace registry={projectRegistry} activeProjectId={activeProjectId} storageEstimate={storageEstimate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} /> :
+               page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} onOpenStorage={() => navigate('storage')} /> :
                <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} dayOneStats={dayOneStats} />}
             </Suspense>
             </ErrorBoundary>

@@ -1,5 +1,6 @@
 import { database } from './database';
 import { assertProjectAreaWritable } from '../access/writeGuard';
+import { attachmentStoredBytes } from '../../core/storage/storageAudit';
 import type { DocumentArea } from '../../core/pto/teamAccess';
 import type { DrawingOverlayMarkup, FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
 import type { ConcretePourLog } from '../../core/pto/concreteMaturity';
@@ -173,6 +174,24 @@ export const ptoRepository = {
     return database.fieldAttachments.delete(id);
   },
 
+  /** Удаляет все вложения объекта вместе с пинами планов; записи проекта остаются. */
+  deleteProjectAttachments: async (projectId: string): Promise<{ deletedCount: number; freedBytes: number }> => {
+    const attachments = await database.fieldAttachments.where('projectId').equals(projectId).toArray();
+    if (attachments.length === 0) return { deletedCount: 0, freedBytes: 0 };
+    const attachmentIds = new Set(attachments.map(attachment => attachment.id));
+    const markups = await database.drawingMarkups.where('projectId').equals(projectId).toArray();
+    const orphanMarkupIds = markups.filter(markup => attachmentIds.has(markup.attachmentId)).map(markup => markup.id);
+    const areas = new Set<DocumentArea>(attachments.map(attachmentArea));
+    if (orphanMarkupIds.length > 0) areas.add('journals');
+    for (const area of areas) guardWrite(projectId, area);
+    const freedBytes = attachments.reduce((sum, attachment) => sum + Math.round(attachmentStoredBytes(attachment)), 0);
+    await database.transaction('rw', database.fieldAttachments, database.drawingMarkups, async () => {
+      if (orphanMarkupIds.length > 0) await database.drawingMarkups.bulkDelete(orphanMarkupIds);
+      await database.fieldAttachments.where('projectId').equals(projectId).delete();
+    });
+    return { deletedCount: attachments.length, freedBytes };
+  },
+
   listPourLogs: (projectId?: string) =>
     projectId
       ? database.concretePourLogs.where('projectId').equals(projectId).toArray()
@@ -213,6 +232,8 @@ export const ptoRepository = {
   },
 
   getParticipantsTemplate: (projectId: string) => database.projectParticipants.get(projectId),
+
+  listParticipantsTemplates: () => database.projectParticipants.toArray(),
 
   saveParticipantsTemplate: async (template: ProjectParticipantsTemplate) => {
     guardWrite(template.projectId, 'acts');
