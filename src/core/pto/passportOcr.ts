@@ -35,7 +35,7 @@ export interface PassportExtract {
 }
 
 const MATERIAL_PATTERNS: readonly RegExp[] = [
-  /(?:бетонн(?:ая|ой)\s+смес[ьи]|БСГ|бетон\b)[^\n]{0,80}/i,
+  /(?:бетонн(?:ая|ой)\s+смес[ьи]|БСГ|бетон(?![А-Яа-яЁёA-Za-z]))[^\n]{0,80}/i,
   /(?:арматур[аы]|арматурн(?:ый|ая)\s+прокат)[^\n]{0,80}/i,
   /(?:цемент)[^\n]{0,60}/i,
   /(?:кирпич|газобетон|пеноблок|блок)[^\n]{0,60}/i,
@@ -115,13 +115,11 @@ function findMaterialName(lines: readonly string[]): string {
 }
 
 function findStandard(text: string): string {
-  const re = /\b(ГОСТ|ТУ|СТБ|EN)\s*(?:№\s*)?(\d[\dA-Za-zА-Яа-я]*(?:[.\-–]\d{1,8})*)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text))) {
-    const value = `${match[1].toUpperCase()} ${match[2].replace(/\s+/g, '')}`;
-    return value;
-  }
-  return '';
+  // \b в JS не работает с кириллицей (она не входит в \w), поэтому граница проверяется явно.
+  const re = /(?:^|[^А-Яа-яЁёA-Za-z])(ГОСТ|ТУ|СТБ|EN)\s*(?:№\s*)?(\d[\dA-Za-zА-Яа-яЁё]*(?:[.\-–]\d{1,8})*)/gim;
+  const match = re.exec(text);
+  if (!match) return '';
+  return `${match[1].toUpperCase()} ${match[2].replace(/\s+/g, '')}`;
 }
 
 function findBatchNumber(lines: readonly string[]): string {
@@ -232,7 +230,7 @@ export function parsePassportText(rawText: string): PassportExtract {
   const documentNumber = findDocumentNumber(lines);
   let manufacturer = findLabeledStart(lines, ['изготовитель', 'производитель', 'завод-изготовитель']);
   if (!manufacturer) {
-    const orgLine = lines.find(line => /^(?:ООО|АО|ПАО|ЗАО|ОАО|ИП)\b/i.test(line));
+    const orgLine = lines.find(line => /^(?:ООО|АО|ПАО|ЗАО|ОАО|ИП)(?![А-Яа-яЁёA-Za-z])/i.test(line));
     if (orgLine) manufacturer = orgLine.slice(0, 120);
   }
   const supplierLabeled = findLabeledStart(lines, ['поставщик']);
