@@ -250,3 +250,291 @@ export function calculateVentilationAirExchange(args: {
     warnings,
   };
 }
+
+
+
+// =========================================================================
+// ЕСТЕСТВЕННАЯ ТЯГА И АЭРОДИНАМИЧЕСКАЯ УВЯЗКА ВЕТВЕЙ (СП 60.13330)
+// =========================================================================
+
+export interface NaturalDraftResult {
+  heightM: number;
+  indoorTempC: number;
+  outdoorTempC: number;
+  densityIndoorKgM3: number;
+  densityOutdoorKgM3: number;
+  /** Гравитационное (тепловое) давление Δp = g·h·(ρ_н − ρ_в), Па. */
+  availablePressurePa: number;
+  dischargeCoeff: number;
+  openingAreaM2: number;
+  flowM3PerHour: number;
+  requiredFlowM3PerHour: number | null;
+  /** Сопротивление тракта (суммарные потери давления), Па. */
+  pressureLossPa: number;
+  pressurePasses: boolean;
+  flowPasses: boolean;
+  passes: boolean;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/**
+ * Расчёт естественной вентиляции (тяги): гравитационное давление Δp = g·h·(ρ_н − ρ_в),
+ * плотности воздуха ρ = 353/(273 + t), расход через проём L = 3600·μ·F·√(2Δp/ρ_в),
+ * сравнение с требуемым расходом и потерями давления тракта — СП 60.13330.
+ */
+export function calculateNaturalDraft(args: {
+  /** Высота между центрами приточного и вытяжного проёмов (или шахта), м. */
+  heightM: number;
+  indoorTempC: number;
+  outdoorTempC: number;
+  /** Площадь вытяжного проёма / решётки, м² (по умолчанию 0,5). */
+  openingAreaM2?: number;
+  /** Коэффициент расхода μ (0,5…0,8; по умолчанию 0,65). */
+  dischargeCoeff?: number;
+  /** Требуемый расход воздуха, м³/ч (если задан — проверяется). */
+  requiredFlowM3PerHour?: number;
+  /** Сопротивление тракта (суммарные потери давления), Па (по умолчанию 0). */
+  pressureLossPa?: number;
+}): NaturalDraftResult {
+  positive(args.heightM, 'Высота h, м');
+  finite(args.indoorTempC, 'Температура внутреннего воздуха t_в, °C');
+  finite(args.outdoorTempC, 'Температура наружного воздуха t_н, °C');
+  const openingAreaM2 = args.openingAreaM2 ?? 0.5;
+  positive(openingAreaM2, 'Площадь проёма F, м²');
+  const dischargeCoeff = args.dischargeCoeff ?? 0.65;
+  positive(dischargeCoeff, 'Коэффициент расхода μ');
+  if (dischargeCoeff > 1) throw new RangeError('Коэффициент расхода μ должен быть не более 1.');
+  const pressureLossPa = args.pressureLossPa ?? 0;
+  nonNeg(pressureLossPa, 'Потери давления тракта, Па');
+  let requiredFlow: number | null = null;
+  if (args.requiredFlowM3PerHour !== undefined) {
+    positive(args.requiredFlowM3PerHour, 'Требуемый расход воздуха, м³/ч');
+    requiredFlow = args.requiredFlowM3PerHour;
+  }
+  if (args.indoorTempC <= args.outdoorTempC + 0.5) {
+    throw new RangeError('Температура внутреннего воздуха должна быть выше наружной (для гравитационной тяги).');
+  }
+
+  const densityIndoorKgM3 = 353 / (273 + args.indoorTempC);
+  const densityOutdoorKgM3 = 353 / (273 + args.outdoorTempC);
+  const availablePressurePa = 9.80665 * args.heightM * (densityOutdoorKgM3 - densityIndoorKgM3);
+  const effPressurePa = Math.max(0, availablePressurePa - pressureLossPa);
+  const flowM3PerHour = effPressurePa > 0
+    ? 3600 * dischargeCoeff * openingAreaM2 * Math.sqrt((2 * effPressurePa) / densityIndoorKgM3)
+    : 0;
+  const pressurePasses = availablePressurePa > 0 && availablePressurePa >= pressureLossPa - 1e-9;
+  const flowPasses = requiredFlow === null ? pressurePasses : flowM3PerHour >= requiredFlow - 1e-9;
+  const passes = pressurePasses && flowPasses;
+
+  const warnings: string[] = [
+    'Расчёт оценочный по СП 60.13330: тяга определена по перепаду плотностей наружного и внутреннего воздуха для одного проёма; аэродинамическое сопротивление тракта, дефлектор, ветровое давление и тепловой баланс помещения уточните по проекту вентиляции.',
+  ];
+  if (!pressurePasses) {
+    warnings.push(`Гравитационное давление Δp = ${availablePressurePa.toFixed(2)} Па недостаточно для преодоления сопротивления тракта ${pressureLossPa.toFixed(2)} Па — увеличьте высоту шахты/перепад температур или поставьте механическую вытяжку.`);
+  }
+  if (requiredFlow !== null && !flowPasses) {
+    warnings.push(`Расход через проём ${flowM3PerHour.toFixed(0)} м³/ч меньше требуемого ${requiredFlow.toFixed(0)} м³/ч — увеличьте сечение проёма (требуется F ≥ ${((requiredFlow / 3600) / Math.max(1e-6, dischargeCoeff * Math.sqrt((2 * Math.max(effPressurePa, 0.01)) / densityIndoorKgM3))).toFixed(3)} м²) или тягу.`);
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Плотность воздуха и гравитационное давление',
+      formula: 'ρ = 353/(273 + t);  Δp = g·h·(ρ_н − ρ_в)',
+      substitution: `ρ_в = 353/(273+${args.indoorTempC}) = ${densityIndoorKgM3.toFixed(3)} кг/м³; ρ_н = 353/(273+${args.outdoorTempC}) = ${densityOutdoorKgM3.toFixed(3)} кг/м³; Δp = 9,81·${args.heightM}·(${densityOutdoorKgM3.toFixed(3)} − ${densityIndoorKgM3.toFixed(3)}) = ${availablePressurePa.toFixed(2)} Па`,
+      result: `Δp = ${availablePressurePa.toFixed(2)} Па`,
+      clauseRef: 'СП 60.13330 (естественная вентиляция)',
+    },
+    {
+      stepTitle: 'Расход воздуха через проём',
+      formula: 'L = 3600·μ·F·√(2·(Δp − Δp_тракта)/ρ_в)',
+      substitution: `L = 3600·${dischargeCoeff}·${openingAreaM2}·√(2·${effPressurePa.toFixed(2)}/${densityIndoorKgM3.toFixed(3)}) = ${flowM3PerHour.toFixed(1)} м³/ч`,
+      result: `${flowM3PerHour.toFixed(0)} м³/ч`,
+      clauseRef: 'СП 60.13330',
+    },
+    {
+      stepTitle: 'Проверка тяги и требуемого расхода',
+      formula: 'Δp ≥ Δp_тракта;  L ≥ L_тр',
+      substitution: `Δp = ${availablePressurePa.toFixed(2)} Па ${pressurePasses ? '≥' : '<'} Δp_тракта = ${pressureLossPa.toFixed(2)} Па; L = ${flowM3PerHour.toFixed(0)} м³/ч${requiredFlow !== null ? ` ${flowPasses ? '≥' : '<'} L_тр = ${requiredFlow.toFixed(0)} м³/ч` : ' (L_тр не задан)'}`,
+      result: passes ? 'ТЯГА ОБЕСПЕЧЕНА' : 'ТЯГИ НЕДОСТАТОЧНО',
+      clauseRef: 'СП 60.13330',
+    },
+  ];
+
+  return {
+    heightM: args.heightM,
+    indoorTempC: args.indoorTempC,
+    outdoorTempC: args.outdoorTempC,
+    densityIndoorKgM3,
+    densityOutdoorKgM3,
+    availablePressurePa,
+    dischargeCoeff,
+    openingAreaM2,
+    flowM3PerHour,
+    requiredFlowM3PerHour: requiredFlow,
+    pressureLossPa,
+    pressurePasses,
+    flowPasses,
+    passes,
+    warnings,
+    steps,
+  };
+}
+
+export interface VentilationBranchInput {
+  id: string;
+  name: string;
+  flowM3PerHour: number;
+  diameterMm: number;
+  lengthM: number;
+  localLossCoeff?: number;
+}
+
+export interface VentilationBranchBalanceItem {
+  id: string;
+  name: string;
+  flowM3PerHour: number;
+  diameterMm: number;
+  velocityMS: number;
+  pressureLossPa: number;
+  /** Требуемая потеря давления на регулирующем устройстве (диафрагме/клапане), Па. */
+  requiredRegulationPa: number;
+  /** Площадь диафрагмы для требуемого сопротивления, мм² (null — регулировка не нужна). */
+  requiredOrificeAreaMm2: number | null;
+  /** Отклонение потерь до регулировки от располагаемого перепада, %. */
+  unregulatedDeviationPct: number;
+  /** После увязки потери равны располагаемому перепаду. */
+  balancedLossPa: number;
+  regulated: boolean;
+}
+
+export interface VentilationBranchBalanceResult {
+  branches: VentilationBranchBalanceItem[];
+  totalFlowM3PerHour: number;
+  disposingBranchName: string;
+  availablePressurePa: number;
+  maxVelocityMS: number;
+  regulatedBranchesCount: number;
+  passes: boolean;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/**
+ * Аэродинамическая увязка параллельных ветвей вентиляции (СП 60.13330):
+ * потери ветви Δp_i = (λ·l/d + Σζ)·ρv²/2 (λ — Альтшуль), располагаемый перепад = максимуму потерь
+ * (диктующая ветвь), для остальных ветвей подбирается сопротивление диафрагмы Δp_рег = Δp_дикт − Δp_i.
+ */
+export function balanceVentilationBranches(args: {
+  branches: readonly VentilationBranchInput[];
+  airDensityKgM3?: number;
+  /** Допустимая скорость в ветвях, м/с (по умолчанию 6). */
+  maxVelocityMS?: number;
+}): VentilationBranchBalanceResult {
+  if (!args.branches.length) throw new RangeError('Добавьте хотя бы одну вентиляционную ветвь.');
+  const rho = args.airDensityKgM3 ?? AIR_DENSITY_KG_M3;
+  positive(rho, 'Плотность воздуха, кг/м³');
+  const maxVelocityMS = args.maxVelocityMS ?? 6;
+  positive(maxVelocityMS, 'Допустимая скорость воздуха, м/с');
+
+  const computed = args.branches.map((branch, index) => {
+    const name = branch.name.trim() || `Ветвь ${index + 1}`;
+    positive(branch.flowM3PerHour, `«${name}»: расход воздуха, м³/ч`);
+    positive(branch.diameterMm, `«${name}»: диаметр воздуховода, мм`);
+    positive(branch.lengthM, `«${name}»: длина ветви, м`);
+    const zeta = branch.localLossCoeff ?? 2;
+    nonNeg(zeta, `«${name}»: КМС ветви Σζ`);
+    const dM = branch.diameterMm / 1000;
+    const areaM2 = (Math.PI * dM * dM) / 4;
+    const velocityMS = branch.flowM3PerHour / (3600 * areaM2);
+    const reynolds = Math.max(100, (velocityMS * dM) / AIR_KINEMATIC_VISCOSITY_M2_S);
+    const lambda = 0.11 * Math.pow(DUCT_ROUGHNESS_M / dM + 68 / reynolds, 0.25);
+    const dynamicPressurePa = (rho * velocityMS * velocityMS) / 2;
+    const pressureLossPa = (lambda * (branch.lengthM / dM) + zeta) * dynamicPressurePa;
+    return {
+      id: branch.id,
+      name,
+      flowM3PerHour: branch.flowM3PerHour,
+      diameterMm: branch.diameterMm,
+      velocityMS,
+      pressureLossPa,
+    };
+  });
+
+  const disposing = computed.reduce((best, item) => (item.pressureLossPa > best.pressureLossPa ? item : best), computed[0]);
+  const availablePressurePa = disposing.pressureLossPa;
+  const branches: VentilationBranchBalanceItem[] = computed.map(item => {
+    const requiredRegulationPa = Math.max(0, availablePressurePa - item.pressureLossPa);
+    const regulated = requiredRegulationPa > 0.5;
+    const areaM2 = requiredRegulationPa > 0.5
+      ? (item.flowM3PerHour / 3600) / (0.6 * Math.sqrt((2 * requiredRegulationPa) / rho))
+      : null;
+    return {
+      id: item.id,
+      name: item.name,
+      flowM3PerHour: item.flowM3PerHour,
+      diameterMm: item.diameterMm,
+      velocityMS: item.velocityMS,
+      pressureLossPa: item.pressureLossPa,
+      requiredRegulationPa,
+      requiredOrificeAreaMm2: areaM2 !== null ? areaM2 * 1e6 : null,
+      unregulatedDeviationPct: availablePressurePa > 1e-9 ? (Math.abs(availablePressurePa - item.pressureLossPa) / availablePressurePa) * 100 : 0,
+      balancedLossPa: availablePressurePa,
+      regulated,
+    };
+  });
+
+  const totalFlowM3PerHour = computed.reduce((sum, item) => sum + item.flowM3PerHour, 0);
+  const maxVelocity = Math.max(...computed.map(item => item.velocityMS));
+  const regulatedBranchesCount = branches.filter(b => b.regulated).length;
+  const passes = maxVelocity <= maxVelocityMS + 1e-9;
+
+  const warnings: string[] = [
+    'Расчёт оценочный по СП 60.13330: потери давления по формуле Альтшуля (k_э = 0,15 мм), местные сопротивления задаются суммой Σζ на ветвь; увязка выполняется диафрагмами/дроссельными клапанами по располагаемому перепаду диктующей ветви. Уточните КМС по аксонометрии и характеристикам клапанов.',
+  ];
+  if (regulatedBranchesCount > 0) {
+    warnings.push(`Требуется регулировка (диафрагмы/балансировочные клапаны) на ${regulatedBranchesCount} ветв${regulatedBranchesCount === 1 ? 'и' : 'ях'} из ${branches.length}: потери недиктующих ветвей меньше располагаемого перепада ${availablePressurePa.toFixed(1)} Па.`);
+  }
+  if (!passes) {
+    warnings.push(`Скорость воздуха ${maxVelocity.toFixed(2)} м/с превышает допустимую ${maxVelocityMS.toFixed(1)} м/с — увеличьте сечение воздуховодов.`);
+  }
+
+  const stepBranches = branches
+    .map(b => `«${b.name}»: v=${b.velocityMS.toFixed(2)} м/с, Δp=${b.pressureLossPa.toFixed(1)} Па, Δp_рег=${b.requiredRegulationPa.toFixed(1)} Па${b.requiredOrificeAreaMm2 !== null ? ` (диафрагма ${b.requiredOrificeAreaMm2.toFixed(0)} мм²)` : ''}`)
+    .join('; ');
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Потери давления по ветвям',
+      formula: 'λ = 0,11·(k_э/d + 68/Re)^0,25;  Δp_i = (λ·l_i/d_i + Σζ_i)·ρ·v_i²/2',
+      substitution: stepBranches,
+      result: `диктующая ветвь «${disposing.name}»: Δp = ${availablePressurePa.toFixed(1)} Па`,
+      clauseRef: 'СП 60.13330 (аэродинамический расчёт)',
+    },
+    {
+      stepTitle: 'Аэродинамическая увязка ветвей',
+      formula: 'Δp_расп = max Δp_i;  Δp_рег,i = Δp_расп − Δp_i;  A_диафр = Q_i/(μ·√(2Δp_рег/ρ)), μ = 0,6',
+      substitution: `Δp_расп = ${availablePressurePa.toFixed(1)} Па; ветвей к регулировке: ${regulatedBranchesCount} из ${branches.length}; суммарный расход ${totalFlowM3PerHour.toFixed(0)} м³/ч; макс. скорость ${maxVelocity.toFixed(2)} м/с`,
+      result: regulatedBranchesCount > 0 ? `увязка диафрагмами на ${regulatedBranchesCount} ветвях` : 'ветви увязаны без диафрагм',
+      clauseRef: 'СП 60.13330',
+    },
+    {
+      stepTitle: 'Проверка скоростей и расхода',
+      formula: 'v_i ≤ v_max',
+      substitution: `v_max = ${maxVelocityMS.toFixed(1)} м/с; фактически ${maxVelocity.toFixed(2)} м/с`,
+      result: passes ? 'СКОРОСТИ В НОРМЕ' : 'СКОРОСТЬ ПРЕВЫШЕНА',
+      clauseRef: 'СП 60.13330',
+    },
+  ];
+
+  return {
+    branches,
+    totalFlowM3PerHour,
+    disposingBranchName: disposing.name,
+    availablePressurePa,
+    maxVelocityMS: maxVelocity,
+    regulatedBranchesCount,
+    passes,
+    warnings,
+    steps,
+  };
+}

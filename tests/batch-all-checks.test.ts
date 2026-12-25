@@ -136,6 +136,24 @@ const allInputs: BatchCheckInput[] = [
     },
   },
   {
+    kind: 'pile-sp24',
+    args: {
+      pileSideMm: 300, pileLengthM: 9, tipResistanceR_KPa: 3200, avgShaftFrictionF_KPa: 38,
+      gammaK: 1.4, pileCount: 4, pilesAlongX: 2, pilesAlongY: 2, pileSpacingXM: 0.9, pileSpacingYM: 0.9,
+      verticalLoadKN: 1200, momentXKNM: 80, maxRowOffsetM: 0.45, sumX2M2: 0.81,
+      soilModulusMPa: 20, poissonRatio: 0.3, concreteModulusMPa: 30000, allowableSettlementMm: 100,
+      horizontalForceKN: 25, proportionalCoefficientKNM4: 8000, horizontalAllowanceMm: 10,
+      negativeFrictionLengthM: 2, negativeFrictionKPa: 10,
+    },
+  },
+  {
+    kind: 'timber-sp64',
+    args: {
+      grade: 'grade-2', widthMm: 100, heightMm: 200, spanM: 4,
+      uniformLoadKNM: 2.5, axialCompressionKN: 30, effectiveLengthM: 2.8,
+    },
+  },
+  {
     kind: 'fire-resistance',
     args: {
       memberKind: 'rc-slab', buildingDegree: 'II', loadUtilization: 0.7,
@@ -160,7 +178,7 @@ const allInputs: BatchCheckInput[] = [
 
 describe('Batch СП checks: all check kinds', () => {
   it('covers every declared batch kind with a label and element types', () => {
-    expect(ALL_BATCH_CHECK_KINDS).toHaveLength(19);
+    expect(ALL_BATCH_CHECK_KINDS).toHaveLength(21);
     for (const kind of ALL_BATCH_CHECK_KINDS) {
       expect(BATCH_CHECK_LABELS[kind].length).toBeGreaterThan(3);
       expect(BATCH_CHECK_ELEMENT_TYPES[kind].length).toBeGreaterThan(0);
@@ -283,10 +301,10 @@ describe('Batch СП checks: all check kinds', () => {
     expect(kindsFor('e-column')).toEqual([
       'rc-adopted-rebar', 'steel-buckling', 'steel-local', 'steel-corbel',
       'steel-bolts', 'steel-friction', 'steel-weld', 'masonry', 'masonry-anchor',
-      'fire-resistance', 'mounting-loops', 'lifting-traverse',
+      'timber-sp64', 'fire-resistance', 'mounting-loops', 'lifting-traverse',
     ]);
     expect(kindsFor('e-wall')).toEqual(['rc-shear-crack', 'masonry', 'masonry-anchor', 'mounting-loops', 'lifting-traverse']);
-    expect(kindsFor('e-foundation')).toEqual(['footing-bearing', 'elastic-strip', 'elastic-slab', 'mounting-loops', 'lifting-traverse']);
+    expect(kindsFor('e-foundation')).toEqual(['footing-bearing', 'elastic-strip', 'elastic-slab', 'pile-sp24', 'mounting-loops', 'lifting-traverse']);
 
     const byKind = summarizeBatchByKind(outcomes);
     expect(byKind.reduce((sum, row) => sum + row.total, 0)).toBe(outcomes.length);

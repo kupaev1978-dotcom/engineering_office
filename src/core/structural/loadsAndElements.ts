@@ -1075,12 +1075,22 @@ export function checkStripFooting(args: {
   };
 }
 
-export type TimberGradeId = 'grade-1' | 'grade-2' | 'grade-3';
+export type TimberGradeId = 'grade-1' | 'grade-2' | 'grade-3' | 'glulam-1' | 'glulam-2';
 
-export const TIMBER_GRADE_PARAMS: Record<TimberGradeId, { label: string; ruMPa: number; rcMPa: number; eMPa: number }> = {
-  'grade-1': { label: 'Хвойные 1 сорт (СП 64)', ruMPa: 14.0, rcMPa: 14.0, eMPa: 10000 },
-  'grade-2': { label: 'Хвойные 2 сорт (СП 64)', ruMPa: 13.0, rcMPa: 13.0, eMPa: 10000 },
-  'grade-3': { label: 'Хвойные 3 сорт (СП 64)', ruMPa: 8.5, rcMPa: 10.5, eMPa: 10000 },
+export const TIMBER_GRADE_PARAMS: Record<TimberGradeId, {
+  label: string;
+  ruMPa: number;
+  rcMPa: number;
+  rskMPa: number;
+  rcm90MPa: number;
+  eMPa: number;
+  kind: 'solid' | 'glulam';
+}> = {
+  'grade-1': { label: 'Хвойные 1 сорт (СП 64)', ruMPa: 14.0, rcMPa: 14.0, rskMPa: 1.5, rcm90MPa: 3.0, eMPa: 10000, kind: 'solid' },
+  'grade-2': { label: 'Хвойные 2 сорт (СП 64)', ruMPa: 13.0, rcMPa: 13.0, rskMPa: 1.5, rcm90MPa: 3.0, eMPa: 10000, kind: 'solid' },
+  'grade-3': { label: 'Хвойные 3 сорт (СП 64)', ruMPa: 8.5, rcMPa: 10.5, rskMPa: 1.2, rcm90MPa: 2.4, eMPa: 10000, kind: 'solid' },
+  'glulam-1': { label: 'Клееный брус хвойный 1 сорт (СП 64)', ruMPa: 15.0, rcMPa: 15.0, rskMPa: 1.6, rcm90MPa: 3.0, eMPa: 12500, kind: 'glulam' },
+  'glulam-2': { label: 'Клееный брус хвойный 2 сорт (СП 64)', ruMPa: 13.0, rcMPa: 13.0, rskMPa: 1.5, rcm90MPa: 3.0, eMPa: 10500, kind: 'glulam' },
 };
 
 export function checkTimberElementSp64(args: {
@@ -1092,6 +1102,10 @@ export function checkTimberElementSp64(args: {
   axialCompressionKN: number;
   effectiveLengthM: number;
   serviceFactorM?: number;
+  /** Расстояние между раскреплениями сжатого пояса балки l_p, м (по умолчанию — пролёт). */
+  lateralBracingM?: number;
+  /** Длина площадки опирания (смятие поперёк волокон), мм (по умолчанию 150). */
+  supportLengthMm?: number;
 }) {
   pos(args.widthMm, 'Ширина бруса b');
   pos(args.heightMm, 'Высота бруса h');
@@ -1099,11 +1113,18 @@ export function checkTimberElementSp64(args: {
   nonNeg(args.uniformLoadKNM, 'Нагрузка q');
   nonNeg(args.axialCompressionKN, 'Сжимающая сила N');
   pos(args.effectiveLengthM, 'Расчётная длина l0');
+  const lateralBracingM = args.lateralBracingM ?? args.spanM;
+  pos(lateralBracingM, 'Расстояние между раскреплениями l_p, м');
+  const supportLengthMm = args.supportLengthMm ?? 150;
+  pos(supportLengthMm, 'Длина площадки опирания, мм');
 
   const mat = TIMBER_GRADE_PARAMS[args.grade];
+  if (!mat) throw new RangeError('Выберите сорт древесины или клееный элемент из списка.');
   const mFactor = args.serviceFactorM ?? 1.0;
   const ru = mat.ruMPa * mFactor;
   const rc = mat.rcMPa * mFactor;
+  const rsk = mat.rskMPa * mFactor;
+  const rcm90 = mat.rcm90MPa * mFactor;
 
   const wMm3 = (args.widthMm * args.heightMm ** 2) / 6;
   const iMm4 = (args.widthMm * args.heightMm ** 3) / 12;
@@ -1129,7 +1150,80 @@ export function checkTimberElementSp64(args: {
   const compStressMPa = args.axialCompressionKN > 0 ? (args.axialCompressionKN * 1000) / (phi * areaMm2) : 0;
   const compRatio = compStressMPa / rc;
 
-  const passes = bendingRatio <= 1 && deflectionMm <= deflectionLimitMm && compRatio <= 1;
+  // Скалывание при изгибе (СП 64.13330 п. 7.6): τ = 1,5·Q/(b·h) ≤ R_ск
+  const maxShearKN = (args.uniformLoadKNM * args.spanM) / 2;
+  const shearStressMPa = (1.5 * maxShearKN * 1000) / (args.widthMm * args.heightMm);
+  const shearRatio = shearStressMPa / rsk;
+
+  // Смятие поперёк волокон на опоре (СП 64.13330 п. 7.4): σ = Q/(b·l_оп) ≤ R_cm,90
+  const bearingStressMPa = (maxShearKN * 1000) / (args.widthMm * supportLengthMm);
+  const bearingRatio = bearingStressMPa / rcm90;
+
+  // Устойчивость плоской формы изгиба (СП 64.13330 п. 7.9): φ_м = 140·b²/(l_p·h)·K_ф (K_ф = 1)
+  const lateralPhiRaw = (140 * args.widthMm ** 2) / (lateralBracingM * 1000 * args.heightMm);
+  const lateralPhi = Math.min(1, Math.max(0.05, lateralPhiRaw));
+  const lateralStressMPa = bendingStressMPa / lateralPhi;
+  const lateralRatio = lateralStressMPa / ru;
+
+  const passes = bendingRatio <= 1 && deflectionMm <= deflectionLimitMm && compRatio <= 1
+    && shearRatio <= 1 && bearingRatio <= 1 && lateralRatio <= 1;
+
+  const warnings: string[] = [
+    'Расчёт оценочный по СП 64.13330.2017: прочность на изгиб и скалывание, смятие поперёк волокон на опоре, устойчивость плоской формы изгиба (φ_м = 140·b²/(l_p·h)) и сжатой стойки. Условия эксплуатации, пороки древесины, клеевые швы клееных элементов и огнестойкость уточняйте по СП 64 и рабочей документации.',
+  ];
+  if (mat.kind === 'glulam') {
+    warnings.push('Клееный элемент: приняты расчётные сопротивления и модуль упругости клееного бруса; проверьте клеевые швы на скалывание, защиту от увлажнения и соответствие СП 64 для КДК.');
+  }
+  if (shearRatio > 1 + 1e-9) {
+    warnings.push(`Скалывание по нейтральной оси не обеспечено: τ = ${shearStressMPa.toFixed(2)} МПа > R_ск = ${rsk.toFixed(2)} МПа — увеличьте сечение или уменьшите нагрузку.`);
+  }
+  if (bearingRatio > 1 + 1e-9) {
+    warnings.push(`Смятие поперёк волокон на опоре не обеспечено: σ = ${bearingStressMPa.toFixed(2)} МПа > R_cm,90 = ${rcm90.toFixed(2)} МПа — увеличьте площадку опирания или ширину балки.`);
+  }
+  if (lateralRatio > 1 + 1e-9) {
+    warnings.push(`Устойчивость плоской формы изгиба не обеспечена: φ_м = ${lateralPhi.toFixed(3)} при l_p = ${lateralBracingM} м; σ = ${lateralStressMPa.toFixed(1)} МПа > Ru = ${ru.toFixed(1)} МПа — раскрепите сжатый пояс или увеличьте b/h.`);
+  }
+  if (mat.kind === 'solid' && lateralPhiRaw < 1) {
+    warnings.push(`Сжатый пояс не раскреплён на участке l_p = ${lateralBracingM} м: коэффициент φ_м = ${lateralPhi.toFixed(3)} снижает несущую способность по изгибу.`);
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Изгиб и прогиб деревянной балки',
+      formula: 'σ = M / W ≤ Ru;  f = 5·q_n·L⁴ / (384·E·I)',
+      substitution: `σ = ${bendingStressMPa.toFixed(1)}/${ru.toFixed(1)} МПа; f = ${deflectionMm.toFixed(1)}/${deflectionLimitMm.toFixed(1)} мм`,
+      result: `σ=${bendingStressMPa.toFixed(1)}/${ru.toFixed(1)} МПа, f=${deflectionMm.toFixed(1)}/${deflectionLimitMm.toFixed(1)} мм`,
+      clauseRef: 'СП 64.13330 п. 7.1, 7.11',
+    },
+    {
+      stepTitle: 'Скалывание при изгибе по нейтральной оси',
+      formula: 'Q = q·L/2;  τ = 1,5·Q/(b·h) ≤ R_ск',
+      substitution: `Q = ${maxShearKN.toFixed(2)} кН; τ = 1,5·${(maxShearKN * 1000).toFixed(0)}/(${args.widthMm}·${args.heightMm}) = ${shearStressMPa.toFixed(3)} МПа ${shearRatio <= 1 ? '≤' : '>'} R_ск = ${rsk.toFixed(2)} МПа`,
+      result: `${shearStressMPa.toFixed(3)} МПа (${(shearRatio * 100).toFixed(0)} %)`,
+      clauseRef: 'СП 64.13330 п. 7.6',
+    },
+    {
+      stepTitle: 'Смятие поперёк волокон на опоре',
+      formula: 'σ_cm,90 = Q/(b·l_оп) ≤ R_cm,90',
+      substitution: `σ = ${(maxShearKN * 1000).toFixed(0)}/(${args.widthMm}·${supportLengthMm}) = ${bearingStressMPa.toFixed(3)} МПа ${bearingRatio <= 1 ? '≤' : '>'} R_cm,90 = ${rcm90.toFixed(2)} МПа`,
+      result: `${bearingStressMPa.toFixed(3)} МПа (${(bearingRatio * 100).toFixed(0)} %)`,
+      clauseRef: 'СП 64.13330 п. 7.4',
+    },
+    {
+      stepTitle: 'Устойчивость плоской формы изгиба',
+      formula: 'φ_м = 140·b²/(l_p·h)·K_ф ≤ 1;  σ = M/(φ_м·W) ≤ Ru',
+      substitution: `l_p = ${lateralBracingM} м; φ_м = 140·${args.widthMm}²/(${(lateralBracingM * 1000).toFixed(0)}·${args.heightMm}) = ${lateralPhiRaw.toFixed(3)} → φ_м = ${lateralPhi.toFixed(3)}; σ = ${lateralStressMPa.toFixed(1)} МПа ${lateralRatio <= 1 ? '≤' : '>'} ${ru.toFixed(1)} МПа`,
+      result: `φ_м = ${lateralPhi.toFixed(3)} · ${(lateralRatio * 100).toFixed(0)} %`,
+      clauseRef: 'СП 64.13330 п. 7.9',
+    },
+    {
+      stepTitle: 'Устойчивость сжатой стойки (при N > 0)',
+      formula: 'λ = l0 / (0.289·b);  σ_c = N / (φ·A) ≤ Rc',
+      substitution: `λ = ${lambda.toFixed(1)}; φ = ${phi.toFixed(3)}; σ_c = ${compStressMPa.toFixed(1)}/${rc.toFixed(1)} МПа`,
+      result: `λ=${lambda.toFixed(1)}, φ=${phi.toFixed(3)}, исп. ${(compRatio * 100).toFixed(1)}%`,
+      clauseRef: 'СП 64.13330 п. 7.8',
+    },
+  ] satisfies CalculationStep[];
 
   return {
     bendingStressMPa,
@@ -1139,21 +1233,17 @@ export function checkTimberElementSp64(args: {
     lambda,
     phi,
     compRatio,
+    shearStressMPa,
+    shearRatio,
+    bearingStressMPa,
+    bearingRatio,
+    lateralPhi,
+    lateralStressMPa,
+    lateralRatio,
+    materialKind: mat.kind,
     passes,
-    steps: [
-      {
-        stepTitle: 'Изгиб и прогиб деревянной балки',
-        formula: 'σ = M / W ≤ Ru;  f = 5·q_n·L⁴ / (384·E·I)',
-        result: `σ=${bendingStressMPa.toFixed(1)}/${ru.toFixed(1)} МПа, f=${deflectionMm.toFixed(1)}/${deflectionLimitMm.toFixed(1)} мм`,
-        clauseRef: 'СП 64.13330 п. 7.1, 7.11',
-      },
-      {
-        stepTitle: 'Устойчивость сжатой стойки (при N > 0)',
-        formula: 'λ = l0 / (0.289·b);  σ_c = N / (φ·A) ≤ Rc',
-        result: `λ=${lambda.toFixed(1)}, φ=${phi.toFixed(3)}, исп. ${(compRatio * 100).toFixed(1)}%`,
-        clauseRef: 'СП 64.13330 п. 7.8',
-      },
-    ] satisfies CalculationStep[],
+    warnings,
+    steps,
   };
 }
 

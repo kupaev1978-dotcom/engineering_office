@@ -250,7 +250,7 @@ export function classifyPassportCheck(task: Pick<CalculationTask, 'moduleId' | '
   if (/buckl|устойчив|внецентр|eccentr|lateral|p-delta|steel-local|local|местн|steel-web|web-panel|отсек/.test(source)) return 'stability';
   if (/masonry|кладк|простенок|перемычк/.test(source)) return 'masonry';
   if (/seismic|сейсм/.test(source)) return 'seismic';
-  if (/footing|подошв|strip|fundament|фундамент|settle|осадк|pile|свай|soil|грунт|retain|подпорн|elastic|упруг/.test(source)) return 'foundation';
+  if (/footing|подошв|strip|fundament|фундамент|settle|осадк|pile|свай|сваи|сваю|soil|грунт|retain|подпорн|elastic|упруг/.test(source)) return 'foundation';
   if (/strength|прочност|rc-|rc\b|slab|плит|column|колонн|shear|срез|punch|продавл|bend|изгиб|deflect|прогиб|cfrp|углеволок|timber|дерев|nm-/.test(source)) return 'strength';
   return 'other';
 }

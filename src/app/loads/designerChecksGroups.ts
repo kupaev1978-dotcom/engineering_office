@@ -1,5 +1,5 @@
 /**
- * Группы «Проверок конструктора»: разнесение 26 модулей по подэкранам,
+ * Группы «Проверок конструктора»: разнесение 27 модулей по подэкранам,
  * чтобы вместо общей ленты вкладок открывать только нужную группу.
  */
 export type DesignerModule =
@@ -12,6 +12,7 @@ export type DesignerModule =
   | 'anchors-base'
   | 'steel-joints'
   | 'geotech'
+  | 'piles-sp24'
   | 'retaining-dxf'
   | 'timber-sp64'
   | 'advanced-mech'
@@ -49,6 +50,7 @@ export const DESIGNER_MODULE_LABELS: Record<DesignerModule, string> = {
   'anchors-base': 'Анкеры: бетон и кладка',
   'steel-joints': 'СП 16 · Узлы КМ',
   geotech: 'СП 22/24 · Грунты/Сваи',
+  'piles-sp24': 'СП 24 · Сваи: осадка и горизонт',
   'retaining-dxf': 'Подпорная L/T-стена + DXF',
   'timber-sp64': 'СП 64 · Дерево',
   'advanced-mech': 'Нелинейность / Динамика',
@@ -90,8 +92,8 @@ export const DESIGNER_CHECKS_GROUPS: readonly DesignerChecksGroup[] = [
   {
     id: 'foundations',
     title: 'Основания и фундаменты · СП 22/24',
-    detail: 'Грунты и сваи, подошва фундамента, упругое основание, подпорная стена с DXF',
-    modules: ['geotech', 'footing-bearing', 'elastic-foundation', 'retaining-dxf'],
+    detail: 'Грунты и сваи, сваи СП 24 (осадка, горизонт, трение), подошва фундамента, упругое основание, подпорная стена с DXF',
+    modules: ['geotech', 'piles-sp24', 'footing-bearing', 'elastic-foundation', 'retaining-dxf'],
   },
   {
     id: 'masonry',

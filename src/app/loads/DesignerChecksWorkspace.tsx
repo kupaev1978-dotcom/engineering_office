@@ -48,6 +48,7 @@ import {
   type FrictionSurfaceKind,
   type TimberGradeId,
 } from '../../core/structural/loadsAndElements';
+import { checkPileFullSp24 } from '../../core/structural/pileChecksSp24';
 import {
   SOIL_KIND_LABELS,
   STRUCTURE_RIGIDITY_LABELS,
@@ -172,6 +173,8 @@ const BATCH_KIND_MODULE: Partial<Record<BatchCheckKind, DesignerModule>> = {
   'fire-resistance': 'fire-resistance',
   'elastic-strip': 'elastic-foundation',
   'elastic-slab': 'elastic-foundation',
+  'pile-sp24': 'piles-sp24',
+  'timber-sp64': 'timber-sp64',
 };
 
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
@@ -303,6 +306,17 @@ export function DesignerChecksWorkspace({
 
   // 6. Timber SP 64
   const [timGrade, setTimGrade] = useState<TimberGradeId>('grade-2'), [timB, setTimB] = useState('100'), [timH, setTimH] = useState('200'), [timL, setTimL] = useState('4.5'), [timQ, setTimQ] = useState('3.2'), [timN, setTimN] = useState('0'), [timLef, setTimLef] = useState('3.0');
+  const [timBracing, setTimBracing] = useState('4.5'), [timSupport, setTimSupport] = useState('150');
+
+  // Свайный фундамент по СП 24 (осадка, горизонтальная нагрузка, отрицательное трение)
+  const [pfSide, setPfSide] = useState('300'), [pfLen, setPfLen] = useState('9');
+  const [pfR, setPfR] = useState('3200'), [pfF, setPfF] = useState('38'), [pfGammaK, setPfGammaK] = useState('1.4');
+  const [pfCount, setPfCount] = useState('4'), [pfNx, setPfNx] = useState('2'), [pfNy, setPfNy] = useState('2');
+  const [pfSx, setPfSx] = useState('0.9'), [pfSy, setPfSy] = useState('0.9');
+  const [pfN, setPfN] = useState('1400'), [pfM, setPfM] = useState('120'), [pfX, setPfX] = useState('0.5'), [pfSumX2, setPfSumX2] = useState('1.0');
+  const [pfE, setPfE] = useState('20'), [pfNu, setPfNu] = useState('0.3'), [pfEb, setPfEb] = useState('30000');
+  const [pfSlim, setPfSlim] = useState('100'), [pfH, setPfH] = useState('40'), [pfK, setPfK] = useState('8000'), [pfUlim, setPfUlim] = useState('10');
+  const [pfNegL, setPfNegL] = useState('3'), [pfNegF, setPfNegF] = useState('15');
 
   // 7. Isolated Advanced Mechanics
   const [advKind, setAdvKind] = useState<'p-delta' | 'plastic' | 'wind-dyn'>('p-delta');
@@ -456,6 +470,7 @@ export function DesignerChecksWorkspace({
   const [seisFloors, setSeisFloors] = useState('9');
   const [seisFloorH, setSeisFloorH] = useState('3.0');
   const [seisFloorWeight, setSeisFloorWeight] = useState('800');
+  const [seisPlanB, setSeisPlanB] = useState('24'), [seisEcc, setSeisEcc] = useState('0');
 
   // Пакетный прогон проверок СП по элементам проекта
   const [batchKind, setBatchKind] = useState<BatchCheckKind>('rc-shear-crack');
@@ -677,6 +692,27 @@ export function DesignerChecksWorkspace({
           res: checkTimberElementSp64({
             grade: timGrade, widthMm: parseNum(timB), heightMm: parseNum(timH),
             spanM: parseNum(timL), uniformLoadKNM: parseNum(timQ), axialCompressionKN: parseNum(timN), effectiveLengthM: parseNum(timLef),
+            lateralBracingM: timBracing.trim() ? parseNum(timBracing) : undefined,
+            supportLengthMm: timSupport.trim() ? parseNum(timSupport) : undefined,
+          }),
+        };
+      }
+      if (mod === 'piles-sp24') {
+        return {
+          ok: true as const, kind: 'piles-sp24' as const,
+          res: checkPileFullSp24({
+            pileSideMm: parseNum(pfSide), pileLengthM: parseNum(pfLen),
+            tipResistanceR_KPa: parseNum(pfR), avgShaftFrictionF_KPa: parseNum(pfF),
+            gammaK: parseNum(pfGammaK || '1.4'), pileCount: parseNum(pfCount),
+            pilesAlongX: Math.round(parseNum(pfNx)), pilesAlongY: Math.round(parseNum(pfNy)),
+            pileSpacingXM: parseNum(pfSx), pileSpacingYM: parseNum(pfSy),
+            verticalLoadKN: parseNum(pfN), momentXKNM: parseNum(pfM || '0'),
+            maxRowOffsetM: parseNum(pfX), sumX2M2: parseNum(pfSumX2),
+            soilModulusMPa: parseNum(pfE), poissonRatio: parseNum(pfNu || '0.3'),
+            concreteModulusMPa: parseNum(pfEb || '30000'), allowableSettlementMm: parseNum(pfSlim || '100'),
+            horizontalForceKN: parseNum(pfH || '0'), proportionalCoefficientKNM4: parseNum(pfK || '8000'),
+            horizontalAllowanceMm: parseNum(pfUlim || '10'),
+            negativeFrictionLengthM: parseNum(pfNegL || '0'), negativeFrictionKPa: parseNum(pfNegF || '0'),
           }),
         };
       }
@@ -993,6 +1029,8 @@ export function DesignerChecksWorkspace({
             floorCount: parseNum(seisFloors),
             floorHeightM: parseNum(seisFloorH),
             floorWeightKN: parseNum(seisFloorWeight),
+            planWidthM: seisPlanB.trim() ? parseNum(seisPlanB) : undefined,
+            stiffnessEccentricityM: seisEcc.trim() ? parseNum(seisEcc) : undefined,
           }),
         };
       }
@@ -1012,7 +1050,9 @@ export function DesignerChecksWorkspace({
     geoAboveGamma, geoAllowS, geoG1, geoPhi1, geoC1, geoG2, geoPhi2, geoC2, geoSoilKind, geoLiquidity, geoRigidity, geoKappa,
     spRMode, spRKind, spRLiquidity, spRRigidity, spRKappa, spRPhi, spRC, spRGamma, spRGammaAbove, spRThickness,
     pileSide, pileLen, pileR, pileF, pileCnt, pileN, pileM, pileX, pileSumX2, rwH, rwB, rwG, rwPhi, rwGamma, rwQ, rwMu,
-    timGrade, timB, timH, timL, timQ, timN, timLef,
+    timGrade, timB, timH, timL, timQ, timN, timLef, timBracing, timSupport,
+    pfSide, pfLen, pfR, pfF, pfGammaK, pfCount, pfNx, pfNy, pfSx, pfSy, pfN, pfM, pfX, pfSumX2,
+    pfE, pfNu, pfEb, pfSlim, pfH, pfK, pfUlim, pfNegL, pfNegF,
     advKind, pdScheme, pdH, pdE, pdI, pdN, pdQ, pdTopH, plSup, plL, plQ, plE, plI, plWel, plWpl, plRy, wdH, wdB, wdE, wdI, wdMass, wdTopMass, wdW0, wdTerr,
     nmB, nmH, nmCov, nmConc, nmGrade, nmAs, nmAsc, nmL0, nmN, nmM,
     cfMode, cfB, cfH, cfConc, cfAs, cfDemand, cfThick, cfWidth, cfEf, cfLen,
@@ -1035,7 +1075,7 @@ export function DesignerChecksWorkspace({
     frKind, frDegree, frLoad, frThickness, frAxis, frArea, frPerimeter,
     efKind, efL, efB, efH, efE, efK, efQ, efP, efPa, efR, efSlim,
     efsB, efsL, efsN, efsMx, efsMy, efsK, efsR, efsSlim, efsTilt,
-    seisPoints, seisSoil, seisBuilding, seisFloors, seisFloorH, seisFloorWeight,
+    seisPoints, seisSoil, seisBuilding, seisFloors, seisFloorH, seisFloorWeight, seisPlanB, seisEcc,
   ]);
 
   const buildSnapshot = async (projId: string, elementId?: string | null) => {
@@ -1157,7 +1197,24 @@ export function DesignerChecksWorkspace({
       results = [
         { key: 'sigma', label: 'Напряжение изгиба σ', value: computed.res.bendingStressMPa, unitId: 'MPa', precision: 2 },
         { key: 'f', label: 'Прогиб f', value: computed.res.deflectionMm, unitId: 'mm', precision: 2 },
+        { key: 'shear', label: 'Скалывание τ', value: computed.res.shearStressMPa, unitId: 'MPa', precision: 3 },
+        { key: 'shearRatio', label: 'Использование по скалыванию', value: computed.res.shearRatio, precision: 3 },
+        { key: 'bearing', label: 'Смятие поперёк волокон σ_cm,90', value: computed.res.bearingStressMPa, unitId: 'MPa', precision: 3 },
+        { key: 'lateral', label: 'Коэффициент устойчивости плоской формы φ_м', value: computed.res.lateralPhi, precision: 3 },
+        { key: 'lateralRatio', label: 'Использование по плоской форме', value: computed.res.lateralRatio, precision: 3 },
         { key: 'passes', label: 'Условия СП 64 выполнены', value: computed.res.passes },
+      ];
+    } else if (computed.kind === 'piles-sp24') {
+      title = `СП 24 Свайный фундамент ${pfCount} свай b=${pfSide} мм, l=${pfLen} м`;
+      results = [
+        { key: 'allow', label: 'Допустимая нагрузка на сваю N_доп', value: computed.res.allowPileKN, unitId: 'kN', precision: 1 },
+        { key: 'nmax', label: 'Максимальная нагрузка на сваю N_max', value: computed.res.maxPileLoadKN, unitId: 'kN', precision: 1 },
+        { key: 'sSingle', label: 'Осадка одиночной сваи', value: computed.res.singleSettlementMm, unitId: 'mm', precision: 2 },
+        { key: 'sGroup', label: 'Осадка группы свай', value: computed.res.groupSettlementMm, unitId: 'mm', precision: 1 },
+        { key: 'uHoriz', label: 'Горизонтальное перемещение головы', value: computed.res.horizontalDisplacementMm, unitId: 'mm', precision: 2 },
+        { key: 'fNeg', label: 'Отрицательное трение F_neg', value: computed.res.negativeFrictionKN, unitId: 'kN', precision: 1 },
+        { key: 'util', label: 'Использование по худшему условию', value: computed.res.utilization, precision: 3 },
+        { key: 'passes', label: 'Свайный фундамент проходит', value: computed.res.passes },
       ];
     } else if (computed.kind === 'p-delta') {
       title = `Нелинейность 2-го порядка P-Δ (H=${pdH} м, N=${pdN} кН)`;
@@ -1437,9 +1494,17 @@ export function DesignerChecksWorkspace({
         { key: 'V0', label: 'Сейсмическая поперечная сила в основании V₀', value: sc.baseShearKN, unitId: 'kN', precision: 1 },
         { key: 'M0', label: 'Сейсмический момент в основании M₀', value: sc.baseMomentKNM, unitId: 'kN*m', precision: 1 },
         { key: 'Vvert', label: 'Вертикальная сейсмическая нагрузка 0,5·V₀', value: sc.verticalSeismicBaseKN, unitId: 'kN', precision: 1 },
+        ...(sc.torsionConsidered ? [
+          { key: 'et', label: 'Расчётный эксцентриситет e_t = |e_ж| + 0,05·B', value: sc.torsionalEccentricityM, unitId: 'm', precision: 3 },
+          { key: 'Mt', label: 'Крутящий момент в основании M_t', value: sc.baseTorsionalMomentKNM, unitId: 'kN*m', precision: 1 },
+          { key: 'kt', label: 'Множитель поперечной силы крайней рамы', value: sc.torsionalShearFactor, precision: 3 },
+        ] : []),
         ...sc.floors.slice().reverse().flatMap(f => [
           { key: `S${f.floor}`, label: `Этаж ${f.floor}: сейсмическая нагрузка S`, value: f.seismicForceKN, unitId: 'kN', precision: 1 },
           { key: `Q${f.floor}`, label: `Этаж ${f.floor}: поперечная сила V`, value: f.storyShearKN, unitId: 'kN', precision: 1 },
+          ...(sc.torsionConsidered ? [
+            { key: `Qt${f.floor}`, label: `Этаж ${f.floor}: поперечная сила крайней рамы с кручением`, value: f.designStoryShearWithTorsionKN, unitId: 'kN', precision: 1 },
+          ] : []),
           { key: `M${f.floor}`, label: `Этаж ${f.floor}: момент M`, value: f.storyMomentKNM, unitId: 'kN*m', precision: 1 },
           { key: `N${f.floor}`, label: `Этаж ${f.floor}: N_расч max / min`, value: `${f.designAxialMaxKN.toFixed(1)} / ${f.designAxialMinKN.toFixed(1)}`, unitId: 'kN' },
         ]),
@@ -1635,6 +1700,8 @@ export function DesignerChecksWorkspace({
       case 'fire-resistance': return frLoad;
       case 'elastic-strip': return efQ;
       case 'elastic-slab': return efsN;
+      case 'pile-sp24': return pfN;
+      case 'timber-sp64': return timQ;
       case 'mounting-loops': return bLoopMass;
       case 'lifting-traverse': return bTraverseMass;
       case 'footing-bearing':
@@ -1897,6 +1964,37 @@ export function DesignerChecksWorkspace({
           uniformLoadKNPerM: parseNum(efQ), pointLoadKN: parseNum(efP || '0'),
           pointLoadPositionM: parseNum(efPa || '0'), soilResistanceKPa: parseNum(efR),
           allowableSettlementMm: parseNum(efSlim),
+        },
+      };
+    }
+    if (kind === 'pile-sp24') {
+      return {
+        kind: 'pile-sp24',
+        args: {
+          pileSideMm: parseNum(pfSide), pileLengthM: parseNum(pfLen),
+          tipResistanceR_KPa: parseNum(pfR), avgShaftFrictionF_KPa: parseNum(pfF),
+          gammaK: parseNum(pfGammaK || '1.4'), pileCount: parseNum(pfCount),
+          pilesAlongX: Math.round(parseNum(pfNx)), pilesAlongY: Math.round(parseNum(pfNy)),
+          pileSpacingXM: parseNum(pfSx), pileSpacingYM: parseNum(pfSy),
+          verticalLoadKN: parseNum(pfN), momentXKNM: parseNum(pfM || '0'),
+          maxRowOffsetM: parseNum(pfX), sumX2M2: parseNum(pfSumX2),
+          soilModulusMPa: parseNum(pfE), poissonRatio: parseNum(pfNu || '0.3'),
+          concreteModulusMPa: parseNum(pfEb || '30000'), allowableSettlementMm: parseNum(pfSlim || '100'),
+          horizontalForceKN: parseNum(pfH || '0'), proportionalCoefficientKNM4: parseNum(pfK || '8000'),
+          horizontalAllowanceMm: parseNum(pfUlim || '10'),
+          negativeFrictionLengthM: parseNum(pfNegL || '0'), negativeFrictionKPa: parseNum(pfNegF || '0'),
+        },
+      };
+    }
+    if (kind === 'timber-sp64') {
+      return {
+        kind: 'timber-sp64',
+        args: {
+          grade: timGrade, widthMm: parseNum(timB), heightMm: parseNum(timH),
+          spanM: parseNum(timL), uniformLoadKNM: parseNum(timQ), axialCompressionKN: parseNum(timN),
+          effectiveLengthM: parseNum(timLef),
+          lateralBracingM: timBracing.trim() ? parseNum(timBracing) : undefined,
+          supportLengthMm: timSupport.trim() ? parseNum(timSupport) : undefined,
         },
       };
     }
@@ -2917,15 +3015,62 @@ export function DesignerChecksWorkspace({
       )}
 
       {mod === 'timber-sp64' && (
-        <div className="form-grid">
-          <label>Сорт древесины<select value={timGrade} onChange={e => setTimGrade(e.target.value as TimberGradeId)}>{Object.entries(TIMBER_GRADE_PARAMS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
-          <label>Ширина b, мм<input inputMode="numeric" value={timB} onChange={e => setTimB(e.target.value)} /></label>
-          <label>Высота h, мм<input inputMode="numeric" value={timH} onChange={e => setTimH(e.target.value)} /></label>
-          <label>Пролёт балки L, м<input inputMode="decimal" value={timL} onChange={e => setTimL(e.target.value)} /></label>
-          <label>Нагрузка q (изгиб), кН/м<input inputMode="decimal" value={timQ} onChange={e => setTimQ(e.target.value)} /></label>
-          <label>Сжатие N (стойка), кН<input inputMode="decimal" value={timN} onChange={e => setTimN(e.target.value)} /></label>
-          <label>Расч. длина стойки l0, м<input inputMode="decimal" value={timLef} onChange={e => setTimLef(e.target.value)} /></label>
-        </div>
+        <>
+          <div className="form-grid">
+            <label>Материал / сорт<select value={timGrade} onChange={e => setTimGrade(e.target.value as TimberGradeId)}>{Object.entries(TIMBER_GRADE_PARAMS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+            <label>Ширина b, мм<input inputMode="numeric" value={timB} onChange={e => setTimB(e.target.value)} /></label>
+            <label>Высота h, мм<input inputMode="numeric" value={timH} onChange={e => setTimH(e.target.value)} /></label>
+            <label>Пролёт балки L, м<input inputMode="decimal" value={timL} onChange={e => setTimL(e.target.value)} /></label>
+            <label>Нагрузка q (изгиб), кН/м<input inputMode="decimal" value={timQ} onChange={e => setTimQ(e.target.value)} /></label>
+            <label>Сжатие N (стойка), кН<input inputMode="decimal" value={timN} onChange={e => setTimN(e.target.value)} /></label>
+            <label>Расч. длина стойки l0, м<input inputMode="decimal" value={timLef} onChange={e => setTimLef(e.target.value)} /></label>
+            <label>Раскрепление сжатого пояса l_p, м<input inputMode="decimal" value={timBracing} onChange={e => setTimBracing(e.target.value)} placeholder="весь пролёт" /></label>
+            <label>Площадка опирания l_оп, мм<input inputMode="decimal" value={timSupport} onChange={e => setTimSupport(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'timber-sp64' && (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              Изгиб {fmt(computed.res.bendingRatio * 100, 0)} % · скалывание {fmt(computed.res.shearRatio * 100, 0)} % · смятие поперёк волокон {fmt(computed.res.bearingRatio * 100, 0)} % · плоская форма φ_м = {fmt(computed.res.lateralPhi, 3)} ({fmt(computed.res.lateralRatio * 100, 0)} %) · {computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}
+            </div>
+          )}
+        </>
+      )}
+
+      {mod === 'piles-sp24' && (
+        <>
+          <div className="form-grid">
+            <label>Сечение сваи b, мм<input inputMode="numeric" value={pfSide} onChange={e => setPfSide(e.target.value)} /></label>
+            <label>Длина сваи l, м<input inputMode="decimal" value={pfLen} onChange={e => setPfLen(e.target.value)} /></label>
+            <label>Сопротивление под остриём R, кПа<input inputMode="decimal" value={pfR} onChange={e => setPfR(e.target.value)} /></label>
+            <label>Трение по боковой поверхности f, кПа<input inputMode="decimal" value={pfF} onChange={e => setPfF(e.target.value)} /></label>
+            <label>γ_k (надёжность по грунту)<input inputMode="decimal" value={pfGammaK} onChange={e => setPfGammaK(e.target.value)} /></label>
+            <label>Число свай n<input inputMode="numeric" value={pfCount} onChange={e => setPfCount(e.target.value)} /></label>
+            <label>Свай по X<input inputMode="numeric" value={pfNx} onChange={e => setPfNx(e.target.value)} /></label>
+            <label>Свай по Y<input inputMode="numeric" value={pfNy} onChange={e => setPfNy(e.target.value)} /></label>
+            <label>Шаг по X s_x, м<input inputMode="decimal" value={pfSx} onChange={e => setPfSx(e.target.value)} /></label>
+            <label>Шаг по Y s_y, м<input inputMode="decimal" value={pfSy} onChange={e => setPfSy(e.target.value)} /></label>
+            <label>Вертикальная нагрузка N, кН<input inputMode="decimal" value={pfN} onChange={e => setPfN(e.target.value)} /></label>
+            <label>Момент M, кН·м<input inputMode="decimal" value={pfM} onChange={e => setPfM(e.target.value)} /></label>
+            <label>Отступ x_max, м<input inputMode="decimal" value={pfX} onChange={e => setPfX(e.target.value)} /></label>
+            <label>Σx², м²<input inputMode="decimal" value={pfSumX2} onChange={e => setPfSumX2(e.target.value)} /></label>
+            <label>Модуль деформации грунта E, МПа<input inputMode="decimal" value={pfE} onChange={e => setPfE(e.target.value)} /></label>
+            <label>Коэффициент Пуассона ν<input inputMode="decimal" value={pfNu} onChange={e => setPfNu(e.target.value)} /></label>
+            <label>Модуль бетона сваи E_b, МПа<input inputMode="decimal" value={pfEb} onChange={e => setPfEb(e.target.value)} /></label>
+            <label>Предельная осадка s_u, мм<input inputMode="decimal" value={pfSlim} onChange={e => setPfSlim(e.target.value)} /></label>
+            <label>Горизонтальная сила H, кН<input inputMode="decimal" value={pfH} onChange={e => setPfH(e.target.value)} /></label>
+            <label>Коэффициент k, кН/м⁴<input inputMode="decimal" value={pfK} onChange={e => setPfK(e.target.value)} /></label>
+            <label>Предел горизонтали u_доп, мм<input inputMode="decimal" value={pfUlim} onChange={e => setPfUlim(e.target.value)} /></label>
+            <label>Отрицательное трение: l_neg, м<input inputMode="decimal" value={pfNegL} onChange={e => setPfNegL(e.target.value)} /></label>
+            <label>Отрицательное трение f_neg, кПа<input inputMode="decimal" value={pfNegF} onChange={e => setPfNegF(e.target.value)} /></label>
+          </div>
+          {computed.ok && computed.kind === 'piles-sp24' && (
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              <div className="metric-card"><span>Несущая способность сваи</span><b>N_max = {fmt(computed.res.maxPileLoadKN, 1)} / {fmt(computed.res.allowPileKN, 1)} кН</b><small>Использование {fmt(computed.res.capacityUtilization * 100, 0)} %</small></div>
+              <div className="metric-card"><span>Осадка одиночной / группы</span><b>{fmt(computed.res.singleSettlementMm, 1)} / {fmt(computed.res.groupSettlementMm, 1)} мм</b><small>предел {fmt(computed.res.allowableSettlementMm, 0)} мм · {computed.res.settlementPasses ? 'в норме' : 'превышена'}</small></div>
+              <div className="metric-card"><span>Горизонтальное перемещение</span><b>{fmt(computed.res.horizontalDisplacementMm, 2)} мм</b><small>предел {fmt(computed.res.horizontalAllowanceMm, 1)} мм · α = {fmt(computed.res.horizontalAlphaPerM, 3)} 1/м</small></div>
+              <div className="metric-card"><span>Отрицательное трение</span><b>F_neg = {fmt(computed.res.negativeFrictionKN, 1)} кН</b><small>N_расч = {fmt(computed.res.designPileLoadWithDowndragKN, 1)} кН · {computed.res.downdragPasses ? 'в норме' : 'превышение'}</small></div>
+            </div>
+          )}
+        </>
       )}
 
       {mod === 'advanced-mech' && (
@@ -3786,6 +3931,8 @@ export function DesignerChecksWorkspace({
             <label>Число этажей n<input inputMode="numeric" value={seisFloors} onChange={e => setSeisFloors(e.target.value)} /></label>
             <label>Высота этажа h, м<input inputMode="decimal" value={seisFloorH} onChange={e => setSeisFloorH(e.target.value)} /></label>
             <label>Вес одного этажа Q, кН<input inputMode="decimal" value={seisFloorWeight} onChange={e => setSeisFloorWeight(e.target.value)} /></label>
+            <label>Размер в плане B (для кручения), м<input inputMode="decimal" value={seisPlanB} onChange={e => setSeisPlanB(e.target.value)} placeholder="пусто — без кручения" /></label>
+            <label>Смещение центра жёсткости e_ж, м<input inputMode="decimal" value={seisEcc} onChange={e => setSeisEcc(e.target.value)} /></label>
           </div>
           {computed.ok && computed.kind === 'seismic-sp14' && (
             <>
@@ -3796,6 +3943,9 @@ export function DesignerChecksWorkspace({
                 <div className="metric-card"><span>Нагрузка верхнего этажа S{computed.res.floorCount}</span><b>{fmt(computed.res.maxFloorForceKN, 1)} кН</b><small>S₁ = {fmt(computed.res.minFloorForceKN, 1)} кН · Σ S_k = {fmt(computed.res.baseShearKN, 1)} кН</small></div>
                 <div className="metric-card"><span>Сочетание с постоянной нагрузкой</span><b>N_пост = {fmt(computed.res.totalWeightKN, 0)} кН</b><small>0,5·V₀ = {fmt(computed.res.verticalSeismicBaseKN, 1)} кН · N_расч в основании = {fmt(computed.res.floors[0].designAxialMaxKN, 1)} / {fmt(computed.res.floors[0].designAxialMinKN, 1)} кН</small></div>
                 <div className="metric-card"><span>Габариты и вес здания</span><b>H = {fmt(computed.res.buildingHeightM, 1)} м · {computed.res.floorCount} эт.</b><small>Q = {fmt(computed.res.floorWeightKN, 0)} кН/этаж · полный вес {fmt(computed.res.totalWeightKN, 0)} кН</small></div>
+                {computed.res.torsionConsidered && (
+                  <div className="metric-card"><span>Кручение (СП 14 п. 5.4, 5.7)</span><b>e_t = {fmt(computed.res.torsionalEccentricityM, 2)} м · M_t = {fmt(computed.res.baseTorsionalMomentKNM, 0)} кН·м</b><small>крайняя рама: V₀,кр = {fmt(computed.res.baseShearKN * computed.res.torsionalShearFactor, 1)} кН (×{fmt(computed.res.torsionalShearFactor, 2)})</small></div>
+                )}
               </div>
               <div className="table-wrap" style={{ marginTop: 12 }}>
                 <table className="data-table">

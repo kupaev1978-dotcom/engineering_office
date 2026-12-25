@@ -72,6 +72,10 @@ export interface SeismicFloorLoad {
   seismicForceKN: number;
   storyShearKN: number;
   storyMomentKNM: number;
+  /** Дополнительная поперечная сила крайней рамы от кручения (СП 14, e_t), кН. */
+  torsionalEdgeShearKN: number;
+  /** Расчётная поперечная сила этажа с учётом кручения, кН. */
+  designStoryShearWithTorsionKN: number;
   permanentAxialKN: number;
   verticalSeismicKN: number;
   designAxialMaxKN: number;
@@ -101,6 +105,14 @@ export interface SeismicSp14Result {
   maxDesignAxialKN: number;
   minDesignAxialKN: number;
   betaCapped: boolean;
+  /** Учтено ли кручение (задан размер в плане). */
+  torsionConsidered: boolean;
+  /** Расчётный эксцентриситет между центрами масс и жёсткостей с случайным e_a = 0,05·B, м. */
+  torsionalEccentricityM: number;
+  /** Крутящий момент в основании M_t = V₀·e_t, кН·м. */
+  baseTorsionalMomentKNM: number;
+  /** Множитель поперечной силы крайней рамы 1 + e_t/B. */
+  torsionalShearFactor: number;
   floors: SeismicFloorLoad[];
   warnings: string[];
   steps: CalculationStep[];
@@ -118,6 +130,10 @@ export function calculateSeismicLoadSp14(args: {
   floorCount: number;
   floorHeightM: number;
   floorWeightKN: number;
+  /** Размер здания в плане перпендикулярно направлению сейсмического воздействия B, м (для учёта кручения). */
+  planWidthM?: number;
+  /** Смещение центра жёсткости от центра масс, м (принимается по расчёту/симметрии). */
+  stiffnessEccentricityM?: number;
 }): SeismicSp14Result {
   if (!Number.isInteger(args.floorCount) || args.floorCount < 1 || args.floorCount > 60) {
     throw new RangeError('Число этажей должно быть целым от 1 до 60.');
@@ -154,6 +170,23 @@ export function calculateSeismicLoadSp14(args: {
   const effectiveWeightKN = (sumQPhi * sumQPhi) / sumQPhi2;
   const baseShearKN = coefficientK * coefficientS * beta * kPsi * effectiveWeightKN;
 
+  // Кручение (СП 14.13330 п. 5.4, 5.7): случайный эксцентриситет e_a = 0,05·B плюс смещение центра жёсткости
+  let torsionConsidered = false;
+  let torsionalEccentricityM = 0;
+  let baseTorsionalMomentKNM = 0;
+  let torsionalShearFactor = 1;
+  let planWidthM = 0;
+  if (args.planWidthM !== undefined) {
+    planWidthM = args.planWidthM;
+    positive(planWidthM, 'Размер здания в плане B, м');
+    const eStiff = args.stiffnessEccentricityM ?? 0;
+    if (!Number.isFinite(eStiff)) throw new RangeError('Смещение центра жёсткости должно быть конечным числом.');
+    torsionalEccentricityM = Math.abs(eStiff) + 0.05 * planWidthM;
+    torsionConsidered = true;
+    baseTorsionalMomentKNM = baseShearKN * torsionalEccentricityM;
+    torsionalShearFactor = 1 + torsionalEccentricityM / planWidthM;
+  }
+
   const forces: number[] = [];
   const factors: number[] = [];
   for (let k = 1; k <= floorCount; k += 1) {
@@ -183,6 +216,7 @@ export function calculateSeismicLoadSp14(args: {
   for (let k = 1; k <= floorCount; k += 1) {
     const permanentAxialKN = floorWeightKN * (floorCount - k + 1);
     const verticalSeismicKN = SEISMIC_VERTICAL_FACTOR * storyShear[k];
+    const torsionalEdgeShearKN = torsionConsidered ? storyShear[k] * (torsionalEccentricityM / planWidthM) : 0;
     floors.push({
       floor: k,
       elevationM: k * floorHeightM,
@@ -192,6 +226,8 @@ export function calculateSeismicLoadSp14(args: {
       seismicForceKN: forces[k - 1],
       storyShearKN: storyShear[k],
       storyMomentKNM: storyMoment[k],
+      torsionalEdgeShearKN,
+      designStoryShearWithTorsionKN: storyShear[k] + torsionalEdgeShearKN,
       permanentAxialKN,
       verticalSeismicKN,
       designAxialMaxKN: permanentAxialKN + verticalSeismicKN,
@@ -222,6 +258,9 @@ export function calculateSeismicLoadSp14(args: {
   }
   if (args.seismicityPoints === 9) {
     warnings.push('Сейсмичность 9 баллов: проверьте необходимость учёта кручения, нерегулярности здания, вертикальной составляющей и сейсмического сочетания по СП 14.13330.');
+  }
+  if (torsionConsidered) {
+    warnings.push(`Учтено кручение по СП 14.13330 п. 5.4, 5.7: расчётный эксцентриситет e_t = |e_ж| + 0,05·B = ${torsionalEccentricityM.toFixed(2)} м; крутящий момент в основании M_t = ${baseTorsionalMomentKNM.toFixed(1)} кН·м; поперечная сила крайней рамы увеличена в ${torsionalShearFactor.toFixed(3)} раза. Уточните положение центра жёсткости и крутильную жёсткость по пространственной модели.`);
   }
 
   const steps: CalculationStep[] = [
@@ -254,6 +293,15 @@ export function calculateSeismicLoadSp14(args: {
       clauseRef: 'СП 14.13330 / СП 20.13330 (особое сочетание)',
     },
   ];
+  if (torsionConsidered) {
+    steps.push({
+      stepTitle: 'Учёт кручения при сейсмическом воздействии',
+      formula: 'e_t = |e_ж| + 0,05·B;  M_t = V_k·e_t;  ΔV_кр = V_k·e_t/B;  V_кр = V_k + ΔV_кр = V_k·(1 + e_t/B)',
+      substitution: `B = ${planWidthM} м; e_t = ${torsionalEccentricityM.toFixed(3)} м; M_t,0 = ${baseTorsionalMomentKNM.toFixed(1)} кН·м; множитель крайней рамы 1 + e_t/B = ${torsionalShearFactor.toFixed(3)}; V₀,кр = ${(baseShearKN * torsionalShearFactor).toFixed(1)} кН`,
+      result: `V₀,кр = ${(baseShearKN * torsionalShearFactor).toFixed(1)} кН (×${torsionalShearFactor.toFixed(2)})`,
+      clauseRef: 'СП 14.13330 п. 5.4, 5.7 (кручение)',
+    });
+  }
 
   return {
     seismicityPoints: args.seismicityPoints,
@@ -278,6 +326,10 @@ export function calculateSeismicLoadSp14(args: {
     maxDesignAxialKN,
     minDesignAxialKN,
     betaCapped,
+    torsionConsidered,
+    torsionalEccentricityM,
+    baseTorsionalMomentKNM,
+    torsionalShearFactor,
     floors,
     warnings,
     steps,

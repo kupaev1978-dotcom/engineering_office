@@ -10,7 +10,8 @@ import {
 } from './normChecks';
 import { checkSteelLocalStability, checkSteelWebPanel } from './steelLocalStability';
 import { checkSteelCorbel } from './steelCorbel';
-import { checkBoltedConnection, checkFilletWeld, checkFrictionConnection } from './loadsAndElements';
+import { checkBoltedConnection, checkFilletWeld, checkFrictionConnection, checkTimberElementSp64 } from './loadsAndElements';
+import { checkPileFullSp24 } from './pileChecksSp24';
 import { checkMasonryAnchor } from './masonryAnchors';
 import { FIRE_MEMBER_KIND_LABELS, checkFireResistance } from './fireResistance';
 import { analyzeStripOnElasticFoundation, checkFoundationSlabEccentric } from './elasticFoundation';
@@ -25,7 +26,7 @@ export type BatchCheckKind =
   | 'masonry-anchor'
   | 'mounting-loops' | 'lifting-traverse'
   | 'fire-resistance'
-  | 'elastic-strip' | 'elastic-slab';
+  | 'elastic-strip' | 'elastic-slab' | 'pile-sp24' | 'timber-sp64';
 
 export const BATCH_CHECK_LABELS: Record<BatchCheckKind, string> = {
   'rc-shear-crack': 'СП 63 · Срез и трещины ЖБ (хомуты, отгибы)',
@@ -44,6 +45,8 @@ export const BATCH_CHECK_LABELS: Record<BatchCheckKind, string> = {
   'footing-bearing': 'СП 22 · Давление под подошвой',
   'elastic-strip': 'СП 22 · Лента на упругом основании',
   'elastic-slab': 'СП 22 · Плита на упругом основании',
+  'pile-sp24': 'СП 24 · Сваи: осадка, горизонт, трение',
+  'timber-sp64': 'СП 64 · Дерево: изгиб, скалывание, смятие, устойчивость',
   'fire-resistance': 'СП 2.13130 · Огнестойкость конструкции',
   'mounting-loops': 'Монтажные петли ЖБ (СП 63)',
   'lifting-traverse': 'Траверса для подъёма (СП 16)',
@@ -66,6 +69,8 @@ export const BATCH_CHECK_SHORT_LABELS: Record<BatchCheckKind, string> = {
   'footing-bearing': 'Подошва',
   'elastic-strip': 'Лента на осн.',
   'elastic-slab': 'Плита на осн.',
+  'pile-sp24': 'Сваи СП 24',
+  'timber-sp64': 'Дерево СП 64',
   'fire-resistance': 'Огнестойкость',
   'mounting-loops': 'Монтажные петли',
   'lifting-traverse': 'Траверса',
@@ -77,7 +82,8 @@ export const ALL_BATCH_CHECK_KINDS: readonly BatchCheckKind[] = [
   'steel-buckling', 'steel-local', 'steel-web-panel', 'steel-corbel',
   'steel-bolts', 'steel-friction', 'steel-weld',
   'masonry', 'masonry-anchor',
-  'footing-bearing', 'elastic-strip', 'elastic-slab',
+  'footing-bearing', 'elastic-strip', 'elastic-slab', 'pile-sp24',
+  'timber-sp64',
   'fire-resistance',
   'mounting-loops', 'lifting-traverse',
 ];
@@ -100,6 +106,8 @@ export const BATCH_CHECK_ELEMENT_TYPES: Record<BatchCheckKind, readonly string[]
   'masonry-anchor': ['wall', 'column'],
   'elastic-strip': ['foundation'],
   'elastic-slab': ['foundation'],
+  'pile-sp24': ['foundation'],
+  'timber-sp64': ['beam', 'column'],
   'fire-resistance': ['column', 'beam', 'slab'],
   'mounting-loops': ['slab', 'beam', 'column', 'wall', 'foundation', 'stair'],
   'lifting-traverse': ['slab', 'beam', 'column', 'wall', 'foundation', 'stair'],
@@ -122,6 +130,8 @@ export const BATCH_CHECK_ELEMENT_HINTS: Record<BatchCheckKind, string> = {
   'masonry-anchor': 'стены и простенки',
   'elastic-strip': 'фундаменты (лента)',
   'elastic-slab': 'фундаменты (плита)',
+  'pile-sp24': 'свайные фундаменты',
+  'timber-sp64': 'деревянные балки и стойки',
   'fire-resistance': 'колонны, балки и плиты',
   'mounting-loops': 'сборные ЖБ элементы',
   'lifting-traverse': 'тяжёлые элементы',
@@ -145,6 +155,8 @@ export const BATCH_LOAD_LABELS: Record<BatchCheckKind, string> = {
   'masonry-anchor': 'N, кН',
   'elastic-strip': 'q, кН/м',
   'elastic-slab': 'N, кН',
+  'pile-sp24': 'N, кН',
+  'timber-sp64': 'q, кН/м',
   'fire-resistance': 'η_fi',
   'mounting-loops': 'G, т',
   'lifting-traverse': 'G, т',
@@ -176,7 +188,9 @@ export type BatchCheckInput =
   | { kind: 'lifting-traverse'; args: Parameters<typeof checkLiftingTraverse>[0] }
   | { kind: 'fire-resistance'; args: Parameters<typeof checkFireResistance>[0] }
   | { kind: 'elastic-strip'; args: Parameters<typeof analyzeStripOnElasticFoundation>[0] }
-  | { kind: 'elastic-slab'; args: Parameters<typeof checkFoundationSlabEccentric>[0] };
+  | { kind: 'elastic-slab'; args: Parameters<typeof checkFoundationSlabEccentric>[0] }
+  | { kind: 'pile-sp24'; args: Parameters<typeof checkPileFullSp24>[0] }
+  | { kind: 'timber-sp64'; args: Parameters<typeof checkTimberElementSp64>[0] };
 
 export interface BatchCheckOutcome {
   elementId: string;
@@ -218,6 +232,8 @@ export function applyBatchLoad(input: BatchCheckInput, load: number): BatchCheck
   if (input.kind === 'fire-resistance') return { kind: input.kind, args: { ...input.args, loadUtilization: load } };
   if (input.kind === 'elastic-strip') return { kind: input.kind, args: { ...input.args, uniformLoadKNPerM: load } };
   if (input.kind === 'elastic-slab') return { kind: input.kind, args: { ...input.args, verticalLoadKN: load } };
+  if (input.kind === 'pile-sp24') return { kind: input.kind, args: { ...input.args, verticalLoadKN: load } };
+  if (input.kind === 'timber-sp64') return { kind: input.kind, args: { ...input.args, uniformLoadKNM: load } };
   return { kind: input.kind, args: { ...input.args, verticalLoadKN: load } };
 }
 
@@ -503,6 +519,37 @@ function buildOutcome(el: BatchCheckElement, input: BatchCheckInput): BatchCheck
         { label: 'Контакт подошвы', value: `${(r.contactFraction * 100).toFixed(0)} %` },
         { label: 'Крен', value: `${(r.maxTilt * 1000).toFixed(2)} ‰ (предел ${(r.tiltLimit * 1000).toFixed(2)} ‰)` },
         { label: 'Максимальная осадка', value: `${r.maxSettlementMm.toFixed(1)} / ${r.settlementLimitMm} мм` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'pile-sp24') {
+    const r = checkPileFullSp24(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `N_max=${r.maxPileLoadKN.toFixed(1)} / ${r.allowPileKN.toFixed(1)} кН · s_гр=${r.groupSettlementMm.toFixed(1)} мм · u=${r.horizontalDisplacementMm.toFixed(1)} мм · использование ${(r.utilization * 100).toFixed(0)}%`,
+      details: [
+        { label: 'Несущая способность сваи N_доп', value: `${r.allowPileKN.toFixed(1)} кН (N_max ${r.maxPileLoadKN.toFixed(1)} кН)` },
+        { label: 'Осадка одиночной / группы', value: `${r.singleSettlementMm.toFixed(1)} / ${r.groupSettlementMm.toFixed(1)} мм (предел ${r.allowableSettlementMm} мм)` },
+        { label: 'Горизонтальное перемещение', value: `${r.horizontalDisplacementMm.toFixed(2)} мм (предел ${r.horizontalAllowanceMm} мм)` },
+        { label: 'Отрицательное трение F_neg', value: `${r.negativeFrictionKN.toFixed(1)} кН` },
+      ],
+      steps: r.steps,
+    };
+  }
+  if (input.kind === 'timber-sp64') {
+    const r = checkTimberElementSp64(input.args);
+    return {
+      elementId: el.id, code: el.code, name: el.name, elementType: el.elementType,
+      kind: input.kind, passes: r.passes,
+      headline: `σ=${r.bendingStressMPa.toFixed(1)} МПа · τ=${r.shearStressMPa.toFixed(2)} МПа · σ_cm90=${r.bearingStressMPa.toFixed(2)} МПа · φ_м=${r.lateralPhi.toFixed(2)} · исп. ${(Math.max(r.bendingRatio, r.shearRatio, r.bearingRatio, r.lateralRatio, r.compRatio) * 100).toFixed(0)}%`,
+      details: [
+        { label: 'Изгиб', value: `${(r.bendingRatio * 100).toFixed(0)} %` },
+        { label: 'Скалывание', value: `${(r.shearRatio * 100).toFixed(0)} %` },
+        { label: 'Смятие поперёк волокон', value: `${(r.bearingRatio * 100).toFixed(0)} %` },
+        { label: 'Устойчивость плоской формы (φ_м)', value: `${r.lateralPhi.toFixed(3)} (${(r.lateralRatio * 100).toFixed(0)} %)` },
+        { label: 'Сжатие (φ)', value: `${(r.compRatio * 100).toFixed(0)} %` },
       ],
       steps: r.steps,
     };

@@ -31,11 +31,20 @@ import {
   calculateRoomHeatLossAndRadiators,
   type HeaterKind,
 } from '../../core/field/heatLossRadiators';
-import { calculateVentilationAirExchange } from '../../core/field/ventilation';
 import {
+  balanceVentilationBranches,
+  calculateNaturalDraft,
+  calculateVentilationAirExchange,
+} from '../../core/field/ventilation';
+import {
+  FIRE_BUILDING_KIND_LABELS,
   WATER_INLET_MIN_DIAMETER_MM,
   WATER_MAX_VELOCITY_MS,
+  balanceWaterRisers,
+  calculateFireWaterSupply,
   calculateWaterSupplyAndInlet,
+  suggestFireJets,
+  type FireBuildingKind,
 } from '../../core/field/waterSupply';
 import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
@@ -99,6 +108,34 @@ const DEFAULT_VENTILATION_ROOMS: VentilationRoomRow[] = [
   { id: 'vn-101', name: '101 · Кабинет', volumeM3: '48', supplyAch: '3', exhaustAch: '3', heatGainW: '300', ductLengthM: '12' },
   { id: 'vn-102', name: '102 · Коридор', volumeM3: '30', supplyAch: '2', exhaustAch: '3', heatGainW: '150', ductLengthM: '8' },
   { id: 'vn-201', name: '201 · Зал заседаний', volumeM3: '120', supplyAch: '3', exhaustAch: '3.2', heatGainW: '1800', ductLengthM: '16' },
+];
+
+interface VentBranchRow {
+  id: string;
+  name: string;
+  flowM3PerHour: string;
+  diameterMm: string;
+  lengthM: string;
+  localLossCoeff: string;
+}
+
+const DEFAULT_VENT_BRANCHES: VentBranchRow[] = [
+  { id: 'vb-1', name: 'Ветвь 1 (ближняя)', flowM3PerHour: '600', diameterMm: '200', lengthM: '8', localLossCoeff: '2' },
+  { id: 'vb-2', name: 'Ветвь 2 (удалённая)', flowM3PerHour: '450', diameterMm: '160', lengthM: '16', localLossCoeff: '3' },
+];
+
+interface WaterRiserRow {
+  id: string;
+  name: string;
+  flowLPerSec: string;
+  diameterMm: string;
+  lengthM: string;
+  localLossCoeff: string;
+}
+
+const DEFAULT_WATER_RISERS: WaterRiserRow[] = [
+  { id: 'wr-1', name: 'Стояк В1-1', flowLPerSec: '1.6', diameterMm: '32', lengthM: '18', localLossCoeff: '3' },
+  { id: 'wr-2', name: 'Стояк В1-2', flowLPerSec: '1.6', diameterMm: '25', lengthM: '30', localLossCoeff: '4' },
 ];
 
 const LAYER_COLORS: Record<MaterialHatchType, { fill: string; patId: string; legend: string }> = {
@@ -553,6 +590,21 @@ export function BuildingModulesWorkspace({
       id: crypto.randomUUID(), name: 'Новое помещение', volumeM3: '40', supplyAch: '3', exhaustAch: '3', heatGainW: '500', ductLengthM: '10',
     }]);
   const removeVnRoom = (id: string) => setVnRooms(rows => rows.filter(r => r.id !== id));
+  const [vnMode, setVnMode] = useState<'exchange' | 'natural-draft' | 'branch-balance'>('exchange');
+  const [ndHeight, setNdHeight] = useState('6');
+  const [ndIn, setNdIn] = useState('18');
+  const [ndOut, setNdOut] = useState('-15');
+  const [ndArea, setNdArea] = useState('0.5');
+  const [ndMu, setNdMu] = useState('0.65');
+  const [ndReqFlow, setNdReqFlow] = useState('1200');
+  const [ndLoss, setNdLoss] = useState('2');
+  const [vnBranches, setVnBranches] = useState<VentBranchRow[]>(DEFAULT_VENT_BRANCHES);
+  const patchVnBranch = (id: string, patch: Partial<VentBranchRow>) =>
+    setVnBranches(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
+  const addVnBranch = () => setVnBranches(rows => [...rows, {
+    id: crypto.randomUUID(), name: `Ветвь ${rows.length + 1}`, flowM3PerHour: '400', diameterMm: '160', lengthM: '10', localLossCoeff: '2',
+  }]);
+  const removeVnBranch = (id: string) => setVnBranches(rows => rows.filter(r => r.id !== id));
 
   // 10. Внутреннее водоснабжение, водоотведение и подбор ввода
   const [wsFixtures, setWsFixtures] = useState('36');
@@ -565,6 +617,26 @@ export function BuildingModulesWorkspace({
   const [wsNetLen, setWsNetLen] = useState('30');
   const [wsOtherWaste, setWsOtherWaste] = useState('0');
   const [wsGuarHead, setWsGuarHead] = useState('25');
+  const [wsMode, setWsMode] = useState<'inlet' | 'riser-balance' | 'fire-water'>('inlet');
+  const [wsRisers, setWsRisers] = useState<WaterRiserRow[]>(DEFAULT_WATER_RISERS);
+  const patchWsRiser = (id: string, patch: Partial<WaterRiserRow>) =>
+    setWsRisers(rows => rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
+  const addWsRiser = () => setWsRisers(rows => [...rows, {
+    id: crypto.randomUUID(), name: `Стояк В1-${rows.length + 1}`, flowLPerSec: '1.2', diameterMm: '25', lengthM: '20', localLossCoeff: '3',
+  }]);
+  const removeWsRiser = (id: string) => setWsRisers(rows => rows.filter(r => r.id !== id));
+  const [fwKind, setFwKind] = useState<FireBuildingKind>('public');
+  const [fwVolume, setFwVolume] = useState('12000');
+  const [fwJets, setFwJets] = useState('');
+  const [fwJetFlow, setFwJetFlow] = useState('');
+  const [fwDia, setFwDia] = useState('');
+  const [fwRiserH, setFwRiserH] = useState('18');
+  const [fwHorizL, setFwHorizL] = useState('12');
+  const [fwHoseLen, setFwHoseLen] = useState('20');
+  const [fwHoseDia, setFwHoseDia] = useState('51');
+  const [fwFreeHead, setFwFreeHead] = useState('14');
+  const [fwZeta, setFwZeta] = useState('2');
+  const [fwGuarHead, setFwGuarHead] = useState('30');
 
   const computed = useMemo(() => {
     try {
@@ -630,6 +702,37 @@ export function BuildingModulesWorkspace({
         };
       }
       if (sub === 'ventilation') {
+        if (vnMode === 'natural-draft') {
+          return {
+            ok: true as const,
+            kind: 'natural-draft' as const,
+            res: calculateNaturalDraft({
+              heightM: parseNum(ndHeight),
+              indoorTempC: parseNum(ndIn),
+              outdoorTempC: parseNum(ndOut),
+              openingAreaM2: parseNum(ndArea || '0.5'),
+              dischargeCoeff: parseNum(ndMu || '0.65'),
+              requiredFlowM3PerHour: ndReqFlow.trim() ? parseNum(ndReqFlow) : undefined,
+              pressureLossPa: parseNum(ndLoss || '0'),
+            }),
+          };
+        }
+        if (vnMode === 'branch-balance') {
+          return {
+            ok: true as const,
+            kind: 'vent-balance' as const,
+            res: balanceVentilationBranches({
+              branches: vnBranches.map(r => ({
+                id: r.id,
+                name: r.name,
+                flowM3PerHour: parseNum(r.flowM3PerHour),
+                diameterMm: parseNum(r.diameterMm),
+                lengthM: parseNum(r.lengthM),
+                localLossCoeff: parseNum(r.localLossCoeff || '2'),
+              })),
+            }),
+          };
+        }
         return {
           ok: true as const,
           kind: sub,
@@ -651,6 +754,42 @@ export function BuildingModulesWorkspace({
         };
       }
       if (sub === 'water-supply') {
+        if (wsMode === 'riser-balance') {
+          return {
+            ok: true as const,
+            kind: 'riser-balance' as const,
+            res: balanceWaterRisers({
+              risers: wsRisers.map(r => ({
+                id: r.id,
+                name: r.name,
+                flowLPerSec: parseNum(r.flowLPerSec),
+                diameterMm: parseNum(r.diameterMm),
+                lengthM: parseNum(r.lengthM),
+                localLossCoeff: parseNum(r.localLossCoeff || '3'),
+              })),
+            }),
+          };
+        }
+        if (wsMode === 'fire-water') {
+          return {
+            ok: true as const,
+            kind: 'fire-water' as const,
+            res: calculateFireWaterSupply({
+              buildingKind: fwKind,
+              buildingVolumeM3: parseNum(fwVolume),
+              jetsCount: fwJets.trim() ? Math.round(parseNum(fwJets)) : undefined,
+              jetFlowLPerSec: fwJetFlow.trim() ? parseNum(fwJetFlow) : undefined,
+              standpipeDiameterMm: fwDia.trim() ? parseNum(fwDia) : undefined,
+              riserHeightM: parseNum(fwRiserH),
+              horizontalLengthM: parseNum(fwHorizL || '0'),
+              hoseLengthM: parseNum(fwHoseLen || '20'),
+              hoseDiameterMm: parseNum(fwHoseDia || '51'),
+              freeHeadM: parseNum(fwFreeHead || '14'),
+              localLossCoeff: parseNum(fwZeta || '2'),
+              guaranteedHeadM: fwGuarHead.trim() ? parseNum(fwGuarHead) : undefined,
+            }),
+          };
+        }
         return {
           ok: true as const,
           kind: sub,
@@ -672,7 +811,7 @@ export function BuildingModulesWorkspace({
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
     }
-  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms, wsFixtures, wsConsumers, wsHourly, wsFixtureFlow, wsGeomHead, wsFreeHead, wsInletLen, wsNetLen, wsOtherWaste, wsGuarHead]);
+  }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms, vnMode, ndHeight, ndIn, ndOut, ndArea, ndMu, ndReqFlow, ndLoss, vnBranches, wsFixtures, wsConsumers, wsHourly, wsFixtureFlow, wsGeomHead, wsFreeHead, wsInletLen, wsNetLen, wsOtherWaste, wsGuarHead, wsMode, wsRisers, fwKind, fwVolume, fwJets, fwJetFlow, fwDia, fwRiserH, fwHorizL, fwHoseLen, fwHoseDia, fwFreeHead, fwZeta, fwGuarHead]);
 
   const buildSnapshotRecord = async (projId: string) => {
     if (!computed.ok || computed.kind === 'checklist') return null;
@@ -687,7 +826,11 @@ export function BuildingModulesWorkspace({
       electric: `Электрика (${elP} кВт, ${elS} мм²)`,
       'heat-loss': `Теплопотери помещений и радиаторы (${hlRooms.length} пом.)`,
       ventilation: `Вентиляция и воздухообмен (${vnRooms.length} пом.)`,
+      'natural-draft': `Естественная тяга (h=${ndHeight} м, Δt=${parseNum(ndIn) - parseNum(ndOut)} °C)`,
+      'vent-balance': `Аэродинамическая увязка ветвей (${vnBranches.length} ветв.)`,
       'water-supply': `Водоснабжение и ввод (${wsFixtures} приб., ${wsConsumers} потр.)`,
+      'riser-balance': `Гидравлическая увязка стояков (${wsRisers.length} стояк.)`,
+      'fire-water': `Пожарный водопровод (${FIRE_BUILDING_KIND_LABELS[fwKind]}, ${fwVolume} м³)`,
     };
     const encLabels: Record<ThermalEnclosureType, string> = {
       wall: 'Наружная стена',
@@ -765,7 +908,41 @@ export function BuildingModulesWorkspace({
                 { key: 'other', label: 'Дополнительный расход стоков, л/с', value: parseNum(wsOtherWaste || '0') },
                 { key: 'guar', label: 'Гарантированный напор H_гар, м', value: parseNum(wsGuarHead || '0') },
               ]
-            : [];
+            : computed.kind === 'natural-draft'
+              ? [
+                  { key: 'h', label: 'Высота между проёмами h, м', value: parseNum(ndHeight) },
+                  { key: 'tin', label: 'Температура внутреннего воздуха t_в, °C', value: parseNum(ndIn) },
+                  { key: 'tout', label: 'Температура наружного воздуха t_н, °C', value: parseNum(ndOut) },
+                  { key: 'f', label: 'Площадь проёма F, м²', value: parseNum(ndArea || '0.5') },
+                  { key: 'mu', label: 'Коэффициент расхода μ', value: parseNum(ndMu || '0.65') },
+                  { key: 'loss', label: 'Сопротивление тракта, Па', value: parseNum(ndLoss || '0') },
+                  { key: 'req', label: 'Требуемый расход L_тр, м³/ч', value: ndReqFlow.trim() ? parseNum(ndReqFlow) : 'не задан' },
+                ]
+              : computed.kind === 'vent-balance'
+                ? vnBranches.map(r => ({
+                    key: `br-${r.id}`,
+                    label: `Ветвь «${r.name}»: Q / Ø / l / Σζ`,
+                    value: `${r.flowM3PerHour} м³/ч / Ø${r.diameterMm} мм / ${r.lengthM} м / ${r.localLossCoeff}`,
+                  }))
+                : computed.kind === 'riser-balance'
+                  ? wsRisers.map(r => ({
+                      key: `rs-${r.id}`,
+                      label: `Стояк «${r.name}»: q / Ø / l / Σζ`,
+                      value: `${r.flowLPerSec} л/с / Ø${r.diameterMm} мм / ${r.lengthM} м / ${r.localLossCoeff}`,
+                    }))
+                  : computed.kind === 'fire-water'
+                    ? [
+                        { key: 'kind', label: 'Назначение здания', value: FIRE_BUILDING_KIND_LABELS[fwKind] },
+                        { key: 'vol', label: 'Строительный объём, м³', value: parseNum(fwVolume) },
+                        { key: 'jets', label: 'Число струй / расход на струю', value: `${fwJets || 'авто'} / ${fwJetFlow || 'авто'} л/с` },
+                        { key: 'pipe', label: 'Диаметр стояка (если задан), мм', value: fwDia || 'подбор по скорости' },
+                        { key: 'hg', label: 'Высота подъёма H_г, м', value: parseNum(fwRiserH) },
+                        { key: 'lhor', label: 'Длина горизонтальной части, м', value: parseNum(fwHorizL || '0') },
+                        { key: 'hose', label: 'Рукав: длина / диаметр, м / мм', value: `${fwHoseLen || '20'} / ${fwHoseDia || '51'}` },
+                        { key: 'free', label: 'Свободное давление у крана, м', value: parseNum(fwFreeHead || '14') },
+                        { key: 'guar', label: 'Гарантированный напор, м', value: fwGuarHead || 'не задан' },
+                      ]
+                    : [];
     const results = computed.kind === 'thermal-sp50'
       ? [
           { key: 'rTotal', label: 'Приведённое сопротивление R0', value: `${computed.res.rTotal.toFixed(2)} м²·°C/Вт (норма ${effectiveRReq.toFixed(2)})` },
@@ -814,7 +991,48 @@ export function BuildingModulesWorkspace({
                 { key: 'headOk', label: 'Гарантированный напор обеспечен', value: computed.res.headPasses },
                 ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
               ]
-            : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
+            : computed.kind === 'natural-draft'
+              ? [
+                  { key: 'dp', label: 'Гравитационное давление Δp, Па', value: computed.res.availablePressurePa, precision: 2 },
+                  { key: 'flow', label: 'Расход через проём L, м³/ч', value: computed.res.flowM3PerHour, precision: 1 },
+                  { key: 'pressureOk', label: 'Давление достаточно', value: computed.res.pressurePasses },
+                  { key: 'flowOk', label: 'Расход не ниже требуемого', value: computed.res.flowPasses },
+                  ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+                ]
+              : computed.kind === 'vent-balance'
+                ? [
+                    ...computed.res.branches.map(b => ({
+                      key: `br-${b.id}`,
+                      label: `${b.name}: Δp / Δp_рег / диафрагма`,
+                      value: `${b.pressureLossPa.toFixed(1)} Па / ${b.requiredRegulationPa.toFixed(1)} Па / ${b.requiredOrificeAreaMm2 !== null ? `${b.requiredOrificeAreaMm2.toFixed(0)} мм²` : '—'}`,
+                    })),
+                    { key: 'disposing', label: 'Диктующая ветвь', value: `${computed.res.disposingBranchName} (${computed.res.availablePressurePa.toFixed(1)} Па)` },
+                    { key: 'passes', label: 'Скорости в норме', value: computed.res.passes },
+                    ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+                  ]
+                : computed.kind === 'riser-balance'
+                  ? [
+                      ...computed.res.risers.map(r => ({
+                        key: `rs-${r.id}`,
+                        label: `${r.name}: v / h / h_рег / шайба`,
+                        value: `${r.velocityMS.toFixed(2)} м/с / ${r.headLossM.toFixed(2)} м / ${r.requiredThrottleM.toFixed(2)} м / ${r.requiredWasherDiameterMm !== null ? `Ø${r.requiredWasherDiameterMm.toFixed(1)} мм` : '—'}`,
+                      })),
+                      { key: 'disposing', label: 'Диктующий стояк', value: `${computed.res.disposingRiserName} (${computed.res.availableHeadM.toFixed(2)} м)` },
+                      { key: 'passes', label: 'Скорости в норме', value: computed.res.passes },
+                      ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+                    ]
+                  : computed.kind === 'fire-water'
+                    ? [
+                        { key: 'jets', label: 'Число струй / расход на струю', value: `${computed.res.jetsCount} × ${computed.res.jetFlowLPerSec} л/с` },
+                        { key: 'qtot', label: 'Суммарный расход Q, л/с', value: computed.res.totalFlowLPerSec, precision: 2 },
+                        { key: 'd', label: 'Принятый диаметр стояка, мм', value: computed.res.adoptedDiameterMm },
+                        { key: 'v', label: 'Скорость в стояке, м/с', value: computed.res.actualVelocityMS, precision: 3 },
+                        { key: 'hreq', label: 'Требуемый напор H_тр, м', value: computed.res.requiredHeadM, precision: 2 },
+                        { key: 'headOk', label: 'Напор обеспечен', value: computed.res.headPasses },
+                        { key: 'passes', label: 'Пожарный водопровод проходит', value: computed.res.passes },
+                        ...steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result })),
+                      ]
+                    : steps.map((s, idx) => ({ key: `s${idx}`, label: s.stepTitle, value: s.result }));
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId || null,
@@ -829,7 +1047,10 @@ export function BuildingModulesWorkspace({
           ? computed.res.warnings
           : computed.kind === 'water-supply'
             ? computed.res.warnings
-            : undefined,
+            : computed.kind === 'natural-draft' || computed.kind === 'vent-balance'
+              || computed.kind === 'riser-balance' || computed.kind === 'fire-water'
+              ? computed.res.warnings
+              : undefined,
     });
   };
 
@@ -1743,58 +1964,173 @@ export function BuildingModulesWorkspace({
 
       {sub === 'ventilation' && (
         <>
-          <div className="form-grid">
-            <label>Температура приточного воздуха t_пр, °C<input inputMode="decimal" value={vnSupplyT} onChange={e => setVnSupplyT(e.target.value)} /></label>
-            <label>Температура удаляемого воздуха t_у, °C<input inputMode="decimal" value={vnExtractT} onChange={e => setVnExtractT(e.target.value)} /></label>
-            <label>Допустимая скорость v_max, м/с<input inputMode="decimal" value={vnMaxV} onChange={e => setVnMaxV(e.target.value)} /></label>
-            <label>Сумма КМС ветви Σζ<input inputMode="decimal" value={vnZeta} onChange={e => setVnZeta(e.target.value)} /></label>
+          <div className="field-tab-bar" style={{ marginTop: 4 }}>
+            <button className={`field-tab-btn ${vnMode === 'exchange' ? 'active' : ''}`} onClick={() => setVnMode('exchange')}>Воздухообмен</button>
+            <button className={`field-tab-btn ${vnMode === 'natural-draft' ? 'active' : ''}`} onClick={() => setVnMode('natural-draft')}>Естественная тяга</button>
+            <button className={`field-tab-btn ${vnMode === 'branch-balance' ? 'active' : ''}`} onClick={() => setVnMode('branch-balance')}>Увязка ветвей</button>
           </div>
-          <p className="muted-copy" style={{ marginTop: 8 }}>
-            Расход воздуха — максимум из расчёта по кратностям и по теплоизбыткам; сечение круглого воздуховода подбирается по допустимой скорости из стандартного ряда, потери давления — по формуле Альтшуля.
-          </p>
-          <div className="table-wrap" style={{ marginTop: 8 }}>
-            <table className="data-table">
-              <thead>
-                <tr><th>Помещение</th><th>V, м³</th><th>Приток, 1/ч</th><th>Вытяжка, 1/ч</th><th>Теплоизбытки, Вт</th><th>Длина ветви, м</th><th /></tr>
-              </thead>
-              <tbody>
-                {vnRooms.map((row, index) => (
-                  <tr key={row.id}>
-                    <td><input style={{ minWidth: 130 }} aria-label={`Помещение ${index + 1}: наименование`} value={row.name} onChange={e => patchVnRoom(row.id, { name: e.target.value })} /></td>
-                    <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: объём, м³`} value={row.volumeM3} onChange={e => patchVnRoom(row.id, { volumeM3: e.target.value })} /></td>
-                    <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность притока, 1/ч`} value={row.supplyAch} onChange={e => patchVnRoom(row.id, { supplyAch: e.target.value })} /></td>
-                    <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность вытяжки, 1/ч`} value={row.exhaustAch} onChange={e => patchVnRoom(row.id, { exhaustAch: e.target.value })} /></td>
-                    <td><input inputMode="decimal" style={{ width: 76 }} aria-label={`Помещение ${index + 1}: теплоизбытки, Вт`} value={row.heatGainW} onChange={e => patchVnRoom(row.id, { heatGainW: e.target.value })} /></td>
-                    <td><input inputMode="decimal" style={{ width: 72 }} aria-label={`Помещение ${index + 1}: длина ветви, м`} value={row.ductLengthM} onChange={e => patchVnRoom(row.id, { ductLengthM: e.target.value })} /></td>
-                    <td><button type="button" className="secondary-button compact-button" onClick={() => removeVnRoom(row.id)} aria-label={`Удалить помещение ${row.name}`}><Trash2 size={14} /></button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="section-actions" style={{ marginTop: 8 }}>
-            <button type="button" className="secondary-button" onClick={addVnRoom}><Plus size={15} /> Добавить помещение</button>
-          </div>
+          {vnMode === 'exchange' ? (
+            <>
+              <div className="form-grid">
+                <label>Температура приточного воздуха t_пр, °C<input inputMode="decimal" value={vnSupplyT} onChange={e => setVnSupplyT(e.target.value)} /></label>
+                <label>Температура удаляемого воздуха t_у, °C<input inputMode="decimal" value={vnExtractT} onChange={e => setVnExtractT(e.target.value)} /></label>
+                <label>Допустимая скорость v_max, м/с<input inputMode="decimal" value={vnMaxV} onChange={e => setVnMaxV(e.target.value)} /></label>
+                <label>Сумма КМС ветви Σζ<input inputMode="decimal" value={vnZeta} onChange={e => setVnZeta(e.target.value)} /></label>
+              </div>
+              <p className="muted-copy" style={{ marginTop: 8 }}>
+                Расход воздуха — максимум из расчёта по кратностям и по теплоизбыткам; сечение круглого воздуховода подбирается по допустимой скорости из стандартного ряда, потери давления — по формуле Альтшуля.
+              </p>
+              <div className="table-wrap" style={{ marginTop: 8 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Помещение</th><th>V, м³</th><th>Приток, 1/ч</th><th>Вытяжка, 1/ч</th><th>Теплоизбытки, Вт</th><th>Длина ветви, м</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {vnRooms.map((row, index) => (
+                      <tr key={row.id}>
+                        <td><input style={{ minWidth: 130 }} aria-label={`Помещение ${index + 1}: наименование`} value={row.name} onChange={e => patchVnRoom(row.id, { name: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 68 }} aria-label={`Помещение ${index + 1}: объём, м³`} value={row.volumeM3} onChange={e => patchVnRoom(row.id, { volumeM3: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность притока, 1/ч`} value={row.supplyAch} onChange={e => patchVnRoom(row.id, { supplyAch: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 66 }} aria-label={`Помещение ${index + 1}: кратность вытяжки, 1/ч`} value={row.exhaustAch} onChange={e => patchVnRoom(row.id, { exhaustAch: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 76 }} aria-label={`Помещение ${index + 1}: теплоизбытки, Вт`} value={row.heatGainW} onChange={e => patchVnRoom(row.id, { heatGainW: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 72 }} aria-label={`Помещение ${index + 1}: длина ветви, м`} value={row.ductLengthM} onChange={e => patchVnRoom(row.id, { ductLengthM: e.target.value })} /></td>
+                        <td><button type="button" className="secondary-button compact-button" onClick={() => removeVnRoom(row.id)} aria-label={`Удалить помещение ${row.name}`}><Trash2 size={14} /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="section-actions" style={{ marginTop: 8 }}>
+                <button type="button" className="secondary-button" onClick={addVnRoom}><Plus size={15} /> Добавить помещение</button>
+              </div>
+            </>
+          ) : vnMode === 'natural-draft' ? (
+            <>
+              <div className="form-grid">
+                <label>Высота между проёмами h, м<input inputMode="decimal" value={ndHeight} onChange={e => setNdHeight(e.target.value)} /></label>
+                <label>Температура внутри t_в, °C<input inputMode="decimal" value={ndIn} onChange={e => setNdIn(e.target.value)} /></label>
+                <label>Температура снаружи t_н, °C<input inputMode="decimal" value={ndOut} onChange={e => setNdOut(e.target.value)} /></label>
+                <label>Площадь проёма F, м²<input inputMode="decimal" value={ndArea} onChange={e => setNdArea(e.target.value)} /></label>
+                <label>Коэффициент расхода μ<input inputMode="decimal" value={ndMu} onChange={e => setNdMu(e.target.value)} /></label>
+                <label>Требуемый расход L_тр, м³/ч<input inputMode="decimal" value={ndReqFlow} onChange={e => setNdReqFlow(e.target.value)} placeholder="не задан" /></label>
+                <label>Сопротивление тракта, Па<input inputMode="decimal" value={ndLoss} onChange={e => setNdLoss(e.target.value)} /></label>
+              </div>
+              <p className="muted-copy" style={{ marginTop: 8 }}>
+                Естественная вентиляция: Δp = g·h·(ρ_н − ρ_в), ρ = 353/(273 + t), расход через проём L = 3600·μ·F·√(2·(Δp − Δp_тракта)/ρ_в) — СП 60.13330.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="muted-copy" style={{ marginBottom: 8 }}>
+                Параллельные ветви: потери Δp = (λ·l/d + Σζ)·ρv²/2 (Альтшуль), диктующая ветвь задаёт располагаемый перепад; для остальных подбираются диафрагмы/балансировочные клапаны.
+              </p>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Ветвь</th><th>Расход, м³/ч</th><th>Ø, мм</th><th>Длина, м</th><th>Σζ</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {vnBranches.map((row, index) => (
+                      <tr key={row.id}>
+                        <td><input style={{ minWidth: 120 }} aria-label={`Ветвь ${index + 1}: наименование`} value={row.name} onChange={e => patchVnBranch(row.id, { name: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 76 }} aria-label={`Ветвь ${index + 1}: расход, м³/ч`} value={row.flowM3PerHour} onChange={e => patchVnBranch(row.id, { flowM3PerHour: e.target.value })} /></td>
+                        <td><input inputMode="numeric" style={{ width: 64 }} aria-label={`Ветвь ${index + 1}: диаметр, мм`} value={row.diameterMm} onChange={e => patchVnBranch(row.id, { diameterMm: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 64 }} aria-label={`Ветвь ${index + 1}: длина, м`} value={row.lengthM} onChange={e => patchVnBranch(row.id, { lengthM: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 56 }} aria-label={`Ветвь ${index + 1}: КМС`} value={row.localLossCoeff} onChange={e => patchVnBranch(row.id, { localLossCoeff: e.target.value })} /></td>
+                        <td><button type="button" className="secondary-button compact-button" onClick={() => removeVnBranch(row.id)} aria-label={`Удалить ветвь ${row.name}`}><Trash2 size={14} /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="section-actions" style={{ marginTop: 8 }}>
+                <button type="button" className="secondary-button" onClick={addVnBranch}><Plus size={15} /> Добавить ветвь</button>
+              </div>
+            </>
+          )}
         </>
       )}
 
       {sub === 'water-supply' && (
         <>
-          <div className="form-grid">
-            <label>Число приборов N<input inputMode="numeric" value={wsFixtures} onChange={e => setWsFixtures(e.target.value)} /></label>
-            <label>Число потребителей U<input inputMode="numeric" value={wsConsumers} onChange={e => setWsConsumers(e.target.value)} /></label>
-            <label>Норма q_hr,u, л/ч<input inputMode="decimal" value={wsHourly} onChange={e => setWsHourly(e.target.value)} /></label>
-            <label>Расход прибора q_0, л/с<input inputMode="decimal" value={wsFixtureFlow} onChange={e => setWsFixtureFlow(e.target.value)} /></label>
-            <label>Геометрическая высота H_г, м<input inputMode="decimal" value={wsGeomHead} onChange={e => setWsGeomHead(e.target.value)} /></label>
-            <label>Свободный напор H_раб, м<input inputMode="decimal" value={wsFreeHead} onChange={e => setWsFreeHead(e.target.value)} /></label>
-            <label>Длина ввода L_вв, м<input inputMode="decimal" value={wsInletLen} onChange={e => setWsInletLen(e.target.value)} /></label>
-            <label>Длина внутренней сети L_с, м<input inputMode="decimal" value={wsNetLen} onChange={e => setWsNetLen(e.target.value)} /></label>
-            <label>Прочие стоки, л/с<input inputMode="decimal" value={wsOtherWaste} onChange={e => setWsOtherWaste(e.target.value)} /></label>
-            <label>Гарантированный напор H_гар, м<input inputMode="decimal" value={wsGuarHead} onChange={e => setWsGuarHead(e.target.value)} /></label>
+          <div className="field-tab-bar" style={{ marginTop: 4 }}>
+            <button className={`field-tab-btn ${wsMode === 'inlet' ? 'active' : ''}`} onClick={() => setWsMode('inlet')}>Ввод и водомер</button>
+            <button className={`field-tab-btn ${wsMode === 'riser-balance' ? 'active' : ''}`} onClick={() => setWsMode('riser-balance')}>Увязка стояков</button>
+            <button className={`field-tab-btn ${wsMode === 'fire-water' ? 'active' : ''}`} onClick={() => setWsMode('fire-water')}>Пожарный водопровод</button>
           </div>
-          <p className="muted-copy" style={{ marginTop: 8 }}>
-            P = q_hr,u·U/(q_0·N·3600), расчётный расход q = 5·q_0·α(N·P); ввод — не менее {WATER_INLET_MIN_DIAMETER_MM} мм, скорость воды не более {WATER_MAX_VELOCITY_MS} м/с.
-          </p>
+          {wsMode === 'inlet' ? (
+            <>
+              <div className="form-grid">
+                <label>Число приборов N<input inputMode="numeric" value={wsFixtures} onChange={e => setWsFixtures(e.target.value)} /></label>
+                <label>Число потребителей U<input inputMode="numeric" value={wsConsumers} onChange={e => setWsConsumers(e.target.value)} /></label>
+                <label>Норма q_hr,u, л/ч<input inputMode="decimal" value={wsHourly} onChange={e => setWsHourly(e.target.value)} /></label>
+                <label>Расход прибора q_0, л/с<input inputMode="decimal" value={wsFixtureFlow} onChange={e => setWsFixtureFlow(e.target.value)} /></label>
+                <label>Геометрическая высота H_г, м<input inputMode="decimal" value={wsGeomHead} onChange={e => setWsGeomHead(e.target.value)} /></label>
+                <label>Свободный напор H_раб, м<input inputMode="decimal" value={wsFreeHead} onChange={e => setWsFreeHead(e.target.value)} /></label>
+                <label>Длина ввода L_вв, м<input inputMode="decimal" value={wsInletLen} onChange={e => setWsInletLen(e.target.value)} /></label>
+                <label>Длина внутренней сети L_с, м<input inputMode="decimal" value={wsNetLen} onChange={e => setWsNetLen(e.target.value)} /></label>
+                <label>Прочие стоки, л/с<input inputMode="decimal" value={wsOtherWaste} onChange={e => setWsOtherWaste(e.target.value)} /></label>
+                <label>Гарантированный напор H_гар, м<input inputMode="decimal" value={wsGuarHead} onChange={e => setWsGuarHead(e.target.value)} /></label>
+              </div>
+              <p className="muted-copy" style={{ marginTop: 8 }}>
+                P = q_hr,u·U/(q_0·N·3600), расчётный расход q = 5·q_0·α(N·P); ввод — не менее {WATER_INLET_MIN_DIAMETER_MM} мм, скорость воды не более {WATER_MAX_VELOCITY_MS} м/с.
+              </p>
+            </>
+          ) : wsMode === 'riser-balance' ? (
+            <>
+              <p className="muted-copy" style={{ marginBottom: 8 }}>
+                Гидравлическая увязка стояков: h_i = (λ·l/d + Σζ)·v²/(2g); диктующий стояк задаёт располагаемый напор, для остальных подбираются балансировочные клапаны/шайбы h_рег = h_дикт − h_i.
+              </p>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Стояк</th><th>Расход, л/с</th><th>Ø, мм</th><th>Длина, м</th><th>Σζ</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {wsRisers.map((row, index) => (
+                      <tr key={row.id}>
+                        <td><input style={{ minWidth: 120 }} aria-label={`Стояк ${index + 1}: наименование`} value={row.name} onChange={e => patchWsRiser(row.id, { name: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 70 }} aria-label={`Стояк ${index + 1}: расход, л/с`} value={row.flowLPerSec} onChange={e => patchWsRiser(row.id, { flowLPerSec: e.target.value })} /></td>
+                        <td><input inputMode="numeric" style={{ width: 64 }} aria-label={`Стояк ${index + 1}: диаметр, мм`} value={row.diameterMm} onChange={e => patchWsRiser(row.id, { diameterMm: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 64 }} aria-label={`Стояк ${index + 1}: длина, м`} value={row.lengthM} onChange={e => patchWsRiser(row.id, { lengthM: e.target.value })} /></td>
+                        <td><input inputMode="decimal" style={{ width: 56 }} aria-label={`Стояк ${index + 1}: КМС`} value={row.localLossCoeff} onChange={e => patchWsRiser(row.id, { localLossCoeff: e.target.value })} /></td>
+                        <td><button type="button" className="secondary-button compact-button" onClick={() => removeWsRiser(row.id)} aria-label={`Удалить стояк ${row.name}`}><Trash2 size={14} /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="section-actions" style={{ marginTop: 8 }}>
+                <button type="button" className="secondary-button" onClick={addWsRiser}><Plus size={15} /> Добавить стояк</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="form-grid">
+                <label>Назначение здания
+                  <select value={fwKind} onChange={e => setFwKind(e.target.value as FireBuildingKind)}>
+                    {(Object.keys(FIRE_BUILDING_KIND_LABELS) as FireBuildingKind[]).map(k => (
+                      <option key={k} value={k}>{FIRE_BUILDING_KIND_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Строительный объём, м³<input inputMode="decimal" value={fwVolume} onChange={e => setFwVolume(e.target.value)} /></label>
+                <label>Число струй (пусто — авто {suggestFireJets(fwKind, parseNum(fwVolume) || 1).jets})<input inputMode="numeric" value={fwJets} onChange={e => setFwJets(e.target.value)} placeholder="авто" /></label>
+                <label>Расход на струю, л/с (пусто — авто {suggestFireJets(fwKind, parseNum(fwVolume) || 1).flowPerJetLPerSec})<input inputMode="decimal" value={fwJetFlow} onChange={e => setFwJetFlow(e.target.value)} placeholder="авто" /></label>
+                <label>Диаметр стояка, мм (пусто — подбор)<input inputMode="numeric" value={fwDia} onChange={e => setFwDia(e.target.value)} placeholder="по скорости" /></label>
+                <label>Высота подъёма H_г, м<input inputMode="decimal" value={fwRiserH} onChange={e => setFwRiserH(e.target.value)} /></label>
+                <label>Длина горизонтальной части, м<input inputMode="decimal" value={fwHorizL} onChange={e => setFwHorizL(e.target.value)} /></label>
+                <label>Длина рукава, м<input inputMode="decimal" value={fwHoseLen} onChange={e => setFwHoseLen(e.target.value)} /></label>
+                <label>Диаметр рукава, мм<input inputMode="numeric" value={fwHoseDia} onChange={e => setFwHoseDia(e.target.value)} /></label>
+                <label>Свободное давление у крана, м<input inputMode="decimal" value={fwFreeHead} onChange={e => setFwFreeHead(e.target.value)} /></label>
+                <label>КМС стояка Σζ<input inputMode="decimal" value={fwZeta} onChange={e => setFwZeta(e.target.value)} /></label>
+                <label>Гарантированный напор на вводе, м<input inputMode="decimal" value={fwGuarHead} onChange={e => setFwGuarHead(e.target.value)} placeholder="не проверяется" /></label>
+              </div>
+              <p className="muted-copy" style={{ marginTop: 8 }}>
+                СП 10.13130: Q = n_струй·q_струи; диаметр стояка по скорости ≤ {WATER_MAX_VELOCITY_MS} м/с; требуемый напор H_тр = H_г + h_стояка + h_рукава + H_своб.
+              </p>
+            </>
+          )}
         </>
       )}
 
@@ -2130,6 +2466,96 @@ export function BuildingModulesWorkspace({
                 <div className="metric-card"><span>Водомер и потери напора</span><b>Ду{computed.res.meter.du} · h = {fmt(computed.res.meterLossM, 2)} м</b><small>{computed.res.meter.kind === 'vane' ? 'Крыльчатый' : 'Турбинный'}, q_ном {computed.res.meter.nominalFlowM3PerHour} м³/ч · {computed.res.meterLossPasses ? 'OK' : 'МАЛО СЕЧЕНИЕ'}</small></div>
                 <div className="metric-card"><span>Требуемый напор H_тр</span><b>{fmt(computed.res.requiredHeadM, 2)} м</b><small>H_г + H_раб + h_труб {fmt(computed.res.inletHeadLossM, 3)} + h_вод {fmt(computed.res.meterLossM, 2)}</small></div>
                 <div className="metric-card"><span>Проверка напора</span><b>{computed.res.headPasses ? 'НАПОР ОК' : 'НЕ ХВАТАЕТ'}</b><small>{computed.res.headPasses ? `≤ H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м` : `Дефицит ${fmt(computed.res.pumpHeadDeficitM, 2)} м при H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м`}</small></div>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'natural-draft' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Гравитационное давление Δp</span><b>{fmt(computed.res.availablePressurePa, 2)} Па</b><small>ρ_в = {fmt(computed.res.densityIndoorKgM3, 3)} · ρ_н = {fmt(computed.res.densityOutdoorKgM3, 3)} кг/м³</small></div>
+                <div className="metric-card"><span>Расход через проём L</span><b>{fmt(computed.res.flowM3PerHour, 0)} м³/ч</b><small>F = {fmt(computed.res.openingAreaM2, 2)} м² · μ = {fmt(computed.res.dischargeCoeff, 2)} · Δp_тракта = {fmt(computed.res.pressureLossPa, 1)} Па</small></div>
+                <div className="metric-card"><span>Проверка тяги</span><b>{computed.res.passes ? 'ТЯГА ОБЕСПЕЧЕНА' : 'НЕДОСТАТОЧНО'}</b><small>{computed.res.pressurePasses ? 'давление ≥ сопротивления' : 'давление ниже сопротивления'} · {computed.res.flowPasses ? 'расход ≥ требуемого' : 'расход ниже требуемого'}</small></div>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'vent-balance' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Диктующая ветвь</span><b>{computed.res.disposingBranchName}</b><small>Располагаемый перепад {fmt(computed.res.availablePressurePa, 1)} Па</small></div>
+                <div className="metric-card"><span>Суммарный расход</span><b>{fmt(computed.res.totalFlowM3PerHour, 0)} м³/ч</b><small>ветвей: {computed.res.branches.length}</small></div>
+                <div className="metric-card"><span>Ветви к регулировке</span><b>{computed.res.regulatedBranchesCount}</b><small>диафрагмы/балансировочные клапаны</small></div>
+                <div className="metric-card"><span>Максимальная скорость</span><b>{fmt(computed.res.maxVelocityMS, 2)} м/с</b><small>{computed.res.passes ? 'в норме' : 'выше допуска'}</small></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th>Ветвь</th><th>Расход, м³/ч</th><th>v, м/с</th><th>Δp, Па</th><th>Δp_рег, Па</th><th>Диафрагма, мм²</th><th>Отклонение до увязки, %</th></tr></thead>
+                  <tbody>
+                    {computed.res.branches.map(b => (
+                      <tr key={b.id}>
+                        <td><b>{b.name}</b></td>
+                        <td>{fmt(b.flowM3PerHour, 0)}</td>
+                        <td>{fmt(b.velocityMS, 2)}</td>
+                        <td>{fmt(b.pressureLossPa, 1)}</td>
+                        <td><b>{fmt(b.requiredRegulationPa, 1)}</b></td>
+                        <td>{b.requiredOrificeAreaMm2 !== null ? fmt(b.requiredOrificeAreaMm2, 0) : '—'}</td>
+                        <td>{fmt(b.unregulatedDeviationPct, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'riser-balance' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Диктующий стояк</span><b>{computed.res.disposingRiserName}</b><small>Располагаемый напор {fmt(computed.res.availableHeadM, 2)} м</small></div>
+                <div className="metric-card"><span>Стояки к увязке</span><b>{computed.res.regulatedRisersCount}</b><small>из {computed.res.risers.length} · клапаны/шайбы</small></div>
+                <div className="metric-card"><span>Максимальная скорость</span><b>{fmt(computed.res.maxVelocityMS, 2)} м/с</b><small>{computed.res.passes ? 'в норме' : 'выше допуска'}</small></div>
+              </div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data-table">
+                  <thead><tr><th>Стояк</th><th>q, л/с</th><th>v, м/с</th><th>h, м</th><th>h_рег, м</th><th>Шайба Ø, мм</th><th>Отклонение до увязки, %</th></tr></thead>
+                  <tbody>
+                    {computed.res.risers.map(r => (
+                      <tr key={r.id}>
+                        <td><b>{r.name}</b></td>
+                        <td>{fmt(r.flowLPerSec, 2)}</td>
+                        <td>{fmt(r.velocityMS, 2)}</td>
+                        <td>{fmt(r.headLossM, 2)}</td>
+                        <td><b>{fmt(r.requiredThrottleM, 2)}</b></td>
+                        <td>{r.requiredWasherDiameterMm !== null ? fmt(r.requiredWasherDiameterMm, 1) : '—'}</td>
+                        <td>{fmt(r.unregulatedDeviationPct, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="info-banner" style={{ marginTop: 10 }}>
+                {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            </>
+          )}
+
+          {computed.kind === 'fire-water' && (
+            <>
+              <div className="metric-grid" style={{ marginTop: 12 }}>
+                <div className="metric-card"><span>Расход пожарного водопровода</span><b>{computed.res.jetsCount} × {fmt(computed.res.jetFlowLPerSec, 1)} = {fmt(computed.res.totalFlowLPerSec, 2)} л/с</b><small>{FIRE_BUILDING_KIND_LABELS[computed.res.buildingKind]} · {fmt(computed.res.buildingVolumeM3, 0)} м³ · {fmt(computed.res.totalFlowM3PerHour, 1)} м³/ч</small></div>
+                <div className="metric-card"><span>Пожарный стояк</span><b>Ø{computed.res.adoptedDiameterMm} мм · {fmt(computed.res.actualVelocityMS, 2)} м/с</b><small>треб. Ø {fmt(computed.res.requiredDiameterMm, 1)} мм · v ≤ {WATER_MAX_VELOCITY_MS} м/с</small></div>
+                <div className="metric-card"><span>Требуемый напор H_тр</span><b>{fmt(computed.res.requiredHeadM, 2)} м</b><small>h_ст = {fmt(computed.res.standpipeLossM, 2)} м · h_рук = {fmt(computed.res.hoseLossM, 2)} м</small></div>
+                <div className="metric-card"><span>Проверка напора</span><b>{computed.res.passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ'}</b><small>{computed.res.guaranteedHeadM !== null ? (computed.res.headPasses ? `≤ H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м` : `дефицит ${fmt(computed.res.pumpDeficitM, 2)} м при H_гар ${fmt(computed.res.guaranteedHeadM, 1)} м`) : 'H_гар не задан'}</small></div>
               </div>
               <div className="info-banner" style={{ marginTop: 10 }}>
                 {computed.res.warnings.map((w, i) => <div key={i}>• {w}</div>)}

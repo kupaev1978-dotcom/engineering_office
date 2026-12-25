@@ -273,3 +273,361 @@ export function calculateWaterSupplyAndInlet(args: {
     warnings,
   };
 }
+
+
+
+// =========================================================================
+// ГИДРАВЛИЧЕСКАЯ УВЯЗКА СТОЯКОВ И ПОЖАРНЫЙ ВОДОПРОВОД (СП 30.13330, СП 10.13130)
+// =========================================================================
+
+export interface WaterRiserInput {
+  id: string;
+  name: string;
+  flowLPerSec: number;
+  diameterMm: number;
+  lengthM: number;
+  localLossCoeff?: number;
+}
+
+export interface WaterRiserBalanceItem {
+  id: string;
+  name: string;
+  flowLPerSec: number;
+  diameterMm: number;
+  velocityMS: number;
+  velocityPasses: boolean;
+  headLossM: number;
+  /** Требуемое сопротивление балансировочного клапана/шайбы, м. */
+  requiredThrottleM: number;
+  /** Диаметр шайбы-диафрагмы для требуемого сопротивления, мм (null — не нужна). */
+  requiredWasherDiameterMm: number | null;
+  unregulatedDeviationPct: number;
+  balancedHeadLossM: number;
+}
+
+export interface WaterRiserBalanceResult {
+  risers: WaterRiserBalanceItem[];
+  disposingRiserName: string;
+  availableHeadM: number;
+  maxVelocityMS: number;
+  regulatedRisersCount: number;
+  velocityPasses: boolean;
+  passes: boolean;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/**
+ * Гидравлическая увязка стояков внутреннего водопровода (СП 30.13330):
+ * потери стояка h_i = (λ·l_i/d_i + Σζ_i)·v_i²/(2g) (λ — Альтшуль), диктующий стояк — с максимумом потерь,
+ * для остальных подбирается сопротивление балансировочного клапана/диафрагмы h_рег = h_дикт − h_i
+ * и диаметр шайбы из Q = μ·A·√(2g·h_рег), μ = 0,6.
+ */
+export function balanceWaterRisers(args: {
+  risers: readonly WaterRiserInput[];
+  maxVelocityMS?: number;
+}): WaterRiserBalanceResult {
+  if (!args.risers.length) throw new RangeError('Добавьте хотя бы один стояк.');
+  const maxVelocityMS = args.maxVelocityMS ?? WATER_MAX_VELOCITY_MS;
+  positive(maxVelocityMS, 'Допустимая скорость воды, м/с');
+
+  const computed = args.risers.map((riser, index) => {
+    const name = riser.name.trim() || `Стояк ${index + 1}`;
+    positive(riser.flowLPerSec, `«${name}»: расход воды, л/с`);
+    positive(riser.diameterMm, `«${name}»: диаметр, мм`);
+    positive(riser.lengthM, `«${name}»: длина стояка, м`);
+    const zeta = riser.localLossCoeff ?? 3;
+    nonNeg(zeta, `«${name}»: КМС Σζ`);
+    const dM = riser.diameterMm / 1000;
+    const areaM2 = (Math.PI * dM * dM) / 4;
+    const velocityMS = (riser.flowLPerSec / 1000) / areaM2;
+    const reynolds = Math.max(100, (velocityMS * dM) / WATER_KINEMATIC_VISCOSITY_M2_S);
+    const lambda = 0.11 * Math.pow(WATER_PIPE_ROUGHNESS_M / dM + 68 / reynolds, 0.25);
+    const headLossM = (lambda * (riser.lengthM / dM) + zeta) * (velocityMS * velocityMS) / (2 * GRAVITY);
+    return {
+      id: riser.id,
+      name,
+      flowLPerSec: riser.flowLPerSec,
+      diameterMm: riser.diameterMm,
+      velocityMS,
+      velocityPasses: velocityMS <= maxVelocityMS + 1e-9,
+      headLossM,
+    };
+  });
+
+  const disposing = computed.reduce((best, item) => (item.headLossM > best.headLossM ? item : best), computed[0]);
+  const availableHeadM = disposing.headLossM;
+  const risers: WaterRiserBalanceItem[] = computed.map(item => {
+    const requiredThrottleM = Math.max(0, availableHeadM - item.headLossM);
+    let requiredWasherDiameterMm: number | null = null;
+    if (requiredThrottleM > 0.005) {
+      const qM3S = item.flowLPerSec / 1000;
+      const areaM2 = qM3S / (0.6 * Math.sqrt(2 * GRAVITY * requiredThrottleM));
+      requiredWasherDiameterMm = Math.sqrt((4 * areaM2) / Math.PI) * 1000;
+    }
+    return {
+      id: item.id,
+      name: item.name,
+      flowLPerSec: item.flowLPerSec,
+      diameterMm: item.diameterMm,
+      velocityMS: item.velocityMS,
+      velocityPasses: item.velocityPasses,
+      headLossM: item.headLossM,
+      requiredThrottleM,
+      requiredWasherDiameterMm,
+      unregulatedDeviationPct: availableHeadM > 1e-9 ? (Math.abs(availableHeadM - item.headLossM) / availableHeadM) * 100 : 0,
+      balancedHeadLossM: availableHeadM,
+    };
+  });
+
+  const maxVelocity = Math.max(...computed.map(item => item.velocityMS));
+  const velocityPasses = computed.every(item => item.velocityPasses);
+  const regulatedRisersCount = risers.filter(r => r.requiredThrottleM > 0.005).length;
+  const passes = velocityPasses;
+
+  const warnings: string[] = [
+    'Расчёт оценочный по СП 30.13330: потери напора по формуле Альтшуля (k_э = 0,2 мм), местные сопротивления приняты суммой Σζ на стояк; увязка — балансировочными клапанами или шайбами-диафрагмами. Уточните диаметры стояков, КМС и потери в обвязке по аксонометрической схеме ВК.',
+  ];
+  if (regulatedRisersCount > 0) {
+    warnings.push(`Требуется гидравлическая увязка ${regulatedRisersCount} стояк${regulatedRisersCount === 1 ? 'а' : 'ов'} из ${risers.length}: потери ниже диктующего стояка «${disposing.name}» (${availableHeadM.toFixed(2)} м).`);
+  }
+  if (!velocityPasses) {
+    warnings.push(`Скорость воды ${maxVelocity.toFixed(2)} м/с превышает допустимую ${maxVelocityMS.toFixed(1)} м/с — увеличьте диаметр стояка.`);
+  }
+
+  const riserLines = risers
+    .map(r => `«${r.name}»: v=${r.velocityMS.toFixed(2)} м/с, h=${r.headLossM.toFixed(2)} м, h_рег=${r.requiredThrottleM.toFixed(2)} м${r.requiredWasherDiameterMm !== null ? ` (шайба Ø${r.requiredWasherDiameterMm.toFixed(1)} мм)` : ''}`)
+    .join('; ');
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Потери напора по стоякам',
+      formula: 'λ = 0,11·(k_э/d + 68/Re)^0,25;  h_i = (λ·l_i/d_i + Σζ_i)·v_i²/(2g)',
+      substitution: riserLines,
+      result: `диктующий стояк «${disposing.name}»: h = ${availableHeadM.toFixed(2)} м`,
+      clauseRef: 'СП 30.13330 (гидравлический расчёт)',
+    },
+    {
+      stepTitle: 'Гидравлическая увязка стояков',
+      formula: 'h_расп = max h_i;  h_рег,i = h_расп − h_i;  d_шайбы = √(4Q/(π·μ·√(2g·h_рег)))',
+      substitution: `h_расп = ${availableHeadM.toFixed(2)} м; стояков к увязке: ${regulatedRisersCount} из ${risers.length}`,
+      result: regulatedRisersCount > 0 ? `увязка клапанами/шайбами на ${regulatedRisersCount} стояках` : 'стояки увязаны без диафрагм',
+      clauseRef: 'СП 30.13330',
+    },
+    {
+      stepTitle: 'Проверка скоростей движения воды',
+      formula: 'v_i ≤ v_max',
+      substitution: `v_max = ${maxVelocityMS.toFixed(1)} м/с; фактически до ${maxVelocity.toFixed(2)} м/с`,
+      result: velocityPasses ? 'СКОРОСТИ В НОРМЕ' : 'СКОРОСТЬ ПРЕВЫШЕНА',
+      clauseRef: 'СП 30.13330',
+    },
+  ];
+
+  return {
+    risers,
+    disposingRiserName: disposing.name,
+    availableHeadM,
+    maxVelocityMS: maxVelocity,
+    regulatedRisersCount,
+    velocityPasses,
+    passes,
+    warnings,
+    steps,
+  };
+}
+
+export type FireBuildingKind = 'residential' | 'public' | 'industrial' | 'warehouse';
+
+export const FIRE_BUILDING_KIND_LABELS: Record<FireBuildingKind, string> = {
+  residential: 'Жилое здание',
+  public: 'Общественное здание',
+  industrial: 'Производственное здание',
+  warehouse: 'Складское здание',
+};
+
+/** Ориентировочное число струй и расход на струю по СП 10.13130 (уточняется по таблицам 7.1–7.2 для конкретного здания). */
+export function suggestFireJets(kind: FireBuildingKind, volumeM3: number): { jets: number; flowPerJetLPerSec: number } {
+  positive(volumeM3, 'Строительный объём здания, м³');
+  if (kind === 'industrial' || kind === 'warehouse') {
+    if (volumeM3 <= 5000) return { jets: 1, flowPerJetLPerSec: 2.5 };
+    if (volumeM3 <= 50000) return { jets: 2, flowPerJetLPerSec: 5.0 };
+    return { jets: 2, flowPerJetLPerSec: 5.0 };
+  }
+  if (volumeM3 <= 5000) return { jets: 1, flowPerJetLPerSec: 2.5 };
+  if (volumeM3 <= 25000) return { jets: 2, flowPerJetLPerSec: 2.5 };
+  return { jets: 2, flowPerJetLPerSec: 5.0 };
+}
+
+export interface FireWaterSupplyResult {
+  buildingKind: FireBuildingKind;
+  buildingVolumeM3: number;
+  jetsCount: number;
+  jetFlowLPerSec: number;
+  totalFlowLPerSec: number;
+  totalFlowM3PerHour: number;
+  requiredDiameterMm: number;
+  adoptedDiameterMm: number;
+  actualVelocityMS: number;
+  velocityPasses: boolean;
+  standpipeLossM: number;
+  hoseLossM: number;
+  requiredHeadM: number;
+  guaranteedHeadM: number | null;
+  headPasses: boolean;
+  pumpDeficitM: number;
+  passes: boolean;
+  warnings: string[];
+  steps: CalculationStep[];
+}
+
+/**
+ * Внутренний противопожарный водопровод (СП 10.13130, СП 30.13330):
+ * число струй и минимальный расход на струю по объёму и назначению здания (ориентировочно),
+ * суммарный расход Q = n·q, подбор диаметра пожарного стояка по скорости ≤ 3 м/с,
+ * потери в стояке и пожарном рукаве, требуемый напор у насоса H_тр = H_геом + h_стояка + h_рукава + H_своб.
+ */
+export function calculateFireWaterSupply(args: {
+  buildingKind: FireBuildingKind;
+  buildingVolumeM3: number;
+  /** Число струй (если не задано — по объёму и назначению здания). */
+  jetsCount?: number;
+  /** Расход на одну струю, л/с (если не задан — по объёму и назначению). */
+  jetFlowLPerSec?: number;
+  /** Диаметр пожарного стояка, мм (если не задан — подбирается по скорости). */
+  standpipeDiameterMm?: number;
+  /** Высота подъёма (геометрическая), м. */
+  riserHeightM: number;
+  /** Длина горизонтальной части и стояка, м. */
+  horizontalLengthM?: number;
+  hoseLengthM?: number;
+  hoseDiameterMm?: number;
+  /** Свободное давление у диктующего крана, м (по умолчанию 14). */
+  freeHeadM?: number;
+  /** Сумма КМС стояка, по умолчанию 2. */
+  localLossCoeff?: number;
+  /** Гарантированный напор на вводе, м (если задан — проверяется). */
+  guaranteedHeadM?: number;
+}): FireWaterSupplyResult {
+  const kindLabel = FIRE_BUILDING_KIND_LABELS[args.buildingKind];
+  if (!kindLabel) throw new RangeError('Выберите назначение здания для расчёта пожарного водопровода.');
+  positive(args.buildingVolumeM3, 'Строительный объём здания, м³');
+  positive(args.riserHeightM, 'Высота подъёма H_г, м');
+  const horizontalLengthM = args.horizontalLengthM ?? 0;
+  nonNeg(horizontalLengthM, 'Длина горизонтальной части, м');
+  const hoseLengthM = args.hoseLengthM ?? 20;
+  positive(hoseLengthM, 'Длина пожарного рукава, м');
+  const hoseDiameterMm = args.hoseDiameterMm ?? 51;
+  positive(hoseDiameterMm, 'Диаметр пожарного рукава, мм');
+  const freeHeadM = args.freeHeadM ?? 14;
+  nonNeg(freeHeadM, 'Свободное давление у крана, м');
+  const localLossCoeff = args.localLossCoeff ?? 2;
+  nonNeg(localLossCoeff, 'КМС стояка Σζ');
+  const suggested = suggestFireJets(args.buildingKind, args.buildingVolumeM3);
+  const jetsCount = args.jetsCount !== undefined ? Math.round(args.jetsCount) : suggested.jets;
+  if (!Number.isInteger(jetsCount) || jetsCount < 1) throw new RangeError('Число струй должно быть целым ≥ 1.');
+  const jetFlowLPerSec = args.jetFlowLPerSec ?? suggested.flowPerJetLPerSec;
+  positive(jetFlowLPerSec, 'Расход на одну струю, л/с');
+  let guaranteedHead: number | null = null;
+  if (args.guaranteedHeadM !== undefined) {
+    nonNeg(args.guaranteedHeadM, 'Гарантированный напор, м');
+    guaranteedHead = args.guaranteedHeadM;
+  }
+
+  const totalFlowLPerSec = jetsCount * jetFlowLPerSec;
+  const totalFlowM3PerHour = totalFlowLPerSec * 3.6;
+  const requiredDiameterMm = Math.sqrt((4 * (totalFlowLPerSec / 1000) / (Math.PI * WATER_MAX_VELOCITY_MS))) * 1000;
+  let adoptedDiameterMm: number;
+  if (args.standpipeDiameterMm !== undefined) {
+    positive(args.standpipeDiameterMm, 'Диаметр пожарного стояка, мм');
+    adoptedDiameterMm = args.standpipeDiameterMm;
+  } else {
+    adoptedDiameterMm = WATER_PIPE_DIAMETERS_MM.find(d => d >= Math.max(requiredDiameterMm, 50) - 1e-9)
+      ?? Math.ceil(Math.max(requiredDiameterMm, 50) / 50) * 50;
+  }
+  const dM = adoptedDiameterMm / 1000;
+  const areaM2 = (Math.PI * dM * dM) / 4;
+  const actualVelocityMS = (totalFlowLPerSec / 1000) / areaM2;
+  const velocityPasses = actualVelocityMS <= WATER_MAX_VELOCITY_MS + 1e-9;
+
+  const singleFlowM3S = jetFlowLPerSec / 1000;
+  const standpipeReynolds = Math.max(100, (actualVelocityMS * dM) / WATER_KINEMATIC_VISCOSITY_M2_S);
+  const standpipeLambda = 0.11 * Math.pow(WATER_PIPE_ROUGHNESS_M / dM + 68 / standpipeReynolds, 0.25);
+  const standpipeLength = args.riserHeightM + horizontalLengthM;
+  const standpipeLossM = (standpipeLambda * (standpipeLength / dM) + localLossCoeff)
+    * (actualVelocityMS * actualVelocityMS) / (2 * GRAVITY);
+
+  // Рукав у диктующего крана: расход одной струи через рукав (пожарный ствол с насадком добавляет потери)
+  const hoseDm = hoseDiameterMm / 1000;
+  const hoseAreaM2 = (Math.PI * hoseDm * hoseDm) / 4;
+  const hoseVelocity = singleFlowM3S / hoseAreaM2;
+  const hoseReynolds = Math.max(100, (hoseVelocity * hoseDm) / WATER_KINEMATIC_VISCOSITY_M2_S);
+  const hoseLambda = 0.11 * Math.pow(WATER_PIPE_ROUGHNESS_M / hoseDm + 68 / hoseReynolds, 0.25);
+  const hoseLossM = (hoseLambda * (hoseLengthM / hoseDm) + 1.5) * (hoseVelocity * hoseVelocity) / (2 * GRAVITY);
+
+  const requiredHeadM = args.riserHeightM + standpipeLossM + hoseLossM + freeHeadM;
+  const headPasses = guaranteedHead === null ? true : requiredHeadM <= guaranteedHead + 1e-9;
+  const pumpDeficitM = guaranteedHead === null ? 0 : Math.max(0, requiredHeadM - guaranteedHead);
+  const passes = velocityPasses && headPasses;
+
+  const warnings: string[] = [
+    'Расчёт оценочный по СП 10.13130 и СП 30.13330: число струй и минимальный расход приняты ориентировочно по объёму и назначению здания (уточните по табл. 7.1–7.2 СП 10.13130 с учётом степени огнестойкости и категории); потери — по Альтшулю, свободное давление у крана — по условию компактной струи.',
+  ];
+  if (!velocityPasses) {
+    warnings.push(`Скорость в пожарном стояке ${actualVelocityMS.toFixed(2)} м/с выше ${WATER_MAX_VELOCITY_MS.toFixed(1)} м/с — увеличьте диаметр стояка.`);
+  }
+  if (guaranteedHead !== null && !headPasses) {
+    warnings.push(`Требуемый напор ${requiredHeadM.toFixed(1)} м превышает гарантированный ${guaranteedHead.toFixed(1)} м на ${pumpDeficitM.toFixed(1)} м — предусмотрите повысительный пожарный насос.`);
+  }
+
+  const steps: CalculationStep[] = [
+    {
+      stepTitle: 'Расход пожарного водопровода',
+      formula: 'Q = n_струй · q_струи',
+      substitution: `${kindLabel}, объём ${args.buildingVolumeM3} м³ → ${jetsCount} струи(и) × ${jetFlowLPerSec} л/с = ${totalFlowLPerSec.toFixed(2)} л/с (${totalFlowM3PerHour.toFixed(1)} м³/ч)`,
+      result: `Q = ${totalFlowLPerSec.toFixed(2)} л/с`,
+      clauseRef: 'СП 10.13130 (табл. 7.1–7.2)',
+    },
+    {
+      stepTitle: 'Диаметр и скорость в пожарном стояке',
+      formula: 'A = Q/(1000·v_max);  d = √(4A/π);  v = (Q/1000)/A',
+      substitution: `v_max = ${WATER_MAX_VELOCITY_MS.toFixed(1)} м/с; требуемый Ø ${requiredDiameterMm.toFixed(1)} мм; принят Ø${adoptedDiameterMm} мм; v = ${actualVelocityMS.toFixed(3)} м/с ${velocityPasses ? '≤' : '>'} ${WATER_MAX_VELOCITY_MS.toFixed(1)} м/с`,
+      result: `Ø${adoptedDiameterMm} мм · v = ${actualVelocityMS.toFixed(2)} м/с`,
+      clauseRef: 'СП 10.13130 / СП 30.13330',
+    },
+    {
+      stepTitle: 'Потери напора в стояке и рукаве',
+      formula: 'h_ст = (λ·l_ст/d_ст + Σζ)·v_ст²/(2g);  h_рук = (λ·l_рук/d_рук + 1,5)·v_рук²/(2g)',
+      substitution: `h_ст = ${standpipeLossM.toFixed(2)} м при l = ${standpipeLength.toFixed(1)} м; h_рук = ${hoseLossM.toFixed(2)} м при Ø${hoseDiameterMm}×${hoseLengthM} м (v = ${hoseVelocity.toFixed(2)} м/с)`,
+      result: `h_ст = ${standpipeLossM.toFixed(2)} м · h_рук = ${hoseLossM.toFixed(2)} м`,
+      clauseRef: 'СП 30.13330',
+    },
+    {
+      stepTitle: 'Требуемый напор у пожарного насоса',
+      formula: 'H_тр = H_г + h_ст + h_рук + H_своб',
+      substitution: `H_тр = ${args.riserHeightM.toFixed(1)} + ${standpipeLossM.toFixed(2)} + ${hoseLossM.toFixed(2)} + ${freeHeadM.toFixed(1)} = ${requiredHeadM.toFixed(2)} м${guaranteedHead !== null ? `; H_гар = ${guaranteedHead.toFixed(1)} м ${headPasses ? '≥' : '<'} H_тр` : '; H_гар не задан'}`,
+      result: `H_тр = ${requiredHeadM.toFixed(1)} м${guaranteedHead !== null ? (headPasses ? ' — НАПОР ОБЕСПЕЧЕН' : ` — дефицит ${pumpDeficitM.toFixed(1)} м`) : ''}`,
+      clauseRef: 'СП 10.13130 / СП 30.13330',
+    },
+  ];
+
+  return {
+    buildingKind: args.buildingKind,
+    buildingVolumeM3: args.buildingVolumeM3,
+    jetsCount,
+    jetFlowLPerSec,
+    totalFlowLPerSec,
+    totalFlowM3PerHour,
+    requiredDiameterMm,
+    adoptedDiameterMm,
+    actualVelocityMS,
+    velocityPasses,
+    standpipeLossM,
+    hoseLossM,
+    requiredHeadM,
+    guaranteedHeadM: guaranteedHead,
+    headPasses,
+    pumpDeficitM,
+    passes,
+    warnings,
+    steps,
+  };
+}

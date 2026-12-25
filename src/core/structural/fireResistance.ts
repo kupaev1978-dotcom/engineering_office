@@ -189,12 +189,15 @@ export function checkFireResistance(args: {
   const requiredEffectiveRatingMin = loadAdjustmentFactor > 0 ? requiredRatingMin / loadAdjustmentFactor : requiredRatingMin;
 
   const warnings: string[] = [
-    'Расчёт оценочный: требуемые пределы приняты по степени огнестойкости здания (СП 2.13130, табл. 21), табличные минимальные размеры ЖБ сечения и приведённая толщина стали — справочная аппроксимация (EN 1992-1-2 / EN 1993-1-2); уточните по СП 2.13130, проектной документации и сертификату огнезащитного состава.',
+    'Расчёт оценочный: требуемые пределы приняты по степени огнестойкости здания (СП 2.13130, табл. 21); минимальные размеры ЖБ сечения и расстояние до оси арматуры — по табличным требованиям СП 468.1325800.2019 (стандартный температурный режим, приведённые значения при η_fi = 0,7); незащищённая сталь — по приведённой толщине металла t_пр (СП 2.13130), подбор огнезащитного покрытия — ориентировочно по СП 433.1325800.2016 и сертификату ССПБ. Уточните по проектной документации и сертификату состава.',
   ];
   if (eta > 0.7) {
     warnings.push(`Нагрузка при пожаре η_fi = ${eta.toFixed(2)} выше табличной 0,7 — предел снижен коэффициентом k_н = ${loadAdjustmentFactor.toFixed(3)}; уточните расчёт при фактической нагрузке.`);
   }
 
+  const rcNormRef = 'СП 2.13130; СП 468.1325800.2019';
+  const steelNormRef = 'СП 2.13130; СП 433.1325800.2016';
+  const memberNormRef = args.memberKind === 'steel' ? steelNormRef : rcNormRef;
   const steps: CalculationStep[] = [
     {
       stepTitle: 'Требуемый предел огнестойкости по степени здания',
@@ -242,14 +245,14 @@ export function checkFireResistance(args: {
         formula: 'R_табл = min(R(a); R(h));  R_факт = R_табл · k_н(η_fi)',
         substitution: `a = ${a.toFixed(0)} мм → R(a) = ${ratingByAxis.toFixed(1)} мин; ${sectionLetter} = ${h.toFixed(0)} мм → R(${sectionLetter}) = ${ratingBySection.toFixed(1)} мин; R_табл = ${tableRatingMin.toFixed(1)} мин; k_н = ${loadAdjustmentFactor.toFixed(3)} → R_факт = ${actualResistanceMin.toFixed(1)} мин`,
         result: `${actualResistanceMin.toFixed(1)} мин`,
-        clauseRef: 'СП 2.13130',
+        clauseRef: rcNormRef,
       },
       {
         stepTitle: `Проверка ${isSlab ? 'плиты' : 'колонны'} по требуемому пределу`,
         formula: `a ≥ a_тр;  ${sectionLetter} ≥ ${sectionLetter}_тр при ${prefix}_тр^расч = ${prefix}_тр / k_н`,
         substitution: `${prefix}_тр^расч = ${requiredRatingMin} / ${loadAdjustmentFactor.toFixed(3)} = ${requiredEffectiveRatingMin.toFixed(1)} мин → a_тр = ${requiredAxisDistanceMm.toFixed(1)} мм; ${sectionLetter}_тр = ${requiredSectionMm.toFixed(1)} мм; факт a = ${a.toFixed(0)} мм, ${sectionLetter} = ${h.toFixed(0)} мм (запас по a ${(a - requiredAxisDistanceMm).toFixed(1)} мм)`,
         result: actualResistanceMin >= requiredRatingMin - 1e-9 && a >= requiredAxisDistanceMm - 1e-9 && h >= requiredSectionMm - 1e-9 ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ',
-        clauseRef: 'СП 2.13130',
+        clauseRef: rcNormRef,
       },
     );
   } else {
@@ -269,7 +272,7 @@ export function checkFireResistance(args: {
       formula: 't_пр = 10·A/P_обогр;  R_нез = 15·(t_пр/5,8)^1,2 · k_н(η_fi)',
       substitution: `t_пр = 10·${areaCm2.toFixed(1)}/${perimeterCm.toFixed(1)} = ${tPr.toFixed(2)} мм; R_нез = 15·(${tPr.toFixed(2)}/5,8)^1,2 · ${loadAdjustmentFactor.toFixed(3)} = ${(unprotectedResistanceMin).toFixed(1)} мин (${standardRatingLabel(unprotectedResistanceMin)})`,
       result: `${(unprotectedResistanceMin).toFixed(1)} мин`,
-      clauseRef: 'СП 2.13130',
+      clauseRef: steelNormRef,
     });
 
     if (protectionRequired) {
@@ -283,7 +286,7 @@ export function checkFireResistance(args: {
         formula: 'q_огн = q_табл(R_тр)·k_ПТМ;  δ_покр = q_огн/ρ_покр',
         substitution: `R_тр = ${prefix}${requiredRatingMin}: q_табл = ${baseRate.toFixed(2)} кг/м²; k_ПТМ(t_пр = ${tPr.toFixed(2)} мм) = ${ptmFactor.toFixed(2)} → q_огн = ${firePaintRateKgPerM2.toFixed(2)} кг/м²; δ_покр = ${firePaintRateKgPerM2.toFixed(2)}/${FIRE_PAINT_DENSITY_KG_PER_L.toFixed(1)} = ${firePaintThicknessMm.toFixed(2)} мм`,
         result: `δ = ${firePaintThicknessMm.toFixed(2)} мм (${firePaintRateKgPerM2.toFixed(2)} кг/м²)`,
-        clauseRef: 'СП 2.13130',
+        clauseRef: steelNormRef,
       });
       warnings.push(`Огнезащита требуется: незащищённая конструкция даёт ${unprotectedResistanceMin.toFixed(1)} мин (${standardRatingLabel(unprotectedResistanceMin)}) при требуемом ${prefix}${requiredRatingMin} — предусмотрите покрытие толщиной ${firePaintThicknessMm.toFixed(2)} мм (расход ${firePaintRateKgPerM2.toFixed(2)} кг/м²), уточните по сертификату ССПБ для t_пр = ${tPr.toFixed(2)} мм.`);
     } else {
@@ -293,7 +296,7 @@ export function checkFireResistance(args: {
         formula: 'q_огн = q_табл(R_тр)·k_ПТМ;  δ_покр = q_огн/ρ_покр',
         substitution: `R_нез = ${unprotectedResistanceMin.toFixed(1)} мин ≥ ${prefix}${requiredRatingMin} → огнезащитное покрытие не требуется`,
         result: 'Огнезащита не требуется',
-        clauseRef: 'СП 2.13130',
+        clauseRef: steelNormRef,
       });
     }
     if (tPr < 3.4) {
@@ -309,7 +312,7 @@ export function checkFireResistance(args: {
     formula: 'R_факт ≥ R_тр',
     substitution: `R_факт = ${actualResistanceMin.toFixed(1)} мин (${actualRatingLabel}) ${passes ? '≥' : '<'} ${requiredRatingLabel} = ${requiredRatingMin} мин`,
     result: passes ? 'ПРОХОДИТ' : 'НЕ ПРОХОДИТ',
-    clauseRef: 'СП 2.13130',
+    clauseRef: memberNormRef,
   });
 
   if (!passes) {
