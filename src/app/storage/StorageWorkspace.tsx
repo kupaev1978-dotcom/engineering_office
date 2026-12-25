@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ProjectRegistry } from '../../core/projects/model';
 import type { FieldAttachment } from '../../core/pto/model';
+import { countLabel } from '../../core/units/model';
 import {
   evaluateStorageQuota,
   formatStorageBytes,
@@ -271,12 +272,12 @@ export function StorageWorkspace({
             <div className="metric-card">
               <span>Шаблоны</span>
               <b>{formatStorageBytes(audit.totals.templatesBytes)}</b>
-              <small>{audit.totals.templatesCount} записей · ТТК и шаблоны документов</small>
+              <small>{countLabel(audit.totals.templatesCount, 'запись', 'записи', 'записей')} · ТТК и шаблоны документов</small>
             </div>
             <div className="metric-card">
               <span>Расчёты</span>
               <b>{formatStorageBytes(audit.totals.calculationsBytes)}</b>
-              <small>{audit.totals.calculationsCount} задач с ревизиями</small>
+              <small>{countLabel(audit.totals.calculationsCount, 'задача', 'задачи', 'задач')} с ревизиями</small>
             </div>
           </div>
 
@@ -284,7 +285,7 @@ export function StorageWorkspace({
             <div className="card-title">
               <div>
                 <span className="kicker">ОБЪЁМ ПО ОБЪЕКТАМ</span>
-                <h3>Фото, сканы, шаблоны и расчёты — {audit.projects.length}</h3>
+                <h3>Объём данных по объектам — {countLabel(audit.projects.length, 'объект', 'объекта', 'объектов')}</h3>
               </div>
               <Database size={18} />
             </div>
