@@ -10,6 +10,7 @@ import type { IdTransferRecord } from '../../core/pto/idTransfer';
 import type { ConstructionNoticeRecord } from '../../core/pto/notices';
 import type { TestReportRecord } from '../../core/pto/testReports';
 import type { InstallLogEntry } from '../../core/pto/installLog';
+import type { PrescriptionRecord, SupervisionEntry } from '../../core/pto/authorSupervision';
 
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
@@ -190,6 +191,24 @@ export const ptoRepository = {
   saveInstallLog: (record: InstallLogEntry) => database.installLogs.put(record),
 
   deleteInstallLog: (id: string) => database.installLogs.delete(id),
+
+  listSupervisionEntries: (projectId?: string) =>
+    projectId
+      ? database.supervisionEntries.where('projectId').equals(projectId).toArray()
+      : database.supervisionEntries.toArray(),
+
+  saveSupervisionEntry: (record: SupervisionEntry) => database.supervisionEntries.put(record),
+
+  deleteSupervisionEntry: (id: string) => database.supervisionEntries.delete(id),
+
+  listPrescriptions: (projectId?: string) =>
+    projectId
+      ? database.prescriptions.where('projectId').equals(projectId).toArray()
+      : database.prescriptions.toArray(),
+
+  savePrescription: (record: PrescriptionRecord) => database.prescriptions.put(record),
+
+  deletePrescription: (id: string) => database.prescriptions.delete(id),
 
   listSchedule: (projectId?: string) =>
     projectId

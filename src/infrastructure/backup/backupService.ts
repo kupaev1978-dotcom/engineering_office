@@ -34,6 +34,7 @@ import { validateIdTransferRecord, type IdTransferRecord } from '../../core/pto/
 import { validateConstructionNotice, type ConstructionNoticeRecord } from '../../core/pto/notices';
 import { validateTestReport, type TestReportRecord } from '../../core/pto/testReports';
 import { validateInstallLogEntry, type InstallLogEntry } from '../../core/pto/installLog';
+import { validatePrescription, validateSupervisionEntry, type PrescriptionRecord, type SupervisionEntry } from '../../core/pto/authorSupervision';
 import { base64ToBytes, bytesToBase64 } from '../media/imageCompression';
 
 const BACKUP_FORMAT = 'engineering-office-pro-backup';
@@ -62,6 +63,8 @@ export async function createBackup(registry: ProjectRegistry): Promise<Blob> {
   const constructionNotices = await database.constructionNotices.toArray();
   const testReports = await database.testReports.toArray();
   const installLogs = await database.installLogs.toArray();
+  const supervisionEntries = await database.supervisionEntries.toArray();
+  const prescriptions = await database.prescriptions.toArray();
   const attachmentMeta = fieldAttachments.map(({ dataBase64: _ignored, ...rest }) => rest);
   const attachmentZipEntries: Array<{ path: string; data: Uint8Array }> = [];
   const manifestFiles: BackupFileRecord[] = [];
@@ -75,7 +78,7 @@ export async function createBackup(registry: ProjectRegistry): Promise<Blob> {
     manifestFiles.push({ path, size: bytes.length, sha256: await sha256(bytes) });
   }
 
-  const data = utf8.encode(JSON.stringify({ registry, calculations, calculationRevisions, normDocuments, normProfiles, geometryModels, geometryRevisions, drawings2D, drawingRevisions, sectionModels, sectionRevisions, materials, solidModels, solidRevisions, loadCases, loadActions, loadCaseRevisions, loadActionRevisions, loadCombinations, loadCombinationRevisions, structuralModels, structuralModelRevisions, structuralLoadAssignments, structuralLoadAssignmentRevisions, ptoWorkItems, fieldInspections, fieldAttachments: attachmentMeta, concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements, executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments, idTransferActs, constructionNotices, testReports, installLogs }, null, 2));
+  const data = utf8.encode(JSON.stringify({ registry, calculations, calculationRevisions, normDocuments, normProfiles, geometryModels, geometryRevisions, drawings2D, drawingRevisions, sectionModels, sectionRevisions, materials, solidModels, solidRevisions, loadCases, loadActions, loadCaseRevisions, loadActionRevisions, loadCombinations, loadCombinationRevisions, structuralModels, structuralModelRevisions, structuralLoadAssignments, structuralLoadAssignmentRevisions, ptoWorkItems, fieldInspections, fieldAttachments: attachmentMeta, concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements, executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments, idTransferActs, constructionNotices, testReports, installLogs, supervisionEntries, prescriptions }, null, 2));
   totalBytes += data.length;
   if (totalBytes > 100 * 1024 * 1024) throw new Error('Реестр и вложения превышают допустимый размер резервной копии 100 МБ.');
   const manifest: BackupManifest = {
@@ -159,7 +162,7 @@ function validateRegistry(value: unknown): ProjectRegistry {
   return registry;
 }
 
-export async function readBackup(file: Blob): Promise<{ registry: ProjectRegistry; calculations: CalculationTask[]; calculationRevisions: CalculationRevision[]; normDocuments: NormDocument[]; normProfiles: NormativeProfile[]; geometryModels: GeometryModel[]; geometryRevisions: GeometryRevision[]; drawings2D: Drawing2D[]; drawingRevisions: DrawingRevision[]; sectionModels: SectionModel[]; sectionRevisions: SectionRevision[]; materials: MaterialDefinition[]; solidModels: SolidModel[]; solidRevisions: SolidRevision[]; loadCases: LoadCase[]; loadActions: LoadAction[]; loadCaseRevisions: LoadCaseRevision[]; loadActionRevisions: LoadActionRevision[]; loadCombinations: LoadCombination[]; loadCombinationRevisions: LoadCombinationRevision[]; structuralModels: StructuralModel[]; structuralModelRevisions: StructuralModelRevision[]; structuralLoadAssignments: StructuralLoadAssignment[]; structuralLoadAssignmentRevisions: StructuralLoadAssignmentRevision[]; ptoWorkItems: WorkVolumeItem[]; fieldInspections: FieldInspectionRecord[]; fieldAttachments: FieldAttachment[]; concretePourLogs: ConcretePourLog[]; workAcceptances: WorkAcceptanceEntry[]; materialBatches: MaterialBatchRecord[]; geodeticMeasurements: GeodeticMeasurement[]; executiveActs: ExecutiveActRecord[]; projectParticipants: ProjectParticipantsTemplate[]; ptoScheduleItems: WorkScheduleTask[]; weldingLogs: WeldingLogEntry[]; drawingMarkups: DrawingOverlayMarkup[]; ttkTemplates: CustomTtkTemplate[]; kokkInspections: KokkInspectionRecord[]; pprDocuments: PprDocumentRecord[]; idTransferActs: IdTransferRecord[]; constructionNotices: ConstructionNoticeRecord[]; testReports: TestReportRecord[]; installLogs: InstallLogEntry[]; createdAt: string }> {
+export async function readBackup(file: Blob): Promise<{ registry: ProjectRegistry; calculations: CalculationTask[]; calculationRevisions: CalculationRevision[]; normDocuments: NormDocument[]; normProfiles: NormativeProfile[]; geometryModels: GeometryModel[]; geometryRevisions: GeometryRevision[]; drawings2D: Drawing2D[]; drawingRevisions: DrawingRevision[]; sectionModels: SectionModel[]; sectionRevisions: SectionRevision[]; materials: MaterialDefinition[]; solidModels: SolidModel[]; solidRevisions: SolidRevision[]; loadCases: LoadCase[]; loadActions: LoadAction[]; loadCaseRevisions: LoadCaseRevision[]; loadActionRevisions: LoadActionRevision[]; loadCombinations: LoadCombination[]; loadCombinationRevisions: LoadCombinationRevision[]; structuralModels: StructuralModel[]; structuralModelRevisions: StructuralModelRevision[]; structuralLoadAssignments: StructuralLoadAssignment[]; structuralLoadAssignmentRevisions: StructuralLoadAssignmentRevision[]; ptoWorkItems: WorkVolumeItem[]; fieldInspections: FieldInspectionRecord[]; fieldAttachments: FieldAttachment[]; concretePourLogs: ConcretePourLog[]; workAcceptances: WorkAcceptanceEntry[]; materialBatches: MaterialBatchRecord[]; geodeticMeasurements: GeodeticMeasurement[]; executiveActs: ExecutiveActRecord[]; projectParticipants: ProjectParticipantsTemplate[]; ptoScheduleItems: WorkScheduleTask[]; weldingLogs: WeldingLogEntry[]; drawingMarkups: DrawingOverlayMarkup[]; ttkTemplates: CustomTtkTemplate[]; kokkInspections: KokkInspectionRecord[]; pprDocuments: PprDocumentRecord[]; idTransferActs: IdTransferRecord[]; constructionNotices: ConstructionNoticeRecord[]; testReports: TestReportRecord[]; installLogs: InstallLogEntry[]; supervisionEntries: SupervisionEntry[]; prescriptions: PrescriptionRecord[]; createdAt: string }> {
   if (file.size > 100 * 1024 * 1024) throw new Error('Размер резервной копии превышает допустимые 100 МБ.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const entries = readZip(bytes);
@@ -226,6 +229,8 @@ export async function readBackup(file: Blob): Promise<{ registry: ProjectRegistr
   const constructionNotices = arrayOrEmpty<ConstructionNoticeRecord>('constructionNotices');
   const testReports = arrayOrEmpty<TestReportRecord>('testReports');
   const installLogs = arrayOrEmpty<InstallLogEntry>('installLogs');
+  const supervisionEntries = arrayOrEmpty<SupervisionEntry>('supervisionEntries');
+  const prescriptions = arrayOrEmpty<PrescriptionRecord>('prescriptions');
   const validatedRegistry = validateRegistry(payload.registry);
   const projectIds = new Set(validatedRegistry.projects.map(project => project.id));
   const taskIds = new Set(calculations.map(task => task.id));
@@ -412,7 +417,17 @@ export async function readBackup(file: Blob): Promise<{ registry: ProjectRegistr
       throw new Error('В резервной копии обнаружена некорректная запись журнала монтажных работ.');
     }
   }
-  return { registry: validatedRegistry, calculations, calculationRevisions, normDocuments, normProfiles, geometryModels, geometryRevisions, drawings2D, drawingRevisions, sectionModels, sectionRevisions, materials, solidModels, solidRevisions, loadCases, loadActions, loadCaseRevisions, loadActionRevisions, loadCombinations, loadCombinationRevisions, structuralModels, structuralModelRevisions, structuralLoadAssignments, structuralLoadAssignmentRevisions, ptoWorkItems, fieldInspections, fieldAttachments, concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements, executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments, idTransferActs, constructionNotices, testReports, installLogs, createdAt: manifest.createdAt };
+  for (const entry of supervisionEntries) {
+    if (!projectIds.has(entry.projectId) || !validateSupervisionEntry(entry).valid) {
+      throw new Error('В резервной копии обнаружена некорректная запись журнала авторского надзора.');
+    }
+  }
+  for (const prescription of prescriptions) {
+    if (!projectIds.has(prescription.projectId) || !validatePrescription(prescription).valid) {
+      throw new Error('В резервной копии обнаружено некорректное предписание.');
+    }
+  }
+  return { registry: validatedRegistry, calculations, calculationRevisions, normDocuments, normProfiles, geometryModels, geometryRevisions, drawings2D, drawingRevisions, sectionModels, sectionRevisions, materials, solidModels, solidRevisions, loadCases, loadActions, loadCaseRevisions, loadActionRevisions, loadCombinations, loadCombinationRevisions, structuralModels, structuralModelRevisions, structuralLoadAssignments, structuralLoadAssignmentRevisions, ptoWorkItems, fieldInspections, fieldAttachments, concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements, executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments, idTransferActs, constructionNotices, testReports, installLogs, supervisionEntries, prescriptions, createdAt: manifest.createdAt };
 }
 
 export function emptyRegistry(): ProjectRegistry { return { ...EMPTY_PROJECT_REGISTRY }; }

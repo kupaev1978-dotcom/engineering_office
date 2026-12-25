@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Send } from 'lucide-react';
 import type { Project } from '../../core/projects/model';
 import {
+  BLANK_CATEGORIES,
   BLANK_CATEGORY_LABELS,
   BLANK_FORMS,
+  BLANK_KIND_LABELS,
   blankFormsByCategory,
   buildBlankFormDocx,
   buildBlankFormHtml,
@@ -71,7 +73,7 @@ export function BlankFormsPanel({ project, onNotify }: { project?: Project; onNo
           </div>
         </div>
         <div className="quick-chip-row">
-          {(['all', 'general', 'geodesy', 'networks', 'metal', 'concrete', 'finishing'] as const).map(id => (
+          {(['all', ...BLANK_CATEGORIES] as const).map(id => (
             <button
               key={id}
               type="button"
@@ -95,7 +97,9 @@ export function BlankFormsPanel({ project, onNotify }: { project?: Project; onNo
             <input type="date" value={values.date ?? ''} onChange={e => setField('date', e.target.value)} />
           </label>
         </div>
-        <p className="muted-copy" style={{ marginTop: 8 }}>{form.purpose} · Основание: {form.norm}</p>
+        <p className="muted-copy" style={{ marginTop: 8 }}>
+          {BLANK_KIND_LABELS[form.kind ?? 'act']} · {BLANK_CATEGORY_LABELS[form.category]} · {form.purpose} · Основание: {form.norm}
+        </p>
       </section>
 
       <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
