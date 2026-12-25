@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Camera, CheckCircle2, ClipboardList, Cloud, Compass, Download, Edit3, FileCheck2, FilePlus2, FileText, Flame, FolderArchive, HardHat, Import, LayoutGrid, Lock, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, ClipboardList, Cloud, Compass, Download, Edit3, FileCheck2, FilePlus2, FileSpreadsheet, FileText, Flame, FolderArchive, HardHat, Import, LayoutGrid, Lock, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -73,6 +73,7 @@ import { BlankFormsPanel } from './BlankFormsPanel';
 import { ElementPassportPanel } from './ElementPassportPanel';
 import { NoticesPanel } from './NoticesPanel';
 import { AuthorSupervisionPanel } from './AuthorSupervisionPanel';
+import { ExcelBridgePanel } from './ExcelBridgePanel';
 import { ObjectReadinessPanel } from './ObjectReadinessPanel';
 import { PprPanel } from './PprPanel';
 import { TestReportsPanel } from './TestReportsPanel';
@@ -94,7 +95,7 @@ import {
 } from '../../core/pto/teamAccess';
 import { TEAM_CHANGED_EVENT, loadProjectTeam } from '../../infrastructure/sync/teamStorage';
 
-type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'photo' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report' | 'supervision';
+type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'photo' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report' | 'supervision' | 'excel-bridge';
 
 /** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
 const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
@@ -109,6 +110,7 @@ const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeo
   tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
   notices: { title: 'Извещения о работах', hint: 'Извещения о начале, окончании, приостановке и возобновлении строительства по СП 48.13330 п. 6.2.3', Icon: Send },
   supervision: { title: 'Авторский надзор', hint: 'Журнал записей авторского надзора и реестр предписаний: сроки, статусы «выдано / устранено / проверено», Word/PDF', Icon: FileText },
+  'excel-bridge': { title: 'Excel-мост и обмен с 1С', hint: 'Шаблоны массового импорта, выгрузка всех реестров и формы КС-2/КС-3/М-29 для 1С', Icon: FileSpreadsheet },
   passport: { title: 'Паспорт элемента', hint: 'Проверки, ВОР, КОКК, АОСР, дефицит материалов и замечания по выбранной конструкции', Icon: FileText },
   ppr: { title: 'ППР · Проект производства работ', hint: '14 разделов, графики движения рабочих и поступления материалов по дням, ПК и ТТК', Icon: ClipboardList },
   readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
@@ -139,6 +141,7 @@ const DOC_TAB_AREA: Record<DocTab, DocumentArea> = {
   tests: 'tests',
   notices: 'journals',
   supervision: 'journals',
+  'excel-bridge': 'exchange',
   passport: 'readiness',
   ppr: 'ppr',
   readiness: 'readiness',
@@ -849,6 +852,7 @@ export function DocumentsWorkspace({
     { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
     { id: 'notices', title: 'Извещения о работах', detail: 'Начало, окончание, приостановка и возобновление · СП 48.13330', Icon: Send },
     { id: 'supervision', title: 'Авторский надзор', detail: 'Журнал авторского надзора · реестр предписаний · Word/PDF', Icon: FileText },
+    { id: 'excel-bridge', title: 'Excel-мост и 1С', detail: 'Шаблоны импорта · выгрузка всех реестров · КС-2/КС-3/М-29 для 1С', Icon: FileSpreadsheet },
     { id: 'passport', title: 'Паспорт элемента', detail: 'Проверки, ВОР, КОКК, АОСР и замечания по конструкции', Icon: FileText },
     { id: 'ppr', title: 'ППР', detail: '14 разделов · графики по дням · ПК и ТТК', Icon: ClipboardList },
     { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
@@ -1038,6 +1042,14 @@ export function DocumentsWorkspace({
           )}
           {tab === 'supervision' && (
             <AuthorSupervisionPanel
+              projectId=""
+              projectName="Проект не выбран"
+              participants={null}
+              onNotify={onNotify}
+            />
+          )}
+          {tab === 'excel-bridge' && (
+            <ExcelBridgePanel
               projectId=""
               projectName="Проект не выбран"
               participants={null}
@@ -1236,6 +1248,17 @@ export function DocumentsWorkspace({
 
           {tab === 'supervision' && (
             <AuthorSupervisionPanel
+              projectId={projectId}
+              projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
+              objectName={registry?.objects.find(o => o.projectId === projectId)?.name}
+              participants={participantsTpl}
+              onNotify={onNotify}
+              onChanged={refresh}
+            />
+          )}
+
+          {tab === 'excel-bridge' && (
+            <ExcelBridgePanel
               projectId={projectId}
               projectName={projects.find(p => p.id === projectId)?.name ?? 'Проект'}
               objectName={registry?.objects.find(o => o.projectId === projectId)?.name}
