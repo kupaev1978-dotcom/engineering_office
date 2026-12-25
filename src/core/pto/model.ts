@@ -74,7 +74,7 @@ export interface PhotoCaptureMeta {
 export interface FieldAttachment {
   id: string;
   projectId: string;
-  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing' | 'scheme' | 'photo';
+  ownerKind: 'inspection' | 'element' | 'batch' | 'act' | 'drawing' | 'scheme' | 'photo' | 'plan';
   ownerId: string;
   fileName: string;
   mimeType: string;
@@ -84,6 +84,35 @@ export interface FieldAttachment {
   createdAt: string;
   /** Данные фотофиксации 2.0 (для фото с площадки). */
   photo?: PhotoCaptureMeta;
+  /** Метаданные листа плана (подложка PDF/растр, версия и формат страницы). */
+  plan?: PlanSheetMeta;
+}
+
+/** Метаданные версии плана-подложки. */
+export interface PlanSheetMeta {
+  /** Общий идентификатор плана для всех его версий. */
+  groupId: string;
+  /** Название плана / марки листа. */
+  name: string;
+  /** Обозначение редакции: «Р-1», «Изм. 2» и т.п. */
+  versionLabel: string;
+  /** Число страниц PDF (для растрового плана — 1). */
+  pageCount: number;
+  /** Соотношение сторон страницы (ширина / высота). */
+  pageAspect: number;
+  importedAt?: string;
+  importedBy?: string;
+  note?: string;
+}
+
+/** Калибровка масштаба плана по эталонному отрезку. */
+export interface PlanCalibration {
+  x1Norm: number;
+  y1Norm: number;
+  x2Norm: number;
+  y2Norm: number;
+  /** Известное расстояние между точками, метры. */
+  meters: number;
 }
 
 export interface WorkScheduleTask {
@@ -128,6 +157,8 @@ export interface DrawingMeasurement {
   x2Norm: number;
   y2Norm: number;
   lengthM: number;
+  /** Страница плана/PDF (с 1); для растрового плана — 1. */
+  page?: number;
 }
 
 export interface DrawingAnnotationPin {
@@ -136,6 +167,16 @@ export interface DrawingAnnotationPin {
   yNorm: number;
   text: string;
   severity: 'info' | 'defect';
+  /** Страница плана/PDF (с 1); для растрового плана — 1. */
+  page?: number;
+  /** Связанное замечание полевого журнала. */
+  inspectionId?: string | null;
+  /** Связанные фото (FieldAttachment.id). */
+  photoIds?: string[];
+  /** Порядковый номер пина на плане. */
+  number?: number;
+  author?: string;
+  createdAt?: string;
 }
 
 export interface DrawingOverlayMarkup {
@@ -149,6 +190,17 @@ export interface DrawingOverlayMarkup {
   createdAt: string;
   updatedAt: string;
   revision: number;
+  /** Идентификатор плана (общий для всех версий). */
+  planGroupId?: string;
+  planName?: string;
+  versionLabel?: string;
+  pageAspect?: number;
+  pageCount?: number;
+  /** Предыдущая версия плана, от которой перенесены пины. */
+  previousAttachmentId?: string | null;
+  /** Калибровка масштаба плана. */
+  calibration?: PlanCalibration | null;
+  note?: string;
 }
 
 export const WORK_UNIT_LABELS: readonly WorkUnitLabel[] = ['м³', 'м²', 'м', 'т', 'кг', 'шт'];

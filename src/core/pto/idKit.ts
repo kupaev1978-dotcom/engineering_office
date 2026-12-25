@@ -1243,7 +1243,7 @@ export async function buildIdKitZip(args: {
       entries.push({ path: `03_Паспорта_и_сертификаты/${att.id.slice(0, 6)}_${att.fileName}`, data: bytes });
     } else if (att.ownerKind === 'scheme') {
       entries.push({ path: `05_Схемы/${att.fileName}`, data: bytes });
-    } else if (att.ownerKind !== 'drawing') {
+    } else if (att.ownerKind !== 'drawing' && att.ownerKind !== 'plan') {
       entries.push({ path: `04_Фотофиксация/${att.id.slice(0, 6)}_${att.fileName}`, data: bytes });
     }
   }

@@ -22,8 +22,8 @@ export function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-/** Сжимает фото с площадки перед сохранением в IndexedDB (до 1400 px по большей стороне). */
-export async function compressSiteImage(file: File): Promise<{ bytes: Uint8Array; mimeType: string; fileName: string }> {
+/** Сжимает изображение площадки или плана перед сохранением в IndexedDB (по умолчанию до 1400 px по большей стороне). */
+export async function compressSiteImage(file: File, maxDim = 1400): Promise<{ bytes: Uint8Array; mimeType: string; fileName: string }> {
   const rawBytes = new Uint8Array(await file.arrayBuffer());
   if (!file.type.startsWith('image/') || file.type === 'image/svg+xml' || typeof document === 'undefined') {
     return { bytes: rawBytes, mimeType: file.type || 'application/octet-stream', fileName: file.name };
@@ -37,7 +37,6 @@ export async function compressSiteImage(file: File): Promise<{ bytes: Uint8Array
       el.onerror = () => reject(new Error('Не удалось декодировать изображение.'));
       el.src = bitmapUrl;
     });
-    const maxDim = 1400;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
     const width = Math.max(1, Math.round(img.width * scale));
     const height = Math.max(1, Math.round(img.height * scale));

@@ -164,6 +164,7 @@ const ATTACHMENT_OWNER_LABELS: Record<FieldAttachment['ownerKind'], string> = {
   drawing: 'к чертежу',
   scheme: 'к схеме',
   photo: 'к фотофиксации',
+  plan: 'к плану',
 };
 
 const CALC_STATUS_SHORT: Record<string, string> = {
