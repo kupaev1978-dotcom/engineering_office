@@ -9,11 +9,11 @@ const positive = (value: number, label: string) => {
 };
 
 export const BUILT_IN_MATERIALS: readonly Omit<MaterialDefinition, 'createdAt' | 'updatedAt'>[] = [
-  { id: 'material-concrete-general', name: 'Бетон (условная плотность)', category: 'concrete', densityKgM3: 2500, unitPricePerM3: null, isBuiltIn: true },
-  { id: 'material-steel-general', name: 'Сталь конструкционная', category: 'steel', densityKgM3: 7850, unitPricePerM3: null, isBuiltIn: true },
-  { id: 'material-brick-general', name: 'Кирпичная кладка (условная плотность)', category: 'masonry', densityKgM3: 1800, unitPricePerM3: null, isBuiltIn: true },
-  { id: 'material-timber-general', name: 'Древесина (условная плотность)', category: 'timber', densityKgM3: 500, unitPricePerM3: null, isBuiltIn: true },
-  { id: 'material-water-general', name: 'Вода', category: 'other', densityKgM3: 1000, unitPricePerM3: null, isBuiltIn: true },
+  { id: 'material-concrete-general', name: 'Бетон (условная плотность)', category: 'concrete', densityKgM3: 2500, unitPricePerM3: null, isBuiltIn: true, source: 'Справочник плотностей строительных материалов', version: 'ориентир (уточните по СП 63 / паспорту смеси)' },
+  { id: 'material-steel-general', name: 'Сталь конструкционная', category: 'steel', densityKgM3: 7850, unitPricePerM3: null, isBuiltIn: true, source: 'ГОСТ 27772 / справочник плотностей', version: 'ориентир (уточните по сертификату металлопроката)' },
+  { id: 'material-brick-general', name: 'Кирпичная кладка (условная плотность)', category: 'masonry', densityKgM3: 1800, unitPricePerM3: null, isBuiltIn: true, source: 'Справочник плотностей строительных материалов', version: 'ориентир (уточните по СП 15 / проекту)' },
+  { id: 'material-timber-general', name: 'Древесина (условная плотность)', category: 'timber', densityKgM3: 500, unitPricePerM3: null, isBuiltIn: true, source: 'СП 64.13330.2017 / справочник', version: 'ориентир (уточните по породе и влажности)' },
+  { id: 'material-water-general', name: 'Вода', category: 'other', densityKgM3: 1000, unitPricePerM3: null, isBuiltIn: true, source: 'Справочник физических констант', version: 'постоянная' },
 ];
 
 export function calculateSolidMetrics(shape: SolidShape, densityKgM3: number, unitPricePerM3: number | null = null): SolidMetrics {

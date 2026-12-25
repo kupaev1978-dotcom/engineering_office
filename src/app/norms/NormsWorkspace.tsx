@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Edit3, Layers, Plus, Trash2 } from 'lucide-react';
 import type { NormDocument, NormVerification, NormativeProfile } from '../../core/norms/model';
 import { normativeRepository } from '../../infrastructure/database/calculationRepository';
+import { ReferenceBasePanel } from './ReferenceBasePanel';
 
 const VERIFICATION_LABELS: Record<NormVerification, string> = {
   unverified: 'Не проверен',
@@ -10,6 +11,7 @@ const VERIFICATION_LABELS: Record<NormVerification, string> = {
 };
 
 export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => void }) {
+  const [view, setView] = useState<'reference' | 'registry'>('reference');
   const [documents, setDocuments] = useState<NormDocument[]>([]);
   const [profiles, setProfiles] = useState<NormativeProfile[]>([]);
 
@@ -20,6 +22,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
   const [edition, setEdition] = useState('');
   const [effectiveFrom, setEffectiveFrom] = useState('');
   const [copyVerifiedAt, setCopyVerifiedAt] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
   const [amendments, setAmendments] = useState('');
   const [clauses, setClauses] = useState('');
   const [usedInModulesText, setUsedInModulesText] = useState('');
@@ -49,7 +52,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
   const resetDocForm = () => {
     setEditingDocId(null);
     setDesignation(''); setTitle(''); setEdition(''); setEffectiveFrom('');
-    setCopyVerifiedAt(''); setAmendments(''); setClauses(''); setUsedInModulesText('');
+    setCopyVerifiedAt(''); setSourceUrl(''); setAmendments(''); setClauses(''); setUsedInModulesText('');
     setVerification('unverified'); setNotes('');
   };
 
@@ -70,7 +73,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
       effectiveFrom: effectiveFrom || null,
       effectiveTo: existing?.effectiveTo ?? null,
       verification,
-      sourceUrl: existing?.sourceUrl ?? null,
+      sourceUrl: sourceUrl.trim() || existing?.sourceUrl || null,
       amendments: amendments.trim() || undefined,
       copyVerifiedAt: copyVerifiedAt || null,
       clauses: clauses.trim() || undefined,
@@ -98,6 +101,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
     setEdition(doc.edition);
     setEffectiveFrom(doc.effectiveFrom ?? '');
     setCopyVerifiedAt(doc.copyVerifiedAt ?? '');
+    setSourceUrl(doc.sourceUrl ?? '');
     setAmendments(doc.amendments ?? '');
     setClauses(doc.clauses ?? '');
     setUsedInModulesText((doc.usedInModules ?? []).join(', '));
@@ -140,6 +144,17 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
         <b>СПДС / ГОСТ Р 21.101-2026:</b> каждый расчётный снимок фиксирует применённую редакцию норм и не пересчитывается автоматически при изменении справочника. Полные тексты стандартов добавляются пользователем при наличии прав использования.
       </div>
 
+      <div className="quick-chip-row" style={{ marginBottom: 14 }}>
+        <button type="button" className="quick-chip" style={view === 'reference' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('reference')}>
+          Справочники СП 20, сортаменты, коэффициенты и допуски
+        </button>
+        <button type="button" className="quick-chip" style={view === 'registry' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('registry')}>
+          Реестр документов и профили · {documents.length}
+        </button>
+      </div>
+
+      {view === 'reference' ? <ReferenceBasePanel /> : (
+      <>
       <section className="surface-card settings-section">
         <div className="card-title"><div><span className="kicker">РЕЕСТР ДОКУМЕНТОВ</span><h3>{editingDocId ? 'Редактировать документ' : 'Добавить нормативный документ'}</h3></div></div>
         <div className="form-grid">
@@ -150,6 +165,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
           <label className="form-wide">Наименование<input value={title} onChange={e => setTitle(e.target.value)} placeholder="Бетонные и железобетонные конструкции" /></label>
           <label>Изменения и поправки<input value={amendments} onChange={e => setAmendments(e.target.value)} placeholder="Изм. № 1 от 2021, Изм. № 2" /></label>
           <label>Дата актуальности копии<input type="date" value={copyVerifiedAt} onChange={e => setCopyVerifiedAt(e.target.value)} /></label>
+          <label>Источник (ссылка на официальную публикацию)<input value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="https://…" /></label>
           <label>Ключевые пункты и таблицы<input value={clauses} onChange={e => setClauses(e.target.value)} placeholder="п. 8.1.8, 8.1.32, табл. 6.7" /></label>
           <label>Использующие модули<input value={usedInModulesText} onChange={e => setUsedInModulesText(e.target.value)} placeholder="ЖБ балка, Срез/трещины, ПТО" /></label>
           <label>Статус проверки<select value={verification} onChange={e => setVerification(e.target.value as NormVerification)}>{Object.entries(VERIFICATION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -173,7 +189,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
                     <td>{doc.type === 'SP' ? 'СП' : doc.type === 'GOST' ? 'ГОСТ' : 'Другой'}</td>
                     <td><b>{doc.designation}</b>{doc.effectiveFrom && <small className="muted-copy">введён {doc.effectiveFrom}</small>}{doc.copyVerifiedAt && <small className="muted-copy">копия от {doc.copyVerifiedAt}</small>}</td>
                     <td>{doc.title}{doc.clauses && <small className="muted-copy">Пункты: {doc.clauses}</small>}{doc.usedInModules?.length ? <small className="muted-copy">Модули: {doc.usedInModules.join(', ')}</small> : null}</td>
-                    <td>{doc.edition}{doc.amendments && <small className="muted-copy">{doc.amendments}</small>}</td>
+                    <td>{doc.edition}{doc.amendments && <small className="muted-copy">{doc.amendments}</small>}{doc.sourceUrl && <small className="muted-copy">Источник: {doc.sourceUrl}</small>}</td>
                     <td>
                       <select
                         aria-label={`Статус ${doc.designation}`}
@@ -229,6 +245,8 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
           </div>
         )}
       </section>
+      </>
+      )}
     </>
   );
 }

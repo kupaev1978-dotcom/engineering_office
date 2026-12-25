@@ -19,13 +19,15 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
   const [density, setDensity] = useState('');
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState<MaterialDefinition['category']>('other');
+  const [source, setSource] = useState('');
+  const [version, setVersion] = useState('');
 
   const refresh = async () => setItems(await solidRepository.listMaterials());
   useEffect(() => { void (async () => { await solidRepository.seedMaterials(BUILT_IN_MATERIALS); await refresh(); })(); }, []);
 
   const reset = () => {
     setEditingId(null);
-    setName(''); setDensity(''); setPrice(''); setCategory('other');
+    setName(''); setDensity(''); setPrice(''); setCategory('other'); setSource(''); setVersion('');
   };
 
   const save = async () => {
@@ -44,6 +46,8 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
       densityKgM3: densityValue,
       unitPricePerM3: priceValue,
       isBuiltIn: existing?.isBuiltIn ?? false,
+      source: source.trim() || existing?.source,
+      version: version.trim() || existing?.version,
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
     };
@@ -59,6 +63,8 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
     setCategory(m.category);
     setDensity(String(m.densityKgM3));
     setPrice(m.unitPricePerM3 === null ? '' : String(m.unitPricePerM3));
+    setSource(m.source ?? '');
+    setVersion(m.version ?? '');
   };
 
   const remove = async (m: MaterialDefinition) => {
@@ -84,6 +90,8 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
             <label className="field-label">Категория<select value={category} onChange={e => setCategory(e.target.value as MaterialDefinition['category'])}>{Object.entries(CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             <label className="field-label">Плотность, кг/м³<input value={density} onChange={e => setDensity(e.target.value)} inputMode="decimal" /></label>
             <label className="field-label">Цена за м³ (необязательно)<input value={price} onChange={e => setPrice(e.target.value)} inputMode="decimal" /></label>
+            <label className="field-label">Источник (ГОСТ, СП, паспорт, справочник)<input value={source} onChange={e => setSource(e.target.value)} placeholder="СП 63.13330.2018 / паспорт № …" /></label>
+            <label className="field-label">Версия / редакция источника<input value={version} onChange={e => setVersion(e.target.value)} placeholder="2018 с изм. 1–4 / от 01.06.2026" /></label>
             <div className="section-actions">
               <button className="primary-button" onClick={() => void save()}><Plus size={16} /> {editingId ? 'Сохранить изменения' : 'Добавить материал'}</button>
               {editingId && <button className="secondary-button" onClick={reset}>Отмена</button>}
@@ -103,6 +111,7 @@ export function MaterialsWorkspace({ onNotify }: { onNotify: (message: string) =
                 <div className="geometry-metrics">
                   <span>Плотность: {item.densityKgM3.toLocaleString('ru-RU')} кг/м³</span>
                   <span>Цена: {item.unitPricePerM3 === null ? 'не задана' : item.unitPricePerM3.toLocaleString('ru-RU')} / м³</span>
+                  {item.source && <span>Источник: {item.source}{item.version ? ` · ${item.version}` : ''}</span>}
                 </div>
               </article>
             ))}

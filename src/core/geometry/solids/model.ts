@@ -12,6 +12,10 @@ export interface MaterialDefinition {
   densityKgM3: number;
   unitPricePerM3: number | null;
   isBuiltIn: boolean;
+  /** Источник значения: ГОСТ, СП, паспорт, справочник. */
+  source?: string;
+  /** Версия или редакция источника (например, «СП 63.13330.2018», «паспорт от 01.06.2026»). */
+  version?: string;
   createdAt: string;
   updatedAt: string;
 }
