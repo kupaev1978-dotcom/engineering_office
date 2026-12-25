@@ -34,6 +34,8 @@ import {
   type IdKitScreen,
 } from '../../core/pto/idKit';
 import { buildIdCompletenessReport } from '../../core/pto/idPackage';
+import { markIdKitAssembled } from '../../core/onboarding/dayOne';
+import { NextStepHint } from '../shared/NextStepHint';
 import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -279,6 +281,7 @@ export function IdKitPanel({
         docTemplate: resolveCustomerDocTemplate(participants),
       });
       await deliverExportFile(blob, `Комплект-ИД-${safeProject}.zip`, false, 'Архив комплекта ИД');
+      markIdKitAssembled(projectId);
       onNotify('Полный ZIP-том комплекта ИД собран и выгружен.');
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Не удалось собрать ZIP-том комплекта ИД.');
@@ -318,7 +321,16 @@ export function IdKitPanel({
   }
 
   if (!model) {
-    return <p className="muted-copy">{loading ? 'Загрузка комплекта ИД…' : 'Нет данных комплекта ИД.'}</p>;
+    if (loading) return <p className="muted-copy">Загрузка комплекта ИД…</p>;
+    return (
+      <NextStepHint
+        title="Данных комплекта ИД пока нет"
+        actionLabel="Открыть ВОР"
+        onAction={() => nav.go('documents', 'vor')}
+      >
+        Добавьте позиции ВОР и оформите первый акт АОСР — комплект ИД по объекту соберётся автоматически.
+      </NextStepHint>
+    );
   }
 
   const s = model.summary;

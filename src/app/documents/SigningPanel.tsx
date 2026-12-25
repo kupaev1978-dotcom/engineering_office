@@ -41,6 +41,7 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { generateQrMatrix, qrMatrixToSvgDataUrl } from '../../infrastructure/p2p/qrCode';
 import { useAppNav } from '../navigation/AppNav';
 import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
+import { NextStepHint } from '../shared/NextStepHint';
 
 type SigningFilter = 'all' | 'waiting' | 'overdue' | 'returned' | 'completed';
 
@@ -523,17 +524,13 @@ export function SigningPanel({
         </div>
 
         {register.acts.length === 0 ? (
-          <div>
-            <p className="muted-copy" style={{ marginTop: 8 }}>
-              Актов по проекту пока нет. Создайте акт АОСР в разделе «Акты АОСР» — он появится здесь для назначения
-              сроков и подписания.
-            </p>
-            <div className="section-actions" style={{ marginTop: 8 }}>
-              <button type="button" className="primary-button compact-button" onClick={() => nav.go('documents', 'acts')}>
-                <FileText size={15} /> Открыть акты АОСР
-              </button>
-            </div>
-          </div>
+          <NextStepHint
+            title="Актов по проекту пока нет"
+            actionLabel="Открыть акты АОСР"
+            onAction={() => nav.go('documents', 'acts')}
+          >
+            Создайте акт АОСР в разделе «Акты АОСР» — он появится здесь для назначения сроков и подписания.
+          </NextStepHint>
         ) : visibleActs.length === 0 ? (
           <p className="muted-copy" style={{ marginTop: 8 }}>Актов с выбранным фильтром нет.</p>
         ) : (

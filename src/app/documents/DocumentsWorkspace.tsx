@@ -68,6 +68,7 @@ import type { CustomTtkTemplate, KokkInspectionRecord } from '../../core/pto/ttk
 import type { ExecutiveActRecord, ProjectParticipantsTemplate } from '../../core/pto/acts';
 import { useAppNav } from '../navigation/AppNav';
 import { ScreenHeader } from '../navigation/ScreenHeader';
+import { NextStepHint } from '../shared/NextStepHint';
 import { flashRecordElement, useRecordFocus } from '../navigation/recordFocus';
 import { BlankFormsPanel } from './BlankFormsPanel';
 import { ElementPassportPanel } from './ElementPassportPanel';
@@ -1439,7 +1440,12 @@ export function DocumentsWorkspace({
                     <b>Обнаружены изменения в 3D-моделях:</b> у {staleVorItems.length} позиций ВОР объёмы устарели ({staleVorItems.map(s => `${s.item.code}: р${s.previousRevision}→р${s.solid.revision} (${s.currentVolumeM3} м³)`).join(', ')}). Нажмите «Обновить устаревшие» для пересчёта плана и нормы.
                   </div>
                 )}
-                {workItems.length === 0 ? <p className="muted-copy">Позиций пока нет. Добавьте вручную или импортируйте из 3D-моделей.</p> : (
+                {workItems.length === 0 ? (
+                  <NextStepHint title="ВОР пока пуст">
+                    Добавьте первую позицию в форме выше вручную или импортируйте объёмы из 3D-модели — после этого
+                    можно оформлять акты, КС-6а и комплект ИД.
+                  </NextStepHint>
+                ) : (
                   <div className="table-wrap">
                     <table className="data-table">
                       <thead><tr><th>Код</th><th>Работа</th><th>План</th><th>Факт (за период)</th><th>Норма / факт мат.</th><th>Расценка</th><th>Смета, ₽</th><th>Откл.</th><th></th></tr></thead>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileSpreadsheet,
+  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FileSpreadsheet,
   FileText, FolderArchive, Plus, Send, Trash2, Upload, Users,
 } from 'lucide-react';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
@@ -45,6 +45,8 @@ import { ExecutiveActCard } from './ExecutiveActCard';
 import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
 import { signActByAllParties } from '../../core/pto/signing';
 import { resolveCustomerDocTemplate, findCustomerDocPackage, isCustomerDocTemplateConfigured } from '../../core/pto/docTemplates';
+import { markIdKitAssembled } from '../../core/onboarding/dayOne';
+import { NextStepHint } from '../shared/NextStepHint';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -527,6 +529,7 @@ export function ExecutiveActsPanel({
       });
       const fileName = `tom-id-${project.code}-${new Date().toISOString().slice(0, 10)}.zip`;
       const outcome = await deliverExportFile(blob, fileName, share, `Том ИД ${project.name}`);
+      markIdKitAssembled(project.id);
       if (outcome === 'shared') onNotify(`Полный том ИД ${fileName} отправлен.`);
       else if (outcome === 'downloaded') onNotify(`Полный том ИД ${fileName} скачан.`);
     } finally { setBusy(false); }
@@ -881,14 +884,13 @@ export function ExecutiveActsPanel({
           )}
         </div>
         {acts.length === 0 ? (
-          <div>
-            <p className="muted-copy">Актов по проекту пока нет. Начните с готового пустого бланка по виду работ — его можно заполнить в приложении или отправить на ноутбук.</p>
-            <div className="act-export-bar" style={{ marginTop: 10 }}>
-              <button className="primary-button compact-button" onClick={() => nav.go('documents', 'blanks')}>
-                <FilePlus2 size={15} /> Открыть библиотеку бланков
-              </button>
-            </div>
-          </div>
+          <NextStepHint
+            title="Актов по проекту пока нет"
+            actionLabel="Открыть библиотеку бланков"
+            onAction={() => nav.go('documents', 'blanks')}
+          >
+            Начните с готового пустого бланка по виду работ — его можно заполнить в приложении или отправить на ноутбук.
+          </NextStepHint>
         ) : visibleActs.length === 0 ? (
           <p className="muted-copy">Актов, ожидающих подписи сторон, нет — все акты подписаны всеми сторонами.</p>
         ) : (

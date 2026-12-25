@@ -6,6 +6,9 @@ import { PLATFORM_VERSION } from '../core/identity';
 import { countLabel } from '../core/units/model';
 import { buildSiteAlerts, type SiteAlert } from '../core/pto/alerts';
 import { buildIdCompletenessReport } from '../core/pto/idPackage';
+import { getActSignatureSummary } from '../core/pto/acts';
+import { buildDayOneProgress, isIdKitAssembled, type DayOneFacts } from '../core/onboarding/dayOne';
+import { DayOneStartCard } from './shared/DayOneStartCard';
 import { projectRepository } from '../infrastructure/database/projectRepository';
 import { calculationRepository } from '../infrastructure/database/calculationRepository';
 import { geometryRepository } from '../infrastructure/database/geometryRepository';
@@ -93,6 +96,18 @@ function formatBytesMb(bytes: number | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
+type DayOneStats = Omit<DayOneFacts, 'projectCount'>;
+
+const EMPTY_DAY_ONE_STATS: DayOneStats = {
+  activeProjectId: '',
+  workItemCount: 0,
+  actCount: 0,
+  signedActCount: 0,
+  idKitDocumentsCount: 0,
+  idTransferSaved: false,
+  idKitAssembled: false,
+};
+
 function OverviewDashboard({
   workspace,
   registry,
@@ -110,12 +125,13 @@ function OverviewDashboard({
   alerts,
   onOpenAlert,
   onOpenAlerts,
+  dayOneStats,
 }: {
   workspace: Workspace;
   registry: ProjectRegistry;
   activeProjectId: string;
   onSelectProject: (id: string) => void;
-  onNavigate: (page: Page) => void;
+  onNavigate: (page: Page, screen?: string) => void;
   onDataChanged: () => void;
   onNotify: (msg: string) => void;
   onAction: () => void;
@@ -127,9 +143,14 @@ function OverviewDashboard({
   alerts: SiteAlert[];
   onOpenAlert: (alert: SiteAlert) => void;
   onOpenAlerts: () => void;
+  dayOneStats: DayOneStats;
 }) {
   const meta = pageMeta.overview;
   const WIcon = workspaceInfo[workspace].icon;
+  const dayOneProgress = useMemo(
+    () => buildDayOneProgress({ projectCount, ...dayOneStats }),
+    [projectCount, dayOneStats],
+  );
   const overdueAlertCount = alerts.filter(a => a.overdue).length;
   const criticalAlertCount = alerts.filter(a => a.severity === 'critical').length;
   const warningAlertCount = alerts.filter(a => a.severity === 'warning').length;
@@ -143,6 +164,14 @@ function OverviewDashboard({
         </div>
         <button className="primary-button" onClick={onAction}><Plus size={17} /> Создать проект</button>
       </div>
+      <DayOneStartCard
+        progress={dayOneProgress}
+        onOpenStep={step => (
+          step.target.page === 'projects'
+            ? onNavigate('projects')
+            : onNavigate('documents', step.target.screen)
+        )}
+      />
       <SiteTodayHub
         projects={registry.projects}
         elements={registry.elements}
@@ -379,6 +408,7 @@ export function App() {
   const [calculationCount, setCalculationCount] = useState(0);
   const [workItemCount, setWorkItemCount] = useState(0);
   const [inspectionCount, setInspectionCount] = useState(0);
+  const [dayOneStats, setDayOneStats] = useState<DayOneStats>(EMPTY_DAY_ONE_STATS);
   const [alerts, setAlerts] = useState<SiteAlert[]>([]);
   const [storageEstimate, setStorageEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
   const [storageReady, setStorageReady] = useState(false);
@@ -427,12 +457,14 @@ export function App() {
           }
         }
       }
+      const projectWorkItems = projId ? workItems.filter(w => w.projectId === projId) : [];
+      const projectActs = projId ? executiveActs.filter(a => a.projectId === projId) : [];
       const idTransfer = projId
         ? {
           record: idTransfers.find(t => t.projectId === projId) ?? null,
           report: buildIdCompletenessReport({
-            acts: executiveActs.filter(a => a.projectId === projId),
-            workItems: workItems.filter(w => w.projectId === projId),
+            acts: projectActs,
+            workItems: projectWorkItems,
             batches: batches.filter(b => b.projectId === projId),
             attachments: [],
             inspections: inspections.filter(i => i.projectId === projId),
@@ -442,6 +474,15 @@ export function App() {
           }),
         }
         : null;
+      setDayOneStats(projId ? {
+        activeProjectId: projId,
+        workItemCount: projectWorkItems.length,
+        actCount: projectActs.length,
+        signedActCount: projectActs.filter(act => act.status === 'signed' || getActSignatureSummary(act).allSigned).length,
+        idKitDocumentsCount: idTransfer?.report.entries.length ?? 0,
+        idTransferSaved: Boolean(idTransfer?.record),
+        idKitAssembled: isIdKitAssembled(projId),
+      } : EMPTY_DAY_ONE_STATS);
       setAlerts(projId ? buildSiteAlerts({
         projectId: projId,
         inspections,
@@ -545,7 +586,7 @@ export function App() {
     window.addEventListener(WRITE_DENIED_EVENT, onWriteDenied);
     return () => window.removeEventListener(WRITE_DENIED_EVENT, onWriteDenied);
   }, []);
-  const navigate = (next: Page) => { go(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); };
+  const navigate = (next: Page, screen?: string) => { go(next, screen); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); };
   const openSearchResult = (record: ProjectSearchRecord) => {
     const plan = resolveSearchNavigation(record);
     setActiveProjectId(record.projectId);
@@ -768,7 +809,7 @@ export function App() {
                page === 'calculations' ? <CalculationsWorkspace projects={projectRegistry.projects} activeProjectId={activeProjectId} onNotify={notify} onTasksChanged={() => void refreshCounts()} /> :
                page === 'norms' ? <NormsWorkspace onNotify={notify} /> :
                page === 'settings' ? <SettingsPanel registry={projectRegistry} activeProjectId={activeProjectId} theme={theme} onThemeChange={setTheme} storageEstimate={storageEstimate} onRestore={saveRegistry} onMerged={reloadAfterMerge} onNotify={notify} /> :
-               <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} />}
+               <OverviewDashboard workspace={workspace} registry={projectRegistry} activeProjectId={activeProjectId} onSelectProject={setActiveProjectId} onNavigate={navigate} onDataChanged={() => void refreshCounts(activeProjectId)} onNotify={notify} onAction={demoAction} projectCount={projectRegistry.projects.length} calculationCount={calculationCount} workItemCount={workItemCount} inspectionCount={inspectionCount} storageUsageText={storageUsageText} alerts={alerts} onOpenAlert={openAlert} onOpenAlerts={() => setAlertsOpen(true)} dayOneStats={dayOneStats} />}
             </Suspense>
             </ErrorBoundary>
           )}
