@@ -387,7 +387,7 @@ describe('Шаблоны документов под требования зак
     }
 
     expect(findCustomerDocPackage('rosavtodor')?.name).toContain('Росавтодор');
-    expect(findCustomerDocPackage('rosatom')?.template.actWording).toContain('код объекта');
+    expect(findCustomerDocPackage('rosatom')?.template.actWording).toContain('кода объекта');
     expect(findCustomerDocPackage('gazprom')?.differences).toContain('Газпром');
     expect(findCustomerDocPackage('minoborony')?.template.signingOrder).toContain('Минобороны');
     expect(findCustomerDocPackage('regional-tech-supervision')?.template.pprWording).toContain('технадзора');
