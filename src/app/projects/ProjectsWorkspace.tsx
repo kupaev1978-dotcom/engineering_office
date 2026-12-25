@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Building2, Check, ChevronRight, Edit3, Layers3, MapPin, Plus, Trash2, X } from 'lucide-react';
+import { Boxes, Building2, Check, ChevronRight, Edit3, Layers3, MapPin, Plus, Trash2, X } from 'lucide-react';
 import type { Building, ConstructionElement, ConstructionObject, ElementDraft, Level, Project, ProjectRegistry } from '../../core/projects/model';
 import { drawingRepository } from '../../infrastructure/database/drawingRepository';
 import { sectionRepository } from '../../infrastructure/database/sectionRepository';
@@ -9,6 +9,8 @@ import { solidRepository } from '../../infrastructure/database/solidRepository';
 import { projectRepository } from '../../infrastructure/database/projectRepository';
 import { loadRepository } from '../../infrastructure/database/loadRepository';
 import { createStarterProjectTemplate } from '../../infrastructure/projects/starterTemplate';
+import { StarterKitsGallery } from './StarterKitsGallery';
+import type { StarterKitProjectResult } from '../../infrastructure/projects/starterKits';
 import { removeEntity, saveBuilding, saveElement, saveLevel, saveObject, saveProject, type RegistryEntity } from '../../core/projects/operations';
 import { DomainValidationError } from '../../core/projects/operations';
 import { pluralizeRu } from '../../core/units/model';
@@ -71,6 +73,8 @@ export function ProjectsWorkspace({ registry, onChange }: { registry: ProjectReg
   const [selectedBuildingId, setSelectedBuildingId] = useState('');
   const [dialog, setDialog] = useState<{ kind: DialogKind; entity?: Project | ConstructionObject | Building | Level | ConstructionElement } | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
+  const [kitsOpen, setKitsOpen] = useState(false);
+  const [kitSummary, setKitSummary] = useState('');
   const selectedProject = registry.projects.find(item => item.id === selectedProjectId) ?? registry.projects[0];
   const objects = useMemo(() => registry.objects.filter(item => item.projectId === selectedProject?.id), [registry.objects, selectedProject?.id]);
   const selectedObject = objects.find(item => item.id === selectedObjectId) ?? objects[0];
@@ -119,11 +123,12 @@ export function ProjectsWorkspace({ registry, onChange }: { registry: ProjectReg
   };
 
   return <div className="projects-workspace">
-    <div className="page-heading"><div><div className="breadcrumb">Рабочее пространство <ChevronRight size={13}/> Проекты</div><h1>Проекты и объекты</h1><p>Структура строительных проектов, зданий, уровней и конструктивных элементов.</p></div><div className="section-actions"><button className="secondary-button" disabled={templateBusy} onClick={() => { setTemplateBusy(true); void createStarterProjectTemplate(registry).then(res => { onChange(res.nextRegistry); setSelectedProjectId(res.projectId); }).finally(() => setTemplateBusy(false)); }}><Layers3 size={16}/> {templateBusy ? 'Создание…' : 'Учебный шаблон'}</button><button className="primary-button" onClick={() => setDialog({ kind: 'project' })}><Plus size={17}/> Новый проект</button></div></div>
+    <div className="page-heading"><div><div className="breadcrumb">Рабочее пространство <ChevronRight size={13}/> Проекты</div><h1>Проекты и объекты</h1><p>Структура строительных проектов, зданий, уровней и конструктивных элементов.</p></div><div className="section-actions"><button className="secondary-button" onClick={() => setKitsOpen(true)}><Boxes size={16}/> Стартовые наборы</button><button className="secondary-button" disabled={templateBusy} onClick={() => { setTemplateBusy(true); void createStarterProjectTemplate(registry).then(res => { onChange(res.nextRegistry); setSelectedProjectId(res.projectId); }).finally(() => setTemplateBusy(false)); }}><Layers3 size={16}/> {templateBusy ? 'Создание…' : 'Учебный шаблон'}</button><button className="primary-button" onClick={() => setDialog({ kind: 'project' })}><Plus size={17}/> Новый проект</button></div></div>
     <div className="project-data-notice saved"><span className="notice-dot"/><div><b>Локальное сохранение включено</b><span>Изменения записываются в IndexedDB этого браузера. Для переноса данных на другое устройство используйте ZIP-резервную копию в настройках.</span></div></div>
+    {kitSummary && <div className="starter-kit-created" role="status"><Check size={16}/><span><b>Проект создан из стартового набора.</b> {kitSummary}</span><button className="mini-icon-button" type="button" aria-label="Скрыть сообщение" onClick={() => setKitSummary('')}><X size={14}/></button></div>}
     <div className="project-workspace-grid">
       <section className="surface-card project-column project-list-column"><div className="project-section-head"><div><span className="kicker">РЕЕСТР</span><h3>Проекты <em>{registry.projects.length}</em></h3></div><button className="round-add" aria-label="Добавить проект" onClick={() => setDialog({ kind: 'project' })}><Plus size={16}/></button></div>
-        {registry.projects.length === 0 ? <div className="project-mini-empty"><Building2 size={24}/><b>Проектов пока нет</b><span>Создайте первый проект, чтобы начать формировать структуру.</span><button className="secondary-button" onClick={() => setDialog({ kind: 'project' })}><Plus size={15}/> Создать проект</button></div> : registry.projects.map(project => <EntityRow key={project.id} title={project.name} subtitle={project.code || (project.status === 'archived' ? 'В архиве' : 'Без шифра')} selected={selectedProject?.id === project.id} onSelect={() => { setSelectedProjectId(project.id); setSelectedObjectId(''); setSelectedBuildingId(''); }} onEdit={() => setDialog({ kind: 'project', entity: project })} onDelete={() => remove('project', project.id, project.name)}/>) }
+        {registry.projects.length === 0 ? <div className="project-mini-empty"><Building2 size={24}/><b>Проектов пока нет</b><span>Создайте первый проект, чтобы начать формировать структуру, или возьмите готовый стартовый набор по типу объекта.</span><div className="starter-empty-actions"><button className="secondary-button" onClick={() => setDialog({ kind: 'project' })}><Plus size={15}/> Создать проект</button><button className="secondary-button" onClick={() => setKitsOpen(true)}><Boxes size={15}/> Из стартового набора</button></div></div> : registry.projects.map(project => <EntityRow key={project.id} title={project.name} subtitle={project.code || (project.status === 'archived' ? 'В архиве' : 'Без шифра')} selected={selectedProject?.id === project.id} onSelect={() => { setSelectedProjectId(project.id); setSelectedObjectId(''); setSelectedBuildingId(''); }} onEdit={() => setDialog({ kind: 'project', entity: project })} onDelete={() => remove('project', project.id, project.name)}/>) }
       </section>
       <section className="surface-card project-column"><div className="project-section-head"><div><span className="kicker">СОСТАВ ПРОЕКТА</span><h3>Объекты <em>{objects.length}</em></h3></div><button className="round-add" aria-label="Добавить объект" disabled={!selectedProject} onClick={() => setDialog({ kind: 'object' })}><Plus size={16}/></button></div>
         {!selectedProject ? <div className="project-column-hint">Выберите или создайте проект.</div> : objects.length === 0 ? <div className="project-column-hint">В проекте пока нет объектов. Добавьте площадку или объект строительства.</div> : objects.map(object => <EntityRow key={object.id} title={object.name} subtitle={object.address || 'Адрес не указан'} selected={selectedObject?.id === object.id} onSelect={() => { setSelectedObjectId(object.id); setSelectedBuildingId(''); }} onEdit={() => setDialog({ kind: 'object', entity: object })} onDelete={() => remove('object', object.id, object.name)}/>) }
@@ -138,5 +143,6 @@ export function ProjectsWorkspace({ registry, onChange }: { registry: ProjectReg
     </div>
     <div className="project-summary-strip"><div><Layers3 size={17}/><span><b>{registry.projects.length}</b> {pluralizeRu(registry.projects.length, 'проект', 'проекта', 'проектов')}</span></div><div><Building2 size={17}/><span><b>{registry.objects.length}</b> {pluralizeRu(registry.objects.length, 'объект', 'объекта', 'объектов')}</span></div><div><MapPin size={17}/><span><b>{registry.buildings.length}</b> {pluralizeRu(registry.buildings.length, 'здание', 'здания', 'зданий')}</span></div><div><Layers3 size={17}/><span><b>{registry.levels.length}</b> {pluralizeRu(registry.levels.length, 'уровень', 'уровня', 'уровней')}</span></div><div><Check size={17}/><span><b>{registry.elements.length}</b> {pluralizeRu(registry.elements.length, 'элемент', 'элемента', 'элементов')}</span></div></div>
     {dialog && <EntityDialog kind={dialog.kind} initial={dialog.entity} projectId={selectedProject?.id} objectId={selectedObject?.id} buildingId={selectedBuilding?.id} registry={registry} onClose={() => setDialog(null)} onSave={save}/>}
+    {kitsOpen && <StarterKitsGallery registry={registry} onClose={() => setKitsOpen(false)} onCreated={(result: StarterKitProjectResult) => { onChange(result.nextRegistry); setSelectedProjectId(result.projectId); setSelectedObjectId(''); setSelectedBuildingId(''); setKitsOpen(false); setKitSummary(result.summary); }} />}
   </div>;
 }
