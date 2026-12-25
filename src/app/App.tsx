@@ -11,6 +11,7 @@ import { calculationRepository } from '../infrastructure/database/calculationRep
 import { geometryRepository } from '../infrastructure/database/geometryRepository';
 import { solidRepository } from '../infrastructure/database/solidRepository';
 import { ptoRepository } from '../infrastructure/database/ptoRepository';
+import { WRITE_DENIED_EVENT } from '../infrastructure/access/writeGuard';
 import { database, DATABASE_SCHEMA_VERSION } from '../infrastructure/database/database';
 import { createBackup, readBackup } from '../infrastructure/backup/backupService';
 import { exportProjectPackage, mergeProjectPackage } from '../infrastructure/backup/projectExchange';
@@ -532,6 +533,18 @@ export function App() {
     setToast(message);
     toastTimer.current = window.setTimeout(() => setToast(''), 3600);
   };
+  // Запрос записи в режиме просмотра отклонён хранилищем — показываем причину.
+  useEffect(() => {
+    const onWriteDenied = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      if (!message) return;
+      if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+      setToast(message);
+      toastTimer.current = window.setTimeout(() => setToast(''), 4200);
+    };
+    window.addEventListener(WRITE_DENIED_EVENT, onWriteDenied);
+    return () => window.removeEventListener(WRITE_DENIED_EVENT, onWriteDenied);
+  }, []);
   const navigate = (next: Page) => { go(next); setSidebarOpen(false); setSearchOpen(false); setAlertsOpen(false); };
   const openSearchResult = (record: ProjectSearchRecord) => {
     const plan = resolveSearchNavigation(record);

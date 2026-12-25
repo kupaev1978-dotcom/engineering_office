@@ -1,4 +1,5 @@
 import { database } from './database';
+import { assertProjectAreaWritable } from '../access/writeGuard';
 import type { IfcModelRecord } from '../../core/ifc/model';
 
 export const ifcRepository = {
@@ -9,7 +10,14 @@ export const ifcRepository = {
 
   get: (id: string) => database.ifcModels.get(id),
 
-  save: (record: IfcModelRecord) => database.ifcModels.put(record),
+  save: async (record: IfcModelRecord) => {
+    assertProjectAreaWritable(record.projectId, 'exchange');
+    return database.ifcModels.put(record);
+  },
 
-  delete: (id: string) => database.ifcModels.delete(id),
+  delete: async (id: string) => {
+    const existing = await database.ifcModels.get(id);
+    if (existing) assertProjectAreaWritable(existing.projectId, 'exchange');
+    return database.ifcModels.delete(id);
+  },
 };

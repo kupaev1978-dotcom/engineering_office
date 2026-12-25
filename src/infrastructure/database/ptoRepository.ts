@@ -1,4 +1,6 @@
 import { database } from './database';
+import { assertProjectAreaWritable } from '../access/writeGuard';
+import type { DocumentArea } from '../../core/pto/teamAccess';
 import type { DrawingOverlayMarkup, FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkScheduleTask, WorkVolumeItem } from '../../core/pto/model';
 import type { ConcretePourLog } from '../../core/pto/concreteMaturity';
 import type { GeodeticMeasurement } from '../../core/pto/geodeticSurvey';
@@ -12,17 +14,34 @@ import type { TestReportRecord } from '../../core/pto/testReports';
 import type { InstallLogEntry } from '../../core/pto/installLog';
 import type { PrescriptionRecord, SupervisionEntry } from '../../core/pto/authorSupervision';
 
+/** Запрет записи для роли с доступом «просмотр» к разделу документов. */
+const guardWrite = (projectId: string | null | undefined, area: DocumentArea): void => {
+  assertProjectAreaWritable(projectId, area);
+};
+
+const attachmentArea = (attachment: Pick<FieldAttachment, 'ownerKind'>): DocumentArea => (
+  attachment.ownerKind === 'act' ? 'acts' : 'journals'
+);
+
 export const ptoRepository = {
   listWorkItems: (projectId?: string) =>
     projectId
       ? database.ptoWorkItems.where('projectId').equals(projectId).toArray()
       : database.ptoWorkItems.toArray(),
 
-  saveWorkItem: (item: WorkVolumeItem) => database.ptoWorkItems.put(item),
+  saveWorkItem: async (item: WorkVolumeItem) => {
+    guardWrite(item.projectId, 'vor');
+    return database.ptoWorkItems.put(item);
+  },
 
-  bulkSaveWorkItems: (items: WorkVolumeItem[]) => database.ptoWorkItems.bulkPut(items),
+  bulkSaveWorkItems: async (items: WorkVolumeItem[]) => {
+    for (const projectId of new Set(items.map(item => item.projectId))) guardWrite(projectId, 'vor');
+    return database.ptoWorkItems.bulkPut(items);
+  },
 
   deleteWorkItem: async (id: string) => {
+    const existing = await database.ptoWorkItems.get(id);
+    if (existing) guardWrite(existing.projectId, 'vor');
     await database.transaction('rw', database.ptoWorkItems, database.workAcceptances, async () => {
       await database.workAcceptances.where('workItemId').equals(id).delete();
       await database.ptoWorkItems.delete(id);
@@ -35,6 +54,7 @@ export const ptoRepository = {
       : database.workAcceptances.toArray(),
 
   addAcceptance: async (entry: WorkAcceptanceEntry) => {
+    guardWrite(entry.projectId, 'vor');
     await database.transaction('rw', database.workAcceptances, database.ptoWorkItems, async () => {
       await database.workAcceptances.put(entry);
       const item = await database.ptoWorkItems.get(entry.workItemId);
@@ -52,6 +72,8 @@ export const ptoRepository = {
   },
 
   deleteAcceptance: async (id: string) => {
+    const existingAcceptance = await database.workAcceptances.get(id);
+    if (existingAcceptance) guardWrite(existingAcceptance.projectId, 'vor');
     await database.transaction('rw', database.workAcceptances, database.ptoWorkItems, async () => {
       const existing = await database.workAcceptances.get(id);
       await database.workAcceptances.delete(id);
@@ -76,29 +98,47 @@ export const ptoRepository = {
       ? database.materialBatches.where('projectId').equals(projectId).toArray()
       : database.materialBatches.toArray(),
 
-  saveBatch: (batch: MaterialBatchRecord) => database.materialBatches.put(batch),
+  saveBatch: async (batch: MaterialBatchRecord) => {
+    guardWrite(batch.projectId, 'journals');
+    return database.materialBatches.put(batch);
+  },
 
-  deleteBatch: (id: string) => database.materialBatches.delete(id),
+  deleteBatch: async (id: string) => {
+    const existing = await database.materialBatches.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.materialBatches.delete(id);
+  },
 
   listGeodetic: (projectId?: string) =>
     projectId
       ? database.geodeticMeasurements.where('projectId').equals(projectId).toArray()
       : database.geodeticMeasurements.toArray(),
 
-  saveGeodetic: (point: GeodeticMeasurement) => database.geodeticMeasurements.put(point),
+  saveGeodetic: async (point: GeodeticMeasurement) => {
+    guardWrite(point.projectId, 'journals');
+    return database.geodeticMeasurements.put(point);
+  },
 
-  deleteGeodetic: (id: string) => database.geodeticMeasurements.delete(id),
+  deleteGeodetic: async (id: string) => {
+    const existing = await database.geodeticMeasurements.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.geodeticMeasurements.delete(id);
+  },
 
   listInspections: (projectId?: string) =>
     projectId
       ? database.fieldInspections.where('projectId').equals(projectId).toArray()
       : database.fieldInspections.toArray(),
 
-  saveInspection: (record: FieldInspectionRecord) => database.fieldInspections.put(record),
+  saveInspection: async (record: FieldInspectionRecord) => {
+    guardWrite(record.projectId, 'journals');
+    return database.fieldInspections.put(record);
+  },
 
   deleteInspection: async (id: string) => {
     await database.transaction('rw', database.fieldInspections, database.fieldAttachments, async () => {
       const existing = await database.fieldInspections.get(id);
+      if (existing) guardWrite(existing.projectId, 'journals');
       if (existing?.attachmentIds.length) {
         await database.fieldAttachments.where('id').anyOf(existing.attachmentIds).delete();
       }
@@ -122,29 +162,48 @@ export const ptoRepository = {
     return found.filter((id): id is string => id !== null);
   },
 
-  saveAttachment: (attachment: FieldAttachment) => database.fieldAttachments.put(attachment),
+  saveAttachment: async (attachment: FieldAttachment) => {
+    guardWrite(attachment.projectId, attachmentArea(attachment));
+    return database.fieldAttachments.put(attachment);
+  },
 
-  deleteAttachment: (id: string) => database.fieldAttachments.delete(id),
+  deleteAttachment: async (id: string) => {
+    const existing = await database.fieldAttachments.get(id);
+    if (existing) guardWrite(existing.projectId, attachmentArea(existing));
+    return database.fieldAttachments.delete(id);
+  },
 
   listPourLogs: (projectId?: string) =>
     projectId
       ? database.concretePourLogs.where('projectId').equals(projectId).toArray()
       : database.concretePourLogs.toArray(),
 
-  savePourLog: (log: ConcretePourLog) => database.concretePourLogs.put(log),
+  savePourLog: async (log: ConcretePourLog) => {
+    guardWrite(log.projectId, 'journals');
+    return database.concretePourLogs.put(log);
+  },
 
-  deletePourLog: (id: string) => database.concretePourLogs.delete(id),
+  deletePourLog: async (id: string) => {
+    const existing = await database.concretePourLogs.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.concretePourLogs.delete(id);
+  },
 
   listActs: (projectId?: string) =>
     projectId
       ? database.executiveActs.where('projectId').equals(projectId).toArray()
       : database.executiveActs.toArray(),
 
-  saveAct: (act: ExecutiveActRecord) => database.executiveActs.put(act),
+  /** Сохранение акта. SigningPanel передаёт allowReadOnly: подписание и маршрут идут по правилам ролей подписания. */
+  saveAct: async (act: ExecutiveActRecord, options?: { allowReadOnly?: boolean }) => {
+    if (!options?.allowReadOnly) guardWrite(act.projectId, 'acts');
+    return database.executiveActs.put(act);
+  },
 
   deleteAct: async (id: string) => {
     await database.transaction('rw', database.executiveActs, database.fieldAttachments, async () => {
       const existing = await database.executiveActs.get(id);
+      if (existing) guardWrite(existing.projectId, 'acts');
       if (existing?.attachmentIds.length) {
         await database.fieldAttachments.where('id').anyOf(existing.attachmentIds).delete();
       }
@@ -155,112 +214,198 @@ export const ptoRepository = {
 
   getParticipantsTemplate: (projectId: string) => database.projectParticipants.get(projectId),
 
-  saveParticipantsTemplate: (template: ProjectParticipantsTemplate) => database.projectParticipants.put(template),
+  saveParticipantsTemplate: async (template: ProjectParticipantsTemplate) => {
+    guardWrite(template.projectId, 'acts');
+    return database.projectParticipants.put(template);
+  },
 
   getIdTransfer: (projectId: string) => database.idTransferActs.get(projectId),
 
   listIdTransfers: () => database.idTransferActs.toArray(),
 
-  saveIdTransfer: (record: IdTransferRecord) => database.idTransferActs.put(record),
+  saveIdTransfer: async (record: IdTransferRecord) => {
+    guardWrite(record.projectId, 'idKit');
+    return database.idTransferActs.put(record);
+  },
 
-  deleteIdTransfer: (projectId: string) => database.idTransferActs.delete(projectId),
+  deleteIdTransfer: async (projectId: string) => {
+    guardWrite(projectId, 'idKit');
+    return database.idTransferActs.delete(projectId);
+  },
 
   listNotices: (projectId?: string) =>
     projectId
       ? database.constructionNotices.where('projectId').equals(projectId).toArray()
       : database.constructionNotices.toArray(),
 
-  saveNotice: (record: ConstructionNoticeRecord) => database.constructionNotices.put(record),
+  saveNotice: async (record: ConstructionNoticeRecord) => {
+    guardWrite(record.projectId, 'journals');
+    return database.constructionNotices.put(record);
+  },
 
-  deleteNotice: (id: string) => database.constructionNotices.delete(id),
+  deleteNotice: async (id: string) => {
+    const existing = await database.constructionNotices.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.constructionNotices.delete(id);
+  },
 
   listTestReports: (projectId?: string) =>
     projectId
       ? database.testReports.where('projectId').equals(projectId).toArray()
       : database.testReports.toArray(),
 
-  saveTestReport: (record: TestReportRecord) => database.testReports.put(record),
+  saveTestReport: async (record: TestReportRecord) => {
+    guardWrite(record.projectId, 'tests');
+    return database.testReports.put(record);
+  },
 
-  deleteTestReport: (id: string) => database.testReports.delete(id),
+  deleteTestReport: async (id: string) => {
+    const existing = await database.testReports.get(id);
+    if (existing) guardWrite(existing.projectId, 'tests');
+    return database.testReports.delete(id);
+  },
 
   listInstallLogs: (projectId?: string) =>
     projectId
       ? database.installLogs.where('projectId').equals(projectId).toArray()
       : database.installLogs.toArray(),
 
-  saveInstallLog: (record: InstallLogEntry) => database.installLogs.put(record),
+  saveInstallLog: async (record: InstallLogEntry) => {
+    guardWrite(record.projectId, 'journals');
+    return database.installLogs.put(record);
+  },
 
-  deleteInstallLog: (id: string) => database.installLogs.delete(id),
+  deleteInstallLog: async (id: string) => {
+    const existing = await database.installLogs.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.installLogs.delete(id);
+  },
 
   listSupervisionEntries: (projectId?: string) =>
     projectId
       ? database.supervisionEntries.where('projectId').equals(projectId).toArray()
       : database.supervisionEntries.toArray(),
 
-  saveSupervisionEntry: (record: SupervisionEntry) => database.supervisionEntries.put(record),
+  saveSupervisionEntry: async (record: SupervisionEntry) => {
+    guardWrite(record.projectId, 'journals');
+    return database.supervisionEntries.put(record);
+  },
 
-  deleteSupervisionEntry: (id: string) => database.supervisionEntries.delete(id),
+  deleteSupervisionEntry: async (id: string) => {
+    const existing = await database.supervisionEntries.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.supervisionEntries.delete(id);
+  },
 
   listPrescriptions: (projectId?: string) =>
     projectId
       ? database.prescriptions.where('projectId').equals(projectId).toArray()
       : database.prescriptions.toArray(),
 
-  savePrescription: (record: PrescriptionRecord) => database.prescriptions.put(record),
+  savePrescription: async (record: PrescriptionRecord) => {
+    guardWrite(record.projectId, 'journals');
+    return database.prescriptions.put(record);
+  },
 
-  deletePrescription: (id: string) => database.prescriptions.delete(id),
+  deletePrescription: async (id: string) => {
+    const existing = await database.prescriptions.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.prescriptions.delete(id);
+  },
 
   listSchedule: (projectId?: string) =>
     projectId
       ? database.ptoScheduleItems.where('projectId').equals(projectId).toArray()
       : database.ptoScheduleItems.toArray(),
 
-  saveSchedule: (task: WorkScheduleTask) => database.ptoScheduleItems.put(task),
+  saveSchedule: async (task: WorkScheduleTask) => {
+    guardWrite(task.projectId, 'vor');
+    return database.ptoScheduleItems.put(task);
+  },
 
-  deleteSchedule: (id: string) => database.ptoScheduleItems.delete(id),
+  deleteSchedule: async (id: string) => {
+    const existing = await database.ptoScheduleItems.get(id);
+    if (existing) guardWrite(existing.projectId, 'vor');
+    return database.ptoScheduleItems.delete(id);
+  },
 
   listWeldingLogs: (projectId?: string) =>
     projectId
       ? database.weldingLogs.where('projectId').equals(projectId).toArray()
       : database.weldingLogs.toArray(),
 
-  saveWeldingLog: (entry: WeldingLogEntry) => database.weldingLogs.put(entry),
+  saveWeldingLog: async (entry: WeldingLogEntry) => {
+    guardWrite(entry.projectId, 'journals');
+    return database.weldingLogs.put(entry);
+  },
 
-  deleteWeldingLog: (id: string) => database.weldingLogs.delete(id),
+  deleteWeldingLog: async (id: string) => {
+    const existing = await database.weldingLogs.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.weldingLogs.delete(id);
+  },
 
   listDrawingMarkups: (projectId?: string) =>
     projectId
       ? database.drawingMarkups.where('projectId').equals(projectId).toArray()
       : database.drawingMarkups.toArray(),
 
-  saveDrawingMarkup: (markup: DrawingOverlayMarkup) => database.drawingMarkups.put(markup),
+  saveDrawingMarkup: async (markup: DrawingOverlayMarkup) => {
+    guardWrite(markup.projectId, 'journals');
+    return database.drawingMarkups.put(markup);
+  },
 
-  deleteDrawingMarkup: (id: string) => database.drawingMarkups.delete(id),
+  deleteDrawingMarkup: async (id: string) => {
+    const existing = await database.drawingMarkups.get(id);
+    if (existing) guardWrite(existing.projectId, 'journals');
+    return database.drawingMarkups.delete(id);
+  },
 
   listTtkTemplates: (projectId?: string) =>
     projectId
       ? database.ttkTemplates.where('projectId').equals(projectId).toArray()
       : database.ttkTemplates.toArray(),
 
-  saveTtkTemplate: (tpl: CustomTtkTemplate) => database.ttkTemplates.put(tpl),
+  saveTtkTemplate: async (tpl: CustomTtkTemplate) => {
+    guardWrite(tpl.projectId, 'kokk');
+    return database.ttkTemplates.put(tpl);
+  },
 
-  deleteTtkTemplate: (id: string) => database.ttkTemplates.delete(id),
+  deleteTtkTemplate: async (id: string) => {
+    const existing = await database.ttkTemplates.get(id);
+    if (existing) guardWrite(existing.projectId, 'kokk');
+    return database.ttkTemplates.delete(id);
+  },
 
   listKokkInspections: (projectId?: string) =>
     projectId
       ? database.kokkInspections.where('projectId').equals(projectId).toArray()
       : database.kokkInspections.toArray(),
 
-  saveKokkInspection: (rec: KokkInspectionRecord) => database.kokkInspections.put(rec),
+  saveKokkInspection: async (rec: KokkInspectionRecord) => {
+    guardWrite(rec.projectId, 'kokk');
+    return database.kokkInspections.put(rec);
+  },
 
-  deleteKokkInspection: (id: string) => database.kokkInspections.delete(id),
+  deleteKokkInspection: async (id: string) => {
+    const existing = await database.kokkInspections.get(id);
+    if (existing) guardWrite(existing.projectId, 'kokk');
+    return database.kokkInspections.delete(id);
+  },
 
   listPprDocs: (projectId?: string) =>
     projectId
       ? database.pprDocuments.where('projectId').equals(projectId).toArray()
       : database.pprDocuments.toArray(),
 
-  savePprDoc: (doc: PprDocumentRecord) => database.pprDocuments.put(doc),
+  savePprDoc: async (doc: PprDocumentRecord) => {
+    guardWrite(doc.projectId, 'ppr');
+    return database.pprDocuments.put(doc);
+  },
 
-  deletePprDoc: (id: string) => database.pprDocuments.delete(id),
+  deletePprDoc: async (id: string) => {
+    const existing = await database.pprDocuments.get(id);
+    if (existing) guardWrite(existing.projectId, 'ppr');
+    return database.pprDocuments.delete(id);
+  },
 };

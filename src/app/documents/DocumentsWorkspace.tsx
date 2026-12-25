@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Calendar, Camera, CheckCircle2, ClipboardList, Cloud, Compass, Download, Edit3, FileCheck2, FilePlus2, FileSpreadsheet, FileText, Flame, FolderArchive, HardHat, Import, LayoutGrid, Lock, MapPin, PackageCheck, Plus, Send, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Camera, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, Lock, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -93,90 +93,16 @@ import {
   DOCUMENT_AREA_LABELS,
   TEAM_ROLE_LABELS,
   getDocumentAccess,
-  resolveCurrentMember,
-  type DocumentArea,
-  type TeamMember,
 } from '../../core/pto/teamAccess';
-import { TEAM_CHANGED_EVENT, loadProjectTeam } from '../../infrastructure/sync/teamStorage';
+import { DOC_SCREEN_META, DOC_TAB_AREA, buildDocumentHubCards, type DocTab } from './documentsConfig';
+import { escHtml, fmt, parseNum, stamp, uid } from './documentsFormat';
+import { useTeamMemberForProject } from './useTeamMemberForProject';
+import { DocumentsHubCards } from './DocumentsHubCards';
+import { DocumentsNoProjectPanels } from './DocumentsNoProjectPanels';
 
-type DocTab = 'id-kit' | 'signing' | 'doc-templates' | 'id-exchange' | 'team-sync' | 'photo' | 'acts' | 'ttk-kokk' | 'vor' | 'm29-warehouse' | 'gost-2026' | 'ks-gantt' | 'journal' | 'curing' | 'batches' | 'welding' | 'geodetic' | 'blanks' | 'readiness' | 'ppr' | 'passport' | 'notices' | 'tests' | 'install' | 'shift-report' | 'supervision' | 'excel-bridge' | 'plans' | 'ifc' | 'passport-ocr' | 'typical-remarks';
+/** Экраны раздела и их области доступа вынесены в documentsConfig.ts. */
 
-/** Экраны раздела: каждый открывается на весь экран со своей кнопкой возврата. */
-const DOC_SCREEN_META: Record<DocTab, { title: string; hint: string; Icon: typeof FileText }> = {
-  'id-kit': { title: 'Комплект ИД', hint: 'Единый том исполнительной документации: готовность, что мешает сдаче, матрица по элементам, реестр и ZIP', Icon: FolderArchive },
-  signing: { title: 'Подписание и согласование', hint: 'Маршрут подписания актов: ответственные и сроки, напоминания о просрочке, журнал действий, электронная подпись и QR-подтверждение', Icon: Edit3 },
-  'doc-templates': { title: 'Шаблоны документов', hint: 'Шаблоны актов, протоколов и отчётов под требования заказчика: реквизиты, формулировки, состав полей', Icon: FileText },
-  'id-exchange': { title: 'Обмен и интеграция ИД', hint: 'Выгрузка и загрузка комплекта ИД в XML, PDF/A и ЭЦП/ЭДО, импорт схем DWG/DXF и API для внешних систем', Icon: Send },
-  'team-sync': { title: 'Синхронизация и роли команды', hint: 'Облачная синхронизация данных между устройствами и роли участников: инженер ПТО, прораб, стройконтроль, заказчик', Icon: Cloud },
-  photo: { title: 'Фотофиксация', hint: 'Геометка и время съёмки, привязка к оси, этажу и элементу, альбомы по захваткам, пары «до/после» и быстрый просмотр по QR-коду', Icon: Camera },
-  'shift-report': { title: 'Отчёт за смену', hint: 'Сводка за день: выполненные работы, приёмки КС-6а, заливки и прогрев, замечания, протоколы, геодезия, извещения, журналы сварки и монтажа · Word/PDF', Icon: FileCheck2 },
-  install: { title: 'Журнал монтажных работ', hint: 'Монтаж сборных ЖБ и стальных конструкций: строповка, временное закрепление, отметки и допуски СП 70, геодезический контроль', Icon: HardHat },
-  tests: { title: 'Протоколы испытаний', hint: 'Бетон ГОСТ 18105, гидравлические и пневматические испытания, изоляция, уплотнение грунта', Icon: ClipboardList },
-  notices: { title: 'Извещения о работах', hint: 'Извещения о начале, окончании, приостановке и возобновлении строительства по СП 48.13330 п. 6.2.3', Icon: Send },
-  supervision: { title: 'Авторский надзор', hint: 'Журнал записей авторского надзора и реестр предписаний: сроки, статусы «выдано / устранено / проверено», Word/PDF', Icon: FileText },
-  'excel-bridge': { title: 'Excel-мост и обмен с 1С', hint: 'Шаблоны массового импорта, выгрузка всех реестров и формы КС-2/КС-3/М-29 для 1С', Icon: FileSpreadsheet },
-  plans: { title: 'Планы и замечания', hint: 'PDF/растр-план как подложка: пины замечаний и фото, масштаб и зум, версии с переносом пинов и сравнение редакций', Icon: MapPin },
-  ifc: { title: 'BIM/IFC модель', hint: 'Импорт IFC: элементы, объёмы и свойства; привязка ВОР и замечаний к модели', Icon: Box },
-  'passport-ocr': { title: 'OCR паспортов', hint: 'Фото паспорта или сертификата → марка, ГОСТ, партия, дата, количество → партия ЖВК и входной контроль', Icon: PackageCheck },
-  'typical-remarks': { title: 'Типовые замечания', hint: 'Библиотека формулировок с нормой, сроком и ответственным · голосовой ввод · локальные напоминания и Web Push', Icon: ClipboardList },
-  passport: { title: 'Паспорт элемента', hint: 'Проверки, ВОР, КОКК, АОСР, дефицит материалов и замечания по выбранной конструкции', Icon: FileText },
-  ppr: { title: 'ППР · Проект производства работ', hint: '14 разделов, графики движения рабочих и поступления материалов по дням, ПК и ТТК', Icon: ClipboardList },
-  readiness: { title: 'Готовность объекта', hint: 'Шахматка «оси и этажи × виды работ» и сводка для планёрки', Icon: LayoutGrid },
-  acts: { title: 'Акты АОСР', hint: 'Акты освидетельствования скрытых работ по СП и рабочей документации', Icon: FileText },
-  blanks: { title: 'Бланки актов', hint: 'Пустые бланки по видам работ: заполнить в приложении или отправить на ноутбук', Icon: ClipboardList },
-  'ttk-kokk': { title: 'ТТК и КОКК', hint: 'Технологические карты и карты операционного контроля по захватам', Icon: ClipboardList },
-  vor: { title: 'ВОР и КС-6а', hint: 'Ведомость объёмов работ, приёмки и накопительная ведомость', Icon: ClipboardList },
-  'm29-warehouse': { title: 'Склад М-29 и заявка', hint: 'Баланс материалов, перерасход и заявка снабжению', Icon: PackageCheck },
-  'gost-2026': { title: 'Светофор ИД и АООК', hint: 'Комплектность исполнительной документации по элементам', Icon: CheckCircle2 },
-  'ks-gantt': { title: 'КС-2/3/6/11/14 и график', hint: 'Формы КС, закрытие объекта КС-11/14, трудоёмкость и календарный график производства работ', Icon: Calendar },
-  journal: { title: 'Замечания', hint: 'Замечания стройконтроля, фотофиксация и АОСР по записи', Icon: Camera },
-  curing: { title: 'Прогрев бетона', hint: 'Журнал заливки, температуры и выдержки бетона', Icon: Thermometer },
-  batches: { title: 'Входной контроль', hint: 'Партии материалов, паспорта и сертификаты', Icon: PackageCheck },
-  welding: { title: 'Журнал сварки', hint: 'Сварные соединения, ВИК/УЗК и исполнители', Icon: Flame },
-  geodetic: { title: 'Геодезия СП 70', hint: 'Исполнительная схема отклонений и допуски', Icon: Compass },
-};
-
-/** Соответствие экранов раздела областям доступа ролей команды ПТО. */
-const DOC_TAB_AREA: Record<DocTab, DocumentArea> = {
-  'id-kit': 'idKit',
-  signing: 'signing',
-  'doc-templates': 'templates',
-  'id-exchange': 'exchange',
-  'team-sync': 'team',
-  photo: 'journals',
-  'shift-report': 'journals',
-  install: 'journals',
-  tests: 'tests',
-  notices: 'journals',
-  supervision: 'journals',
-  'excel-bridge': 'exchange',
-  plans: 'journals',
-  ifc: 'exchange',
-  'passport-ocr': 'journals',
-  'typical-remarks': 'journals',
-  passport: 'readiness',
-  ppr: 'ppr',
-  readiness: 'readiness',
-  acts: 'acts',
-  blanks: 'acts',
-  'ttk-kokk': 'kokk',
-  vor: 'vor',
-  'm29-warehouse': 'warehouse',
-  'gost-2026': 'idKit',
-  'ks-gantt': 'vor',
-  journal: 'journals',
-  curing: 'journals',
-  batches: 'journals',
-  welding: 'journals',
-  geodetic: 'journals',
-};
-
-
-const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
-const uid = () => crypto.randomUUID();
-const stamp = () => new Date().toISOString();
-const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
-const escHtml = (text: string) => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** Соответствие экранов областям доступа и форматтеры — в documentsConfig.ts и documentsFormat.ts. */
 
 export function DocumentsWorkspace({
   projects,
@@ -231,22 +157,7 @@ export function DocumentsWorkspace({
   const [participantsTpl, setParticipantsTpl] = useState<ProjectParticipantsTemplate | null>(null);
   const [prefillAosr, setPrefillAosr] = useState<SmartAosrDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [teamMember, setTeamMember] = useState<TeamMember | null>(null);
-
-  useEffect(() => {
-    const refreshMember = () => {
-      if (!projectId) {
-        setTeamMember(null);
-        return;
-      }
-      const team = loadProjectTeam(projectId);
-      setTeamMember(team ? resolveCurrentMember(team, team.currentMemberId) : null);
-    };
-    refreshMember();
-    window.addEventListener(TEAM_CHANGED_EVENT, refreshMember);
-    return () => window.removeEventListener(TEAM_CHANGED_EVENT, refreshMember);
-  }, [projectId, tab]);
-
+  const teamMember = useTeamMemberForProject(projectId, tab);
   const activeRole = teamMember?.role ?? null;
   const tabAccess = tab ? getDocumentAccess(activeRole, DOC_TAB_AREA[tab]) : 'edit';
   const accessBlocked = Boolean(activeRole && tab && tabAccess === 'none');
@@ -852,39 +763,16 @@ export function DocumentsWorkspace({
     </section>
   );
 
-  const docCards: { id: DocTab; title: string; detail: string; Icon: typeof FileText }[] = [
-    { id: 'id-kit', title: 'Комплект ИД', detail: 'Единый том ИД · готовность, блокеры, ZIP-сборка', Icon: FolderArchive },
-    { id: 'signing', title: 'Подписание и согласование', detail: 'Сроки и ответственные · напоминания · журнал · ЭП и QR', Icon: Edit3 },
-    { id: 'doc-templates', title: 'Шаблоны документов', detail: 'Под заказчика · реквизиты, формулировки, состав полей', Icon: FileText },
-    { id: 'id-exchange', title: 'Обмен и интеграция ИД', detail: 'XML, PDF/A, ЭЦП/ЭДО · DWG/DXF · API', Icon: Send },
-    { id: 'team-sync', title: 'Синхронизация и роли', detail: 'Облако между устройствами · роли ПТО · доступ и подписание', Icon: Cloud },
-    { id: 'photo', title: 'Фотофиксация', detail: 'Геометка и время · оси, этажи, элементы · альбомы и до/после · QR', Icon: Camera },
-    { id: 'shift-report', title: 'Отчёт за смену', detail: 'Сводка за день · Word/PDF · сохранение в документы', Icon: FileCheck2 },
-    { id: 'install', title: 'Журнал монтажных работ', detail: 'ЖБ и стальные конструкции · строповка · допуски СП 70 · геодезия', Icon: HardHat },
-    { id: 'tests', title: 'Протоколы испытаний', detail: 'Бетон ГОСТ 18105 · давление · изоляция · грунт · Word/PDF', Icon: ClipboardList },
-    { id: 'notices', title: 'Извещения о работах', detail: 'Начало, окончание, приостановка и возобновление · СП 48.13330', Icon: Send },
-    { id: 'supervision', title: 'Авторский надзор', detail: 'Журнал авторского надзора · реестр предписаний · Word/PDF', Icon: FileText },
-    { id: 'excel-bridge', title: 'Excel-мост и 1С', detail: 'Шаблоны импорта · выгрузка всех реестров · КС-2/КС-3/М-29 для 1С', Icon: FileSpreadsheet },
-    { id: 'plans', title: 'Планы и замечания', detail: 'PDF/растр-подложка · пины замечаний и фото · масштаб и зум · версии планов', Icon: MapPin },
-    { id: 'ifc', title: 'BIM/IFC модель', detail: 'Импорт IFC · объёмы и свойства · привязка ВОР и замечаний', Icon: Box },
-    { id: 'passport-ocr', title: 'OCR паспортов', detail: 'Фото паспорта → поля → партия ЖВК и входной контроль', Icon: PackageCheck },
-    { id: 'typical-remarks', title: 'Типовые замечания', detail: 'Формулировки с нормой и сроком · голос · напоминания и Web Push', Icon: ClipboardList },
-    { id: 'passport', title: 'Паспорт элемента', detail: 'Проверки, ВОР, КОКК, АОСР и замечания по конструкции', Icon: FileText },
-    { id: 'ppr', title: 'ППР', detail: '14 разделов · графики по дням · ПК и ТТК', Icon: ClipboardList },
-    { id: 'readiness', title: 'Готовность объекта', detail: 'Шахматка осей и этажей · сводка для планёрки', Icon: LayoutGrid },
-    { id: 'acts', title: 'Акты АОСР', detail: `${executiveActsList.length} акт(ов) · бланки СП / РД`, Icon: FileText },
-    { id: 'blanks', title: 'Бланки актов', detail: 'Пустые бланки по видам работ · Word / Excel', Icon: ClipboardList },
-    { id: 'ttk-kokk', title: 'ТТК и КОКК', detail: `${kokkList.length} КОКК · карты и схемы`, Icon: ClipboardList },
-    { id: 'vor', title: 'ВОР и КС-6а', detail: `${workItems.length} позиций · приёмки`, Icon: ClipboardList },
-    { id: 'm29-warehouse', title: 'Склад М-29 и заявка', detail: 'Баланс материалов и дозаказ', Icon: PackageCheck },
-    { id: 'gost-2026', title: 'Светофор ИД и АООК', detail: 'Комплектность ИД по элементам', Icon: CheckCircle2 },
-    { id: 'ks-gantt', title: 'КС-2/3/6/11/14 и график', detail: 'Формы КС · приёмка объекта КС-11/14 · график работ', Icon: Calendar },
-    { id: 'journal', title: 'Замечания', detail: `${inspections.length} записей · фото`, Icon: Camera },
-    { id: 'curing', title: 'Прогрев бетона', detail: `${pourLogs.length} заливок · температура`, Icon: Thermometer },
-    { id: 'batches', title: 'Входной контроль', detail: `${batches.length} партий · паспорта`, Icon: PackageCheck },
-    { id: 'welding', title: 'Журнал сварки', detail: `${weldingLogs.length} соединений`, Icon: Flame },
-    { id: 'geodetic', title: 'Геодезия СП 70', detail: `${geodeticPoints.length} точек · схема`, Icon: Compass },
-  ];
+  const docCards = buildDocumentHubCards({
+    acts: executiveActsList.length,
+    kokk: kokkList.length,
+    workItems: workItems.length,
+    inspections: inspections.length,
+    pourLogs: pourLogs.length,
+    batches: batches.length,
+    weldingLogs: weldingLogs.length,
+    geodeticPoints: geodeticPoints.length,
+  });
 
   return (
     <>
@@ -908,33 +796,7 @@ export function DocumentsWorkspace({
       {!screenMeta && (
         <>
           {projectStrip}
-          <div className="quick-grid">
-            {docCards.map(card => {
-              const cardAccess = getDocumentAccess(activeRole, DOC_TAB_AREA[card.id]);
-              const locked = Boolean(activeRole && cardAccess === 'none');
-              const readOnly = Boolean(activeRole && cardAccess === 'read');
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  className={`quick-action ${locked ? 'quick-action-locked' : ''}`}
-                  onClick={() => {
-                    if (locked) {
-                      onNotify(`Раздел «${card.title}» недоступен для роли «${activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}».`);
-                      return;
-                    }
-                    setTab(card.id);
-                  }}
-                >
-                  <span className="quick-icon"><card.Icon size={19} /></span>
-                  <span>
-                    <b>{card.title}{locked ? ' · нет доступа' : readOnly ? ' · просмотр' : ''}</b>
-                    <small>{card.detail}</small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <DocumentsHubCards cards={docCards} activeRole={activeRole} onSelect={setTab} onNotify={onNotify} />
         </>
       )}
 
@@ -943,202 +805,7 @@ export function DocumentsWorkspace({
           <div className="info-banner" style={{ marginBottom: 12 }}>
             <b>Проект ещё не создан.</b> Для ВОР, актов и карт КОКК создайте проект в разделе «Проекты и объекты». Библиотека ТТК доступна уже сейчас — для просмотра.
           </div>
-          {screen === 'ttk-kokk' && (
-          <TtkKokkPanel
-            project={undefined}
-            elements={[]}
-            customTemplates={[]}
-            kokkList={[]}
-            batches={[]}
-            geodeticPoints={[]}
-            pourLogs={[]}
-            attachments={[]}
-            onLaunchAosr={() => undefined}
-            onNotify={onNotify}
-            onChanged={refresh}
-          />
-          )}
-          {tab === 'id-kit' && (
-            <IdKitPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'signing' && (
-            <SigningPanel
-              projectId=""
-              projectName="Проект не выбран"
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'doc-templates' && (
-            <DocTemplatesPanel
-              projectId=""
-              projectName="Проект не выбран"
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'id-exchange' && (
-            <IdExchangePanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'team-sync' && (
-            <TeamSyncPanel
-              projectId=""
-              projectName="Проект не выбран"
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'photo' && (
-            <PhotoFixationPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              levels={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'shift-report' && (
-            <ShiftReportPanel
-              projectId=""
-              projectName="Проект не выбран"
-              projects={[]}
-              participants={null}
-              onSelectProject={() => undefined}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'readiness' && (
-            <ObjectReadinessPanel
-              projectName="Проект не выбран"
-              elements={[]}
-              levels={[]}
-              kokkList={[]}
-              acts={[]}
-              inspections={[]}
-              geodeticPoints={[]}
-              pourLogs={[]}
-              weldingLogs={[]}
-              batches={[]}
-              workItems={[]}
-              acceptances={[]}
-              customTemplates={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'ppr' && (
-            <PprPanel
-              projectId=""
-              projectName="Проект не выбран"
-              workItems={[]}
-              customTemplates={[]}
-              kokkList={[]}
-              batches={[]}
-              geodeticPoints={[]}
-              pourLogs={[]}
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'blanks' && <BlankFormsPanel onNotify={onNotify} />}
-          {tab === 'notices' && (
-            <NoticesPanel
-              projectId=""
-              projectName="Проект не выбран"
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'supervision' && (
-            <AuthorSupervisionPanel
-              projectId=""
-              projectName="Проект не выбран"
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'excel-bridge' && (
-            <ExcelBridgePanel
-              projectId=""
-              projectName="Проект не выбран"
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'plans' && (
-            <PlanMarkupPanel
-              projectId=""
-              projectName="Проект не выбран"
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'ifc' && (
-            <IfcModelPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'passport-ocr' && (
-            <PassportOcrPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'typical-remarks' && (
-            <TypicalRemarksPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'tests' && (
-            <TestReportsPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              acts={[]}
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'install' && (
-            <InstallLogPanel
-              projectId=""
-              projectName="Проект не выбран"
-              elements={[]}
-              geodeticPoints={[]}
-              participants={null}
-              onNotify={onNotify}
-            />
-          )}
-          {tab === 'passport' && (
-            <ElementPassportPanel
-              projectName="Проект не выбран"
-              elements={[]}
-              selectedElementId=""
-              onSelectElement={() => undefined}
-              calculations={[]}
-              workItems={[]}
-              acceptances={[]}
-              batches={[]}
-              kokkList={[]}
-              acts={[]}
-              inspections={[]}
-              onNotify={onNotify}
-            />
-          )}
+          <DocumentsNoProjectPanels tab={tab} screen={screen} onNotify={onNotify} onChanged={refresh} />
         </>
       ) : (
         <>
@@ -1165,7 +832,7 @@ export function DocumentsWorkspace({
             <>
               {accessReadOnly && tab !== 'signing' && tab !== 'team-sync' && (
                 <div className="info-banner" style={{ marginBottom: 12 }}>
-                  <b>Режим просмотра.</b> Роль «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}» просматривает раздел без права изменения документов.
+                  <b>Режим просмотра.</b> Роль «{activeRole ? TEAM_ROLE_LABELS[activeRole] : ''}» просматривает раздел без права изменения документов: любые изменения блокируются.
                 </div>
               )}
 

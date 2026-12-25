@@ -189,7 +189,7 @@ export function SigningPanel({
   const applyAct = async (next: ExecutiveActRecord, message: string) => {
     setBusy(true);
     try {
-      await ptoRepository.saveAct(next);
+      await ptoRepository.saveAct(next, { allowReadOnly: true });
       setActs(prev => prev.map(item => (item.id === next.id ? next : item)));
       onNotify(message);
     } catch (error) {
