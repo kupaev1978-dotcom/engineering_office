@@ -1621,7 +1621,39 @@ export function DesignerChecksWorkspace({
               { key: 'floorHeight', label: 'Высота этажа h, м', value: computed.res.floorHeightM, unitId: 'm' },
               { key: 'floorWeight', label: 'Вес этажа Q, кН', value: computed.res.floorWeightKN, unitId: 'kN' },
             ]
-          : [];
+          : computed.kind === 'timber-sp64'
+            ? [
+                { key: 'grade', label: 'Материал / сорт', value: TIMBER_GRADE_PARAMS[timGrade].label },
+                { key: 'b', label: 'Ширина сечения b, мм', value: parseNum(timB), unitId: 'mm' },
+                { key: 'h', label: 'Высота сечения h, мм', value: parseNum(timH), unitId: 'mm' },
+                { key: 'spanL', label: 'Пролёт балки L, м', value: parseNum(timL), unitId: 'm' },
+                { key: 'q', label: 'Нагрузка q (изгиб), кН/м', value: parseNum(timQ), unitId: 'kN/m' },
+                { key: 'N', label: 'Сжатие N (стойка), кН', value: parseNum(timN || '0'), unitId: 'kN' },
+                { key: 'l0', label: 'Расчётная длина стойки l0, м', value: parseNum(timLef), unitId: 'm' },
+                { key: 'lateralBracing', label: 'Раскрепление сжатого пояса l_p, м', value: parseNum(timBracing || timL), unitId: 'm' },
+                { key: 'supportLength', label: 'Площадка опирания l_оп, мм', value: parseNum(timSupport), unitId: 'mm' },
+              ]
+            : computed.kind === 'piles-sp24'
+              ? [
+                  { key: 'pileSide', label: 'Сечение сваи b, мм', value: parseNum(pfSide), unitId: 'mm' },
+                  { key: 'pileLength', label: 'Длина сваи l, м', value: parseNum(pfLen), unitId: 'm' },
+                  { key: 'R', label: 'Сопротивление под остриём R, кПа', value: parseNum(pfR), unitId: 'kPa' },
+                  { key: 'f', label: 'Трение по боковой поверхности f, кПа', value: parseNum(pfF), unitId: 'kPa' },
+                  { key: 'gammaK', label: 'γ_k (надёжность по грунту)', value: parseNum(pfGammaK) },
+                  { key: 'pileCount', label: 'Число свай n', value: parseNum(pfCount) },
+                  { key: 'N', label: 'Вертикальная нагрузка N, кН', value: parseNum(pfN), unitId: 'kN' },
+                  { key: 'M', label: 'Момент M, кН·м', value: parseNum(pfM), unitId: 'kN*m' },
+                  { key: 'E', label: 'Модуль деформации грунта E, МПа', value: parseNum(pfE), unitId: 'MPa' },
+                  { key: 'nu', label: 'Коэффициент Пуассона ν', value: parseNum(pfNu) },
+                  { key: 'Eb', label: 'Модуль бетона сваи E_b, МПа', value: parseNum(pfEb), unitId: 'MPa' },
+                  { key: 'slim', label: 'Предельная осадка s_u, мм', value: parseNum(pfSlim), unitId: 'mm' },
+                  { key: 'H', label: 'Горизонтальная сила H, кН', value: parseNum(pfH), unitId: 'kN' },
+                  { key: 'k', label: 'Коэффициент k, кН/м⁴', value: parseNum(pfK), unitId: 'kN/m4' },
+                  { key: 'ulim', label: 'Предел горизонтали u_доп, мм', value: parseNum(pfUlim), unitId: 'mm' },
+                  { key: 'negL', label: 'Отрицательное трение: l_neg, м', value: parseNum(pfNegL), unitId: 'm' },
+                  { key: 'negF', label: 'Отрицательное трение: f_neg, кПа', value: parseNum(pfNegF), unitId: 'kPa' },
+                ]
+              : [];
     return createFieldCalculationRecord({
       projectId: projId,
       elementId: elementId ?? null,

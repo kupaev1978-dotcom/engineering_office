@@ -1,4 +1,7 @@
 import type { CalculationResult, CalculationTask } from '../calculations/model';
+import { getCalculationVerificationSummary } from '../calculations/operations';
+import { collectNormEditions, type NormEditionUse } from '../calculations/normEditions';
+import { assessScopeWarnings, findVerificationBenchmarks } from '../calculations/reportScope';
 import type { ConstructionElement, ElementType } from '../projects/model';
 import type { ExecutiveActRecord } from './acts';
 import {
@@ -72,6 +75,12 @@ export interface PassportCheckResultItem {
   isVerdict: boolean;
 }
 
+export interface PassportCheckBenchmark {
+  id: string;
+  title: string;
+  passed: boolean;
+}
+
 export interface PassportCheck {
   id: string;
   title: string;
@@ -86,6 +95,20 @@ export interface PassportCheck {
   headline: string;
   results: PassportCheckResultItem[];
   warnings: string[];
+  /** Статус проверки: предварительный расчёт или сверен с РД. */
+  verificationState: 'draft' | 'preliminary' | 'verified-rd';
+  verificationLabel: string;
+  verificationDetail: string;
+  /** Предупреждения о выходе за область применимости для этой проверки. */
+  scopeWarnings: string[];
+  /** Верификационные эталоны, закреплённые за расчётным модулем. */
+  benchmarks: PassportCheckBenchmark[];
+}
+
+export interface PassportScopeWarning {
+  checkId: string;
+  checkTitle: string;
+  message: string;
 }
 
 export interface PassportWorkItem {
@@ -169,8 +192,16 @@ export interface ElementPassportSummary {
   checksPassed: number;
   checksFailed: number;
   checksInfo: number;
+  /** Проверки, сверенные с рабочей документацией. */
+  checksVerifiedRd: number;
+  /** Предварительные проверки (до сверки с РД). */
+  checksPreliminary: number;
   categoriesChecked: PassportCheckCategory[];
   categoriesMissing: PassportCheckCategory[];
+  /** Перечень невыполненных для элемента проверок (по видам). */
+  missingChecks: string[];
+  /** Предупреждения о выходе за область применимости по связанным проверкам. */
+  scopeWarnings: PassportScopeWarning[];
   failingChecks: PassportCheck[];
   openRemarksCount: number;
   overdueRemarksCount: number;
@@ -200,6 +231,8 @@ export interface ElementPassport {
   };
   generatedAt: string;
   checks: PassportCheck[];
+  /** Сводный перечень нормативных документов и их редакций по проверкам элемента. */
+  normEditions: NormEditionUse[];
   workItems: PassportWorkItem[];
   materialDeficit: PassportMaterialDeficit[];
   batches: PassportBatch[];
@@ -275,6 +308,19 @@ export function expectedPassportCategories(elementType: ElementType): PassportCh
   }
 }
 
+/** Наименования невыполненных проверок по видам для перечня «что не проверено». */
+export const PASSPORT_REQUIRED_CHECK_NAMES: Record<PassportCheckCategory, string> = {
+  strength: 'Проверка прочности (сечение, изгиб, срез)',
+  stability: 'Проверка устойчивости',
+  fire: 'Проверка огнестойкости',
+  anchors: 'Проверка анкеров и узлов',
+  corbel: 'Проверка консоли / кронштейна',
+  masonry: 'Проверка кладки',
+  foundation: 'Проверка основания и фундамента',
+  seismic: 'Проверка сейсмики',
+  other: 'Прочие расчёты',
+};
+
 function buildCheck(task: CalculationTask): PassportCheck {
   const category = classifyPassportCheck(task);
   const snapshot = task.currentSnapshot;
@@ -315,6 +361,9 @@ function buildCheck(task: CalculationTask): PassportCheck {
   const warnings = (snapshot?.messages ?? [])
     .filter(m => m.severity !== 'info')
     .map(m => m.message);
+  const verification = getCalculationVerificationSummary(task);
+  const scopeWarnings = assessScopeWarnings(task);
+  const benchmarks = findVerificationBenchmarks(task).map(b => ({ id: b.id, title: b.title, passed: b.passed }));
 
   return {
     id: task.id,
@@ -330,6 +379,11 @@ function buildCheck(task: CalculationTask): PassportCheck {
     headline,
     results: items,
     warnings,
+    verificationState: verification.state,
+    verificationLabel: verification.label,
+    verificationDetail: verification.detail,
+    scopeWarnings,
+    benchmarks,
   };
 }
 
@@ -489,9 +543,25 @@ export function buildElementPassport(args: {
   const checkedCategories = PASSPORT_CATEGORY_ORDER.filter(c => checks.some(ch => ch.category === c));
   const expected = expectedPassportCategories(element.elementType);
   const missingCategories = expected.filter(c => !checkedCategories.includes(c));
+  const missingChecks = missingCategories.map(c => PASSPORT_REQUIRED_CHECK_NAMES[c]);
   const failingChecks = checks.filter(c => c.verdict === 'fail');
   const checksPassed = checks.filter(c => c.verdict === 'pass').length;
   const checksInfo = checks.length - checksPassed - failingChecks.length;
+  const checksVerifiedRd = checks.filter(c => c.verificationState === 'verified-rd').length;
+  const checksPreliminary = checks.length - checksVerifiedRd;
+  const scopeWarnings: PassportScopeWarning[] = checks.flatMap(c =>
+    c.scopeWarnings.map(message => ({ checkId: c.id, checkTitle: c.title, message })),
+  );
+  const editionMap = new Map<string, NormEditionUse>();
+  for (const task of latestByKey.values()) {
+    for (const entry of collectNormEditions(task)) {
+      const key = `${entry.designation}|${entry.edition}`;
+      const prev = editionMap.get(key);
+      if (!prev) editionMap.set(key, { ...entry, clauses: [...entry.clauses] });
+      else for (const clause of entry.clauses) if (!prev.clauses.includes(clause)) prev.clauses.push(clause);
+    }
+  }
+  const normEditions = [...editionMap.values()].sort((a, b) => a.designation.localeCompare(b.designation, 'ru'));
 
   const kokkPassed = kokk.filter(k => k.statusLabel === KOKK_STATUS_LABELS.passed).length;
   const kokkRejected = kokk.filter(k => k.statusLabel === KOKK_STATUS_LABELS.rejected).length;
@@ -573,8 +643,12 @@ export function buildElementPassport(args: {
     checksPassed,
     checksFailed: failingChecks.length,
     checksInfo,
+    checksVerifiedRd,
+    checksPreliminary,
     categoriesChecked: checkedCategories,
     categoriesMissing: missingCategories,
+    missingChecks,
+    scopeWarnings,
     failingChecks,
     openRemarksCount: remarks.length,
     overdueRemarksCount,
@@ -604,6 +678,7 @@ export function buildElementPassport(args: {
     },
     generatedAt,
     checks,
+    normEditions,
     workItems,
     materialDeficit,
     batches,
@@ -637,14 +712,24 @@ export function buildElementPassportPrintHtml(args: {
 
   const checksRows = passport.checks.map(c => `<tr>
 <td>${esc(c.categoryLabel)}</td>
-<td><b>${esc(c.title)}</b><br><span class="muted">${esc(c.moduleId)} · р${c.revision} от ${esc(fmtDate(c.updatedAt))}${c.utilizationPct !== null ? ` · использование ${fmt(c.utilizationPct, 0)} %` : ''}</span>${c.warnings.length ? `<br><span class="warn">${c.warnings.map(w => esc(w)).join('; ')}</span>` : ''}</td>
+<td><b>${esc(c.title)}</b><br><span class="muted">${esc(c.moduleId)} · р${c.revision} от ${esc(fmtDate(c.updatedAt))}${c.utilizationPct !== null ? ` · использование ${fmt(c.utilizationPct, 0)} %` : ''} · ${esc(c.verificationLabel)}</span>${c.warnings.length ? `<br><span class="warn">${c.warnings.map(w => esc(w)).join('; ')}</span>` : ''}${c.scopeWarnings.length ? `<br><span class="warn">Выход за область применимости: ${c.scopeWarnings.map(w => esc(w)).join('; ')}</span>` : ''}${c.benchmarks.length ? `<br><span class="muted">Верификационный эталон: ${c.benchmarks.map(b => `${esc(b.id)} (${b.passed ? 'пройден' : 'не пройден'})`).join(', ')}</span>` : ''}</td>
 <td class="${VERDICT_CLASS[c.verdict]}">${esc(c.verdictLabel)}</td>
 <td>${c.results.filter(r => !r.isVerdict).slice(0, 4).map(r => `${esc(r.label)}: ${esc(r.value)}`).join('<br>') || (c.headline ? esc(c.headline) : '—')}</td>
 </tr>`).join('');
 
-  const missingHtml = s.categoriesMissing.length
-    ? `<ul>${s.categoriesMissing.map(c => `<li>${esc(PASSPORT_CHECK_CATEGORY_LABELS[c])}</li>`).join('')}</ul>`
+  const missingHtml = s.missingChecks.length
+    ? `<ul>${s.missingChecks.map(name => `<li>${esc(name)}</li>`).join('')}</ul>`
     : '<p>Все обязательные виды проверок для этого типа элемента выполнены.</p>';
+
+  const editionsHtml = passport.normEditions.length
+    ? `<table><thead><tr><th>Обозначение</th><th>Редакция</th><th>Пункты</th><th>Статус</th></tr></thead><tbody>${
+      passport.normEditions.map(e => `<tr><td>${esc(e.designation)}</td><td>${esc(e.edition)}</td><td>${esc(e.clauses.join('; ') || e.title || '—')}</td><td>${esc(e.status)}</td></tr>`).join('')
+    }</tbody></table><p class="muted">Редакции приведены по снимкам проверок и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».</p>`
+    : '<p>Нормативные документы по связанным проверкам не зафиксированы.</p>';
+
+  const scopeHtml = s.scopeWarnings.length
+    ? `<ul>${s.scopeWarnings.map(w => `<li><b>${esc(w.checkTitle)}</b> — ${esc(w.message)}</li>`).join('')}</ul>`
+    : '<p>Выхода за область применимости по связанным проверкам не выявлено.</p>';
 
   const failingHtml = s.failingChecks.length
     ? `<ul>${s.failingChecks.map(c => `<li><b>${esc(c.title)}</b>${c.headline ? ` — ${esc(c.headline)}` : ''}</li>`).join('')}</ul>`
@@ -726,8 +811,9 @@ li { margin-bottom: 3px; }
 <table class="summary">
 <tr><td>Итоговый статус элемента</td><td><b>${esc(s.statusLabel)}</b></td></tr>
 <tr><td>Проверки: всего / пройдено / не пройдено / справочно</td><td>${s.checksTotal} / ${s.checksPassed} / ${s.checksFailed} / ${s.checksInfo}</td></tr>
+<tr><td>Статус проверок: сверено с РД / предварительных</td><td>${s.checksVerifiedRd} / ${s.checksPreliminary}</td></tr>
 <tr><td>Проверено видов проверок</td><td>${s.categoriesChecked.length ? s.categoriesChecked.map(c => esc(PASSPORT_CHECK_CATEGORY_LABELS[c])).join(', ') : '—'}</td></tr>
-<tr><td>Не проверено видов проверок</td><td>${s.categoriesMissing.length ? s.categoriesMissing.map(c => esc(PASSPORT_CHECK_CATEGORY_LABELS[c])).join(', ') : 'нет'}</td></tr>
+<tr><td>Не проверено видов проверок</td><td>${s.categoriesMissing.length ? s.missingChecks.map(name => esc(name)).join(', ') : 'нет'}</td></tr>
 <tr><td>Открытые замечания</td><td>${s.openRemarksCount} (просрочено: ${s.overdueRemarksCount})</td></tr>
 <tr><td>КОКК: всего / пройдено / отклонено / в работе</td><td>${s.kokkTotal} / ${s.kokkPassed} / ${s.kokkRejected} / ${s.kokkInProgress}</td></tr>
 <tr><td>АОСР: всего / подписано / черновиков</td><td>${s.actsTotal} / ${s.actsSigned} / ${s.actsDraft}</td></tr>
@@ -740,6 +826,12 @@ ${passport.checks.length ? `<table><thead><tr><th>Вид</th><th>Проверк�
 
 <h2>Что не проверено</h2>
 ${missingHtml}
+
+<h2>Нормативные документы и редакции СП</h2>
+${editionsHtml}
+
+<h2>Границы применимости и верификационные эталоны</h2>
+${scopeHtml}
 
 <h2>Что не проходит</h2>
 ${failingHtml}

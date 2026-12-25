@@ -1,5 +1,6 @@
 import type { CalculationRevision, CalculationTask } from './model';
 import { getCalculationVerificationSummary } from './operations';
+import { buildReportScopeSummary } from './reportScope';
 import type { FrameAnalysis2DResult } from '../structural/frameSolver2d';
 import type { StructuralModel } from '../structural/model';
 import { formatQuantity } from '../units/model';
@@ -26,6 +27,7 @@ export function buildCalculationDocx(
   const messages = snap?.messages ?? [];
 
   const ver = getCalculationVerificationSummary(task);
+  const scope = buildReportScopeSummary(task);
   const blocks: DocxBlock[] = [
     { kind: 'paragraph', text: 'РАСЧЁТНАЯ ЗАПИСКА · ИНЖЕНЕРНЫЙ ОФИС PRO · Оформление по ГОСТ Р 21.101-2026 (СПДС)', align: 'right', small: true },
     { kind: 'title', text: task.title, subtitle: `Проект: ${projectName} · Модуль: ${task.moduleId} · ${ver.label}` },
@@ -36,7 +38,7 @@ export function buildCalculationDocx(
       rows: [
         ['Проект', projectName],
         ['Модуль расчёта', task.moduleId],
-        ['Статус верификации', `${ver.label} (${ver.detail})`],
+        ['Статус расчёта (предварительный / сверен с РД)', `${ver.label} — ${ver.detail}`],
         ['Ревизия', `р${task.revision}`],
         ['Расчётное ядро', `${task.engineId} v${task.engineVersion}`],
         ['Дата фиксации', snap ? new Date(snap.capturedAt).toLocaleString('ru-RU') : new Date(task.updatedAt).toLocaleString('ru-RU')],
@@ -62,9 +64,10 @@ export function buildCalculationDocx(
         : [['Расчётный снимок отсутствует (статус черновика)', '—', '—']],
     },
   ];
+  let section = 3;
 
   if (steps.length > 0) {
-    blocks.push({ kind: 'heading', text: '3. Пошаговое решение, формулы и пункты норм', level: 1 });
+    blocks.push({ kind: 'heading', text: `${section}. Пошаговое решение, формулы и пункты норм`, level: 1 });
     blocks.push({
       kind: 'table',
       headers: ['Шаг расчёта', 'Формула и подстановка', 'Результат', 'Норма / пункт'],
@@ -76,6 +79,7 @@ export function buildCalculationDocx(
         s.clauseRef ?? '—',
       ]),
     });
+    section += 1;
   }
 
   for (const img of embeddedImages) {
@@ -89,17 +93,78 @@ export function buildCalculationDocx(
     });
   }
 
-  const nextSectionIdx = steps.length > 0 ? 4 : 3;
   if (messages.length > 0) {
-    blocks.push({ kind: 'heading', text: `${nextSectionIdx}. Предупреждения и инженерные допущения`, level: 1 });
+    blocks.push({ kind: 'heading', text: `${section}. Предупреждения и инженерные допущения`, level: 1 });
     for (const m of messages) {
       blocks.push({ kind: 'paragraph', text: `[${m.severity.toUpperCase()}] ${m.message}`, small: true });
     }
+    section += 1;
   }
 
+  if (scope.normEditions.length > 0) {
+    blocks.push({ kind: 'heading', text: `${section}. Нормативные документы и редакции СП`, level: 1 });
+    blocks.push({
+      kind: 'table',
+      headers: ['Обозначение', 'Редакция', 'Пункты (где применён)', 'Статус'],
+      colWidthsPct: [18, 30, 30, 22],
+      rows: scope.normEditions.map(d => [d.designation, d.edition, d.clauses.join('; ') || d.title || '—', d.status]),
+    });
+    blocks.push({
+      kind: 'paragraph',
+      text: 'Редакции указаны по снимку расчёта, ссылкам шагов и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».',
+      small: true,
+      italic: true,
+    });
+    section += 1;
+  }
+
+  blocks.push({ kind: 'heading', text: `${section}. Границы применимости и верификация`, level: 1 });
+  blocks.push({
+    kind: 'table',
+    headers: ['Критерий', 'Значение'],
+    colWidthsPct: [32, 68],
+    rows: [
+      ['Статус расчёта', `${scope.verification.label} — ${scope.verification.detail}`],
+      [
+        'Выход за область применимости',
+        scope.scopeWarnings.length
+          ? `предупреждений: ${scope.scopeWarnings.length}`
+          : 'не выявлен (параметры в пределах области применимости формул и таблиц)',
+      ],
+      [
+        'Верификационный эталон',
+        scope.benchmarks.length
+          ? scope.benchmarks.map(b => `${b.id} — ${b.passed ? 'пройден' : 'не пройден'}`).join('; ')
+          : 'отдельный эталон для модуля не закреплён',
+      ],
+    ],
+  });
+  if (scope.scopeWarnings.length > 0) {
+    blocks.push({ kind: 'paragraph', text: 'Предупреждения о выходе за область применимости:', bold: true, small: true });
+    for (const warning of scope.scopeWarnings) blocks.push({ kind: 'paragraph', text: `— ${warning}`, small: true });
+  }
+  if (scope.methodNotes.length > 0) {
+    blocks.push({ kind: 'paragraph', text: 'Допущения и оценочный характер методики:', bold: true, small: true });
+    for (const note of scope.methodNotes) blocks.push({ kind: 'paragraph', text: `— ${note}`, small: true });
+  }
+  if (scope.benchmarks.length > 0) {
+    blocks.push({
+      kind: 'table',
+      headers: ['Эталон', 'Проверка', 'Эталонный источник', 'Статус'],
+      colWidthsPct: [10, 40, 36, 14],
+      rows: scope.benchmarks.map(b => [b.id, b.title, b.referenceSource, b.passed ? 'пройден' : 'не пройден']),
+    });
+  }
+  blocks.push({
+    kind: 'paragraph',
+    text: 'Библиотека верификационных эталонов и самопроверка расчётных ядер — раздел «Расчёты → Самопроверка ядра».',
+    small: true,
+    italic: true,
+  });
+  section += 1;
+
   if (revisions.length > 1) {
-    const revIdx = messages.length > 0 ? nextSectionIdx + 1 : nextSectionIdx;
-    blocks.push({ kind: 'heading', text: `${revIdx}. История ревизий снимков`, level: 1 });
+    blocks.push({ kind: 'heading', text: `${section}. История ревизий снимков`, level: 1 });
     blocks.push({
       kind: 'table',
       headers: ['Ревизия', 'Дата', 'SHA-256 (начало)', 'Ключевой результат'],
@@ -130,11 +195,14 @@ export function buildCalculationXlsx(
   const messages = snap?.messages ?? [];
 
   const ver = getCalculationVerificationSummary(task);
+  const scope = buildReportScopeSummary(task);
   const mainRows: XlsxSheetSpec['rows'] = [
     [{ value: task.title, style: 'banner' }, { value: '', style: 'banner' }, { value: '', style: 'banner' }],
     ['Проект', projectName, `Модуль: ${task.moduleId}`],
     ['Ревизия / статус', `р${task.revision} · ${ver.label} (${ver.detail})`, `Ядро: ${task.engineId} v${task.engineVersion}`],
     ['SHA-256 входов', snap?.inputHash ?? '—', snap ? new Date(snap.capturedAt).toLocaleString('ru-RU') : '—'],
+    ['Границы применимости', scope.scopeWarnings.length ? scope.scopeWarnings.join('; ') : 'в пределах области применимости', `Предупреждений: ${scope.scopeWarnings.length}`],
+    ['Верификационный эталон', scope.benchmarks.length ? scope.benchmarks.map(b => `${b.id} — ${b.passed ? 'пройден' : 'не пройден'}`).join('; ') : 'отдельный эталон для модуля не закреплён', ''],
     ['', '', ''],
     [{ value: 'Исходные данные', style: 'header' }, { value: 'Значение', style: 'header' }, { value: 'Ед. изм.', style: 'header' }],
     ...inputs.map(i => [i.label, i.value, i.unitId ?? '']),
@@ -160,6 +228,18 @@ export function buildCalculationXlsx(
         m.message,
         '',
       ]);
+    }
+  }
+
+  if (scope.normEditions.length > 0) {
+    mainRows.push(['', '', '']);
+    mainRows.push([
+      { value: 'Обозначение', style: 'header' },
+      { value: 'Редакция', style: 'header' },
+      { value: 'Статус / пункты', style: 'header' },
+    ]);
+    for (const d of scope.normEditions) {
+      mainRows.push([d.designation, d.edition, `${d.status}${d.clauses.length ? ` · ${d.clauses.join('; ')}` : ''}`]);
     }
   }
 

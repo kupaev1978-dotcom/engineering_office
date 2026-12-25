@@ -149,7 +149,12 @@ export function ElementPassportPanel({
               <div className="metric-card">
                 <span>Не проверено видов</span>
                 <b>{passport.summary.categoriesMissing.length}</b>
-                <small>{passport.summary.categoriesMissing.length ? passport.summary.categoriesMissing.map(c => PASSPORT_CHECK_CATEGORY_LABELS[c]).join(', ') : 'Все обязательные проверки есть'}</small>
+                <small>{passport.summary.missingChecks.length ? passport.summary.missingChecks.join(', ') : 'Все обязательные проверки есть'}</small>
+              </div>
+              <div className="metric-card">
+                <span>Сверено с РД / предварительных</span>
+                <b>{passport.summary.checksVerifiedRd} / {passport.summary.checksPreliminary}</b>
+                <small>{passport.summary.scopeWarnings.length ? `Выход за область применимости: ${passport.summary.scopeWarnings.length}` : 'Границы применимости — без замечаний'}</small>
               </div>
               <div className="metric-card">
                 <span>Замечания / дефицит</span>
@@ -199,9 +204,24 @@ export function ElementPassportPanel({
                   <tr>
                     <td><b>Что не проверено</b></td>
                     <td>
-                      {passport.summary.categoriesMissing.length
-                        ? passport.summary.categoriesMissing.map(c => PASSPORT_CHECK_CATEGORY_LABELS[c]).join(', ')
+                      {passport.summary.missingChecks.length
+                        ? passport.summary.missingChecks.join(', ')
                         : 'Все обязательные виды проверок выполнены'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Статус проверок</b></td>
+                    <td>
+                      Сверено с РД: {passport.summary.checksVerifiedRd} · предварительных: {passport.summary.checksPreliminary}
+                      {passport.summary.checksPreliminary > 0 ? ' (до сверки с рабочей документацией — предварительный расчёт)' : ''}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Границы применимости</b></td>
+                    <td>
+                      {passport.summary.scopeWarnings.length
+                        ? passport.summary.scopeWarnings.map(w => `${w.checkTitle}: ${w.message}`).join('; ')
+                        : 'Выхода за область применимости не выявлено'}
                     </td>
                   </tr>
                   <tr>
@@ -242,6 +262,30 @@ export function ElementPassportPanel({
                 Блокеров нет — проверки выполнены, замечаний и дефицита материалов нет.
               </p>
             )}
+              
+            {passport.normEditions.length > 0 && (
+              <>
+                <h4 style={{ marginTop: 14 }}>Нормативные документы и редакции СП · {passport.normEditions.length}</h4>
+                <div className="table-wrap" style={{ marginTop: 8 }}>
+                  <table className="data-table">
+                    <thead><tr><th>Обозначение</th><th>Редакция</th><th>Пункты</th><th>Статус</th></tr></thead>
+                    <tbody>
+                      {passport.normEditions.map(e => (
+                        <tr key={`${e.designation}|${e.edition}`}>
+                          <td><b>{e.designation}</b></td>
+                          <td>{e.edition}</td>
+                          <td>{e.clauses.length ? e.clauses.join('; ') : (e.title || '—')}</td>
+                          <td>{e.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <p className="muted-copy" style={{ marginTop: 8 }}>
+              Редакции приведены по снимкам проверок и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».
+            </p>
           </section>
 
           <section className="surface-card settings-section">
@@ -290,8 +334,23 @@ export function ElementPassportPanel({
                               {check.warnings.map((w, idx) => <div key={idx}>• {w}</div>)}
                             </div>
                           )}
+                          {check.scopeWarnings.length > 0 && (
+                            <div className="info-banner" style={{ marginTop: 6 }}>
+                              <b>Выход за область применимости:</b>
+                              {check.scopeWarnings.map((w, idx) => <div key={idx}>• {w}</div>)}
+                            </div>
+                          )}
+                          {check.benchmarks.length > 0 && (
+                            <small className="muted-copy" style={{ display: 'block', marginTop: 6 }}>
+                              Верификационный эталон: {check.benchmarks.map(b => `${b.id} (${b.passed ? 'пройден' : 'не пройден'})`).join(', ')}
+                            </small>
+                          )}
                         </td>
-                        <td>р{check.revision}<small className="muted-copy" style={{ display: 'block' }}>{fmtDate(check.updatedAt)}</small></td>
+                        <td>
+                          р{check.revision}
+                          <small className="muted-copy" style={{ display: 'block' }}>{fmtDate(check.updatedAt)}</small>
+                          <span className={`status-pill ${check.verificationState === 'verified-rd' ? 'verified' : 'warning'}`}>{check.verificationLabel}</span>
+                        </td>
                         <td><span className={`status-pill ${VERDICT_PILL[check.verdict]}`}>{check.verdictLabel}</span></td>
                         <td>{check.utilizationPct !== null ? `${fmt(check.utilizationPct, 0)} %` : '—'}</td>
                       </tr>

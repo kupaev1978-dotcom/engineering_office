@@ -1,5 +1,6 @@
 import type { CalculationRevision, CalculationStep, CalculationTask } from './model';
 import { getCalculationVerificationSummary } from './operations';
+import { buildReportScopeSummary } from './reportScope';
 import { formatQuantity } from '../units/model';
 import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
 
@@ -85,7 +86,7 @@ function commonBlocks(task: CalculationTask, ctx: CalculationReportContext): Doc
         ['Модуль расчёта', task.moduleId],
         ['Ревизия / дата снимка', `р${task.revision} · ${snap ? new Date(snap.capturedAt).toLocaleString('ru-RU') : 'черновик'}`],
         ['Расчётное ядро', `${task.engineId} v${task.engineVersion}`],
-        ['Статус верификации', `${ver.label} (${ver.detail})`],
+        ['Статус расчёта (предварительный / сверен с РД)', `${ver.label} — ${ver.detail}`],
         ['SHA-256 исходных данных', snap?.inputHash ?? 'Черновик (не рассчитан)'],
       ],
     },
@@ -121,6 +122,7 @@ function stepsBlocks(steps: readonly CalculationStep[]): DocxBlock[] {
 
 function tailBlocks(task: CalculationTask, ctx: CalculationReportContext, revisions: readonly CalculationRevision[]): DocxBlock[] {
   const snap = task.currentSnapshot;
+  const scope = buildReportScopeSummary(task);
   const blocks: DocxBlock[] = [
     { kind: 'heading', text: '3. Результаты', level: 1 },
     {
@@ -137,25 +139,87 @@ function tailBlocks(task: CalculationTask, ctx: CalculationReportContext, revisi
         : [['Расчётный снимок отсутствует (черновик)', '—', '—', '—']],
     },
   ];
+  let section = 4;
 
-  const docs = snap?.normativeDocuments ?? [];
-  if (docs.length > 0) {
-    blocks.push({ kind: 'heading', text: '4. Нормативные документы', level: 1 });
+  if (scope.normEditions.length > 0) {
+    blocks.push({ kind: 'heading', text: `${section}. Нормативные документы и редакции СП`, level: 1 });
     blocks.push({
       kind: 'table',
-      headers: ['Обозначение', 'Редакция', 'Проверка'],
-      colWidthsPct: [42, 26, 32],
-      rows: docs.map(d => [d.designation, d.edition, d.verification]),
+      headers: ['Обозначение', 'Редакция', 'Пункты (где применён)', 'Статус'],
+      colWidthsPct: [18, 30, 30, 22],
+      rows: scope.normEditions.map(d => [
+        d.designation,
+        d.edition,
+        d.clauses.join('; ') || d.title || '—',
+        d.status,
+      ]),
     });
+    blocks.push({
+      kind: 'paragraph',
+      text: 'Редакции указаны по снимку расчёта, ссылкам шагов и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».',
+      small: true,
+      italic: true,
+    });
+    section += 1;
   }
 
-  blocks.push({ kind: 'heading', text: '5. Выводы', level: 1 });
+  blocks.push({ kind: 'heading', text: `${section}. Границы применимости и верификация`, level: 1 });
+  blocks.push({
+    kind: 'table',
+    headers: ['Критерий', 'Значение'],
+    colWidthsPct: [32, 68],
+    rows: [
+      ['Статус расчёта', `${scope.verification.label} — ${scope.verification.detail}`],
+      [
+        'Выход за область применимости',
+        scope.scopeWarnings.length
+          ? `предупреждений: ${scope.scopeWarnings.length}`
+          : 'не выявлен (параметры в пределах области применимости формул и таблиц)',
+      ],
+      [
+        'Верификационный эталон',
+        scope.benchmarks.length
+          ? scope.benchmarks.map(b => `${b.id} — ${b.passed ? 'пройден' : 'не пройден'}`).join('; ')
+          : 'отдельный эталон для модуля не закреплён',
+      ],
+    ],
+  });
+  if (scope.scopeWarnings.length > 0) {
+    blocks.push({ kind: 'paragraph', text: 'Предупреждения о выходе за область применимости:', bold: true, small: true });
+    for (const warning of scope.scopeWarnings) {
+      blocks.push({ kind: 'paragraph', text: `— ${warning}`, small: true });
+    }
+  }
+  if (scope.methodNotes.length > 0) {
+    blocks.push({ kind: 'paragraph', text: 'Допущения и оценочный характер методики:', bold: true, small: true });
+    for (const note of scope.methodNotes) {
+      blocks.push({ kind: 'paragraph', text: `— ${note}`, small: true });
+    }
+  }
+  if (scope.benchmarks.length > 0) {
+    blocks.push({
+      kind: 'table',
+      headers: ['Эталон', 'Проверка', 'Эталонный источник', 'Статус'],
+      colWidthsPct: [10, 40, 36, 14],
+      rows: scope.benchmarks.map(b => [b.id, b.title, b.referenceSource, b.passed ? 'пройден' : 'не пройден']),
+    });
+  }
+  blocks.push({
+    kind: 'paragraph',
+    text: 'Библиотека верификационных эталонов и самопроверка расчётных ядер — раздел «Расчёты → Самопроверка ядра».',
+    small: true,
+    italic: true,
+  });
+  section += 1;
+
+  blocks.push({ kind: 'heading', text: `${section}. Выводы`, level: 1 });
   for (const line of buildReportConclusion(task, ctx)) {
     blocks.push({ kind: 'paragraph', text: `— ${line}` });
   }
+  section += 1;
 
   if (revisions.length > 1) {
-    blocks.push({ kind: 'heading', text: '6. История ревизий', level: 1 });
+    blocks.push({ kind: 'heading', text: `${section}. История ревизий`, level: 1 });
     blocks.push({
       kind: 'table',
       headers: ['Ревизия', 'Дата', 'SHA-256 (начало)'],
@@ -179,7 +243,9 @@ function tailBlocks(task: CalculationTask, ctx: CalculationReportContext, revisi
   });
   blocks.push({
     kind: 'paragraph',
-    text: 'Расчёт выполнен по нормативным документам, действующим на дату выпуска. Результаты до сверки с рабочей документацией имеют статус предварительного расчёта.',
+    text: scope.verification.state === 'verified-rd'
+      ? `Расчёт сверен с рабочей документацией (${scope.verification.detail}).`
+      : 'Расчёт выполнен по нормативным документам, действующим на дату выпуска. Результаты до сверки с рабочей документацией имеют статус предварительного расчёта.',
     small: true,
     italic: true,
   });
@@ -205,6 +271,34 @@ function esc(text: string): string {
   return text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
 
+/** HTML-блок «Границы применимости и верификация» для печатных отчётов из реестра расчётов. */
+export function buildCalculationScopeHtml(task: CalculationTask): string {
+  const scope = buildReportScopeSummary(task);
+  const row = (cells: string[]) => `<tr>${cells.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`;
+  const editions = scope.normEditions.length
+    ? `<table><thead><tr><th>Обозначение</th><th>Редакция</th><th>Пункты</th><th>Статус</th></tr></thead><tbody>${
+      scope.normEditions.map(d => row([d.designation, d.edition, d.clauses.join('; ') || d.title || '—', d.status])).join('')
+    }</tbody></table>`
+    : '';
+  const warnings = scope.scopeWarnings.length
+    ? `<p><b>Предупреждения о выходе за область применимости:</b></p><ul>${scope.scopeWarnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`
+    : '<p>Параметры расчёта находятся в пределах области применимости формул и таблиц.</p>';
+  const notes = scope.methodNotes.length
+    ? `<p><b>Допущения и оценочный характер методики:</b></p><ul>${scope.methodNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`
+    : '';
+  const benchmarks = scope.benchmarks.length
+    ? `<p><b>Верификационный эталон:</b></p><table><thead><tr><th>Эталон</th><th>Проверка</th><th>Эталонный источник</th><th>Статус</th></tr></thead><tbody>${
+      scope.benchmarks.map(b => row([b.id, b.title, b.referenceSource, b.passed ? 'пройден' : 'не пройден'])).join('')
+    }</tbody></table>`
+    : '<p>Отдельный верификационный эталон для модуля не закреплён; библиотека эталонов — раздел «Расчёты → Самопроверка ядра».</p>';
+  return `<h2>Статус, редакции СП и границы применимости</h2>
+<p><b>Статус расчёта:</b> ${esc(scope.verification.label)} — ${esc(scope.verification.detail)}</p>
+${editions}
+${warnings}
+${notes}
+${benchmarks}`;
+}
+
 /** Печатная версия записки: A4, схема из SVG, таблицы и подписи — печать в PDF из браузера. */
 export function buildCalculationReportHtml(
   task: CalculationTask,
@@ -213,12 +307,46 @@ export function buildCalculationReportHtml(
 ): string {
   const snap = task.currentSnapshot;
   const ver = getCalculationVerificationSummary(task);
+  const scope = buildReportScopeSummary(task);
   const rows = (cells: string[], tag = 'td') => `<tr>${cells.map(c => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`;
 
   const inputs = (snap?.inputs ?? task.inputs);
   const results = snap?.results ?? [];
   const steps = snap?.steps ?? [];
-  const docs = snap?.normativeDocuments ?? [];
+  const docs = scope.normEditions;
+
+  let section = 4;
+  const sections: string[] = [];
+  if (docs.length > 0) {
+    sections.push(`<h2>${section}. Нормативные документы и редакции СП</h2>
+<table><thead><tr><th>Обозначение</th><th>Редакция</th><th>Пункты (где применён)</th><th>Статус</th></tr></thead><tbody>
+${docs.map(d => rows([d.designation, d.edition, d.clauses.join('; ') || d.title || '—', d.status])).join('')}
+</tbody></table>
+<p class="note">Редакции указаны по снимку расчёта, ссылкам шагов и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».</p>`);
+    section += 1;
+  }
+  sections.push(`<h2>${section}. Границы применимости и верификация</h2>
+<table><thead><tr><th>Критерий</th><th>Значение</th></tr></thead><tbody>
+${rows(['Статус расчёта', `${scope.verification.label} — ${scope.verification.detail}`])}
+${rows(['Выход за область применимости', scope.scopeWarnings.length ? `предупреждений: ${scope.scopeWarnings.length}` : 'не выявлен (параметры в пределах области применимости формул и таблиц)'])}
+${rows(['Верификационный эталон', scope.benchmarks.length ? scope.benchmarks.map(b => `${b.id} — ${b.passed ? 'пройден' : 'не пройден'}`).join('; ') : 'отдельный эталон для модуля не закреплён'])}
+</tbody></table>
+${scope.scopeWarnings.length ? `<p><b>Предупреждения о выходе за область применимости:</b></p><ul>${scope.scopeWarnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+${scope.methodNotes.length ? `<p><b>Допущения и оценочный характер методики:</b></p><ul>${scope.methodNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+${scope.benchmarks.length ? `<table><thead><tr><th>Эталон</th><th>Проверка</th><th>Эталонный источник</th><th>Статус</th></tr></thead><tbody>${scope.benchmarks.map(b => rows([b.id, b.title, b.referenceSource, b.passed ? 'пройден' : 'не пройден'])).join('')}</tbody></table>` : ''}
+<p class="note">Библиотека верификационных эталонов и самопроверка расчётных ядер — раздел «Расчёты → Самопроверка ядра».</p>`);
+  section += 1;
+  sections.push(`<h2>${section}. Выводы</h2>
+${buildReportConclusion(task, ctx).map(line => `<p>— ${esc(line)}</p>`).join('')}`);
+  section += 1;
+  if (revisions.length > 1) {
+    sections.push(`<h2>${section}. История ревизий</h2><table><thead><tr><th>Ревизия</th><th>Дата</th><th>SHA-256</th></tr></thead><tbody>
+${revisions.map(rev => rows([`р${rev.revision}`, new Date(rev.createdAt).toLocaleString('ru-RU'), rev.snapshot.inputHash.slice(0, 24) + '…'])).join('')}
+</tbody></table>`);
+  }
+  const footerNote = scope.verification.state === 'verified-rd'
+    ? `Расчёт сверен с рабочей документацией (${scope.verification.detail}).`
+    : 'Расчёт выполнен по нормативным документам, действующим на дату выпуска. Результаты до сверки с рабочей документацией имеют статус предварительного расчёта.';
 
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(task.title)}</title>
 <style>
@@ -255,7 +383,7 @@ ${rows(['Проверил', ctx.checkedBy || '—'])}
 ${rows(['Модуль расчёта', task.moduleId])}
 ${rows(['Ревизия и дата снимка', `р${task.revision} · ${snap ? new Date(snap.capturedAt).toLocaleString('ru-RU') : 'черновик'}`])}
 ${rows(['Расчётное ядро', `${task.engineId} v${task.engineVersion}`])}
-${rows(['Статус верификации', `${ver.label} (${ver.detail})`])}
+${rows(['Статус расчёта (предварительный / сверен с РД)', `${ver.label} — ${ver.detail}`])}
 ${rows(['SHA-256 исходных данных', snap?.inputHash ?? '—'])}
 </table>
 
@@ -279,21 +407,12 @@ ${results.length
     : rows(['Расчётный снимок отсутствует (черновик)', '—', '—', '—'])}
 </tbody></table>
 
-${docs.length ? `<h2>4. Нормативные документы</h2><table><thead><tr><th>Обозначение</th><th>Редакция</th><th>Проверка</th></tr></thead><tbody>
-${docs.map(d => rows([d.designation, d.edition, d.verification])).join('')}
-</tbody></table>` : ''}
-
-<h2>5. Выводы</h2>
-${buildReportConclusion(task, ctx).map(line => `<p>— ${esc(line)}</p>`).join('')}
-
-${revisions.length > 1 ? `<h2>6. История ревизий</h2><table><thead><tr><th>Ревизия</th><th>Дата</th><th>SHA-256</th></tr></thead><tbody>
-${revisions.map(rev => rows([`р${rev.revision}`, new Date(rev.createdAt).toLocaleString('ru-RU'), rev.snapshot.inputHash.slice(0, 24) + '…'])).join('')}
-</tbody></table>` : ''}
+${sections.join('\n\n')}
 
 <div class="sign">
   <div><div class="line"></div>Разработал: ${esc(ctx.executor || '________________')}</div>
   <div><div class="line"></div>Проверил: ${esc(ctx.checkedBy || '________________')}</div>
 </div>
-<p class="note">Расчёт выполнен по нормативным документам, действующим на дату выпуска. Результаты до сверки с рабочей документацией имеют статус предварительного расчёта.</p>
+<p class="note">${esc(footerNote)}</p>
 </body></html>`;
 }

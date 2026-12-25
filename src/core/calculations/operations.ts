@@ -1,5 +1,6 @@
 import type { CalculationDraft, CalculationMessage, CalculationRevision, CalculationSnapshot, CalculationStep, CalculationTask, CalculationValue, CalculationResult } from './model';
 import type { NormDocument, NormativeProfile } from '../norms/model';
+import { deriveNormDocumentsFromSteps } from './normEditions';
 
 const now = () => new Date().toISOString();
 const uuid = () => globalThis.crypto.randomUUID();
@@ -43,12 +44,15 @@ export async function captureCalculationSnapshot(args: {
 }): Promise<CalculationSnapshot> {
   const geometryReferences = structuredClone(args.geometryReferences ?? args.task.geometryReferences ?? []);
   const inputHash = await hashCalculationPayload({ inputs: args.inputs, geometryReferences });
+  const normativeDocuments = args.documents
+    ? args.documents.map(doc => ({ id: doc.id, designation: doc.designation, edition: doc.edition, verification: doc.verification }))
+    : deriveNormDocumentsFromSteps(args.steps ?? []);
   return { schemaVersion: 1, capturedAt: now(), engineId: args.task.engineId, engineVersion: args.task.engineVersion,
     inputHash, inputs: structuredClone(args.inputs), results: structuredClone(args.results),
     steps: args.steps ? structuredClone(args.steps) : undefined,
     messages: structuredClone(args.messages ?? []),
     normativeProfile: args.profile ? structuredClone(args.profile) : null,
-    normativeDocuments: (args.documents ?? []).map(doc => ({ id: doc.id, designation: doc.designation, edition: doc.edition, verification: doc.verification })), geometryReferences };
+    normativeDocuments, geometryReferences };
 }
 export function applyCalculationSnapshot(task: CalculationTask, snapshot: CalculationSnapshot): { task: CalculationTask; revision: CalculationRevision } {
   if (snapshot.engineId !== task.engineId || snapshot.engineVersion !== task.engineVersion) throw new TypeError('Версия расчётного ядра снимка не совпадает с задачей.');
