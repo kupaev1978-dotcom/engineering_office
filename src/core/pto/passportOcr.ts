@@ -155,16 +155,17 @@ function findLabeledStart(lines: readonly string[], labels: readonly string[]): 
 function findQuantity(lines: readonly string[], text: string): { quantity: number | null; unitLabel: WorkUnitLabel | null } {
   const linePattern = /(?:количество|кол-во|объ[её]м|масса(?:\s+нетто)?|вес(?:\s+нетто)?|нетто)[^0-9\n]{0,25}(\d+(?:[.,]\d+)?)\s*([A-Za-zА-Яа-я0-9³²]{1,4})?/i;
   const unitInLine = /(?:^|[^А-Яа-яA-Za-z])(м3|м³|м2|м²|тн|кг|шт|т|м)(?=$|[^А-Яа-яA-Za-z])/i;
+  // «м3»/«м2» содержат цифру, из-за которой она попадала в количество — перед разбором числа убираем единицу из строки.
+  const digitUnit = /(?:^|[^А-Яа-яA-Za-z])(?:м3|м2)(?=$|[^А-Яа-яA-Za-z])/gi;
   for (const line of lines) {
-    const match = linePattern.exec(line);
+    const unitMatch = unitInLine.exec(line);
+    const withoutUnit = line.replace(digitUnit, ' ');
+    const match = linePattern.exec(withoutUnit);
     if (!match) continue;
     const quantity = Number(match[1].replace(',', '.'));
     if (!Number.isFinite(quantity) || quantity <= 0) continue;
     let unit = normalizeUnit(match[2] ?? null);
-    if (!unit) {
-      const unitMatch = unitInLine.exec(line);
-      if (unitMatch) unit = normalizeUnit(unitMatch[1]);
-    }
+    if (!unit && unitMatch) unit = normalizeUnit(unitMatch[1]);
     return { quantity, unitLabel: unit };
   }
   const fallback = /(\d+(?:[.,]\d+)?)\s*(м3|м³|м2|м²|тн|кг|шт|т|м)(?=$|[^А-Яа-яA-Za-z])/i.exec(text);
