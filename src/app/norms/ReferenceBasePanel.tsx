@@ -32,6 +32,20 @@ import {
   type PipeFamily,
 } from '../../core/norms/referenceTables';
 import { filterSiteTolerances, type ToleranceTopic } from '../../core/field/tolerancesGuide';
+import {
+  REBAR_ASSORTMENT,
+  STEEL_ANGLE_CATALOG,
+  STEEL_ASSORTMENT_SOURCE_NOTE,
+  STEEL_CHANNEL_CATALOG,
+  STEEL_GRADE_ASSORTMENT,
+  STEEL_IBEAM_CATALOG,
+  STEEL_PROFILE_FAMILY_LABELS,
+  STEEL_TUBE_CATALOG,
+  filterRebarAssortment,
+  filterSteelProfiles,
+  type SteelIBeamProfile,
+  type SteelProfileFamily,
+} from '../../core/norms/steelAssortment';
 
 const num = (raw: string) => {
   const value = Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
@@ -152,22 +166,42 @@ function Sp20Section() {
 }
 
 function AssortmentsSection() {
-  const [tab, setTab] = useState<'jbi' | 'pipes' | 'ducts' | 'fasteners'>('jbi');
+  const [tab, setTab] = useState<'jbi' | 'steel' | 'rebar' | 'pipes' | 'ducts' | 'fasteners'>('jbi');
   const [pipeFamily, setPipeFamily] = useState<PipeFamily | 'all'>('all');
   const [ductVelocity, setDuctVelocity] = useState('5');
   const velocity = Math.max(0, num(ductVelocity) ?? 0);
+  const [steelFamily, setSteelFamily] = useState<SteelProfileFamily>('i-beam');
+  const [steelQuery, setSteelQuery] = useState('');
+  const [rebarQuery, setRebarQuery] = useState('');
+  const [jbiQuery, setJbiQuery] = useState('');
 
   const pipes = useMemo(
     () => (pipeFamily === 'all' ? PIPE_ASSORTMENT : PIPE_ASSORTMENT.filter(p => p.family === pipeFamily)),
     [pipeFamily],
   );
 
+  const steelSource = useMemo<readonly SteelIBeamProfile[]>(() => (
+    steelFamily === 'channel' ? STEEL_CHANNEL_CATALOG
+      : steelFamily === 'tube' ? STEEL_TUBE_CATALOG
+        : steelFamily === 'angle' ? STEEL_ANGLE_CATALOG
+          : STEEL_IBEAM_CATALOG
+  ), [steelFamily]);
+  const steelRows = useMemo(() => filterSteelProfiles(steelSource, steelQuery), [steelSource, steelQuery]);
+  const rebarRows = useMemo(() => filterRebarAssortment(rebarQuery), [rebarQuery]);
+  const jbiRows = useMemo(() => {
+    const q = jbiQuery.trim().toLowerCase();
+    if (!q) return JBI_ASSORTMENT;
+    return JBI_ASSORTMENT.filter(item => `${item.mark} ${item.standard} ${item.groupLabel}`.toLowerCase().includes(q));
+  }, [jbiQuery]);
+
   return (
     <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
-      <div className="card-title"><div><span className="kicker">СОРТАМЕНТЫ</span><h3>ЖБИ, трубы, воздуховоды и крепёж</h3></div></div>
+      <div className="card-title"><div><span className="kicker">СОРТАМЕНТЫ</span><h3>ЖБИ, стальной прокат, арматура, трубы, воздуховоды и крепёж</h3></div></div>
       <div className="quick-chip-row" style={{ marginTop: 12 }}>
         {([
           ['jbi', 'ЖБИ'],
+          ['steel', 'Стальной прокат'],
+          ['rebar', 'Арматура'],
           ['pipes', 'Трубы'],
           ['ducts', 'Воздуховоды'],
           ['fasteners', 'Крепёж'],
@@ -186,11 +220,16 @@ function AssortmentsSection() {
 
       {tab === 'jbi' && (
         <>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <label>Поиск по марке и стандарту
+              <input value={jbiQuery} onChange={e => setJbiQuery(e.target.value)} placeholder="Например: ПК 60, свая, ГОСТ 9561" />
+            </label>
+          </div>
           <div className="table-wrap" style={{ marginTop: 12 }}>
             <table className="data-table">
               <thead><tr><th>Группа</th><th>Марка</th><th>Стандарт</th><th>Габариты</th><th>Масса, т</th><th>Примечание</th></tr></thead>
               <tbody>
-                {JBI_ASSORTMENT.map(item => (
+                {jbiRows.map(item => (
                   <tr key={item.id}>
                     <td>{item.groupLabel}</td>
                     <td><b>{item.mark}</b></td>
@@ -203,7 +242,99 @@ function AssortmentsSection() {
               </tbody>
             </table>
           </div>
-          <p className="muted-copy" style={{ marginTop: 8 }}>{JBI_SOURCE_NOTE}</p>
+          <p className="muted-copy" style={{ marginTop: 8 }}>{JBI_SOURCE_NOTE} Найдено позиций: {jbiRows.length}.</p>
+        </>
+      )}
+
+      {tab === 'steel' && (
+        <>
+          <div className="quick-chip-row" style={{ marginTop: 12 }}>
+            {(['i-beam', 'channel', 'angle', 'tube'] as SteelProfileFamily[]).map(family => (
+              <button
+                key={family}
+                type="button"
+                className="quick-chip"
+                style={steelFamily === family ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined}
+                onClick={() => setSteelFamily(family)}
+              >
+                {STEEL_PROFILE_FAMILY_LABELS[family]} · {family === 'i-beam' ? STEEL_IBEAM_CATALOG.length : family === 'channel' ? STEEL_CHANNEL_CATALOG.length : family === 'angle' ? STEEL_ANGLE_CATALOG.length : STEEL_TUBE_CATALOG.length}
+              </button>
+            ))}
+          </div>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <label>Поиск по марке
+              <input value={steelQuery} onChange={e => setSteelQuery(e.target.value)} placeholder="Например: 30Б1, Швеллер 20П, Труба 100" />
+            </label>
+          </div>
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>Марка</th><th>h × b, мм</th><th>s / t, мм</th><th>A, см²</th><th>Ix, см⁴</th><th>Wx, см³</th><th>Iy, см⁴</th><th>Масса, кг/м</th><th>Стандарт</th></tr></thead>
+              <tbody>
+                {steelRows.map(p => (
+                  <tr key={p.id}>
+                    <td><b>{p.name}</b></td>
+                    <td>{p.hMm} × {p.bMm}</td>
+                    <td>{p.webThicknessMm ?? '—'} / {p.flangeThicknessMm ?? '—'}</td>
+                    <td>{fmt(p.areaCm2, 2)}</td>
+                    <td>{fmt(p.ixCm4, 1)}</td>
+                    <td>{fmt(p.wxCm3, 1)}</td>
+                    <td>{p.iyCm4 ? fmt(p.iyCm4, 1) : '—'}</td>
+                    <td>{fmt(p.massKgPerM, 2)}</td>
+                    <td>{p.standard ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>{STEEL_ASSORTMENT_SOURCE_NOTE} Найдено марок: {steelRows.length}.</p>
+          <h4 style={{ marginTop: 14 }}>Расчётные сопротивления стали (справочно, толщины до 20 мм)</h4>
+          <div className="table-wrap" style={{ marginTop: 6 }}>
+            <table className="data-table">
+              <thead><tr><th>Марка стали</th><th>Стандарт</th><th>Ry, МПа</th><th>Rs, МПа</th><th>Примечание</th></tr></thead>
+              <tbody>
+                {STEEL_GRADE_ASSORTMENT.map(g => (
+                  <tr key={g.id}>
+                    <td><b>{g.label}</b></td>
+                    <td>{g.standard}</td>
+                    <td>{g.ryMPa}</td>
+                    <td>{g.rsMPa}</td>
+                    <td>{g.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {tab === 'rebar' && (
+        <>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <label>Поиск по диаметру
+              <input value={rebarQuery} onChange={e => setRebarQuery(e.target.value)} placeholder="Например: 12, Ø20" />
+            </label>
+          </div>
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>Диаметр, мм</th><th>A, мм²</th><th>Масса, кг/м</th><th>Rs А240, МПа</th><th>Rs А400, МПа</th><th>Rs А500С, МПа</th><th>Стандарт</th></tr></thead>
+              <tbody>
+                {rebarRows.map(item => (
+                  <tr key={item.id}>
+                    <td><b>Ø{item.diameterMm}</b></td>
+                    <td>{fmt(item.areaMm2, 1)}</td>
+                    <td>{fmt(item.massKgPerM, 3)}</td>
+                    <td>{item.rsA240MPa}</td>
+                    <td>{item.rsA400MPa}</td>
+                    <td>{item.rsA500CMPa}</td>
+                    <td>{item.standard}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Площадь и масса вычислены по номинальному диаметру (A = π·d²/4, ρ = 7850 кг/м³). Расчётные сопротивления растяжению — по СП 63.13330 (А240 — 210 МПа, А400 — 350 МПа, А500С — 435 МПа). Найдено диаметров: {rebarRows.length} из {REBAR_ASSORTMENT.length}.
+          </p>
         </>
       )}
 

@@ -26,6 +26,53 @@ export const JBI_GROUP_LABELS: Record<JbiAssortmentItem['group'], string> = {
   ring: 'Кольца колодцев',
 };
 
+function slabItem(mark: string, lengthMm: number, widthMm: number, heightMm = 220): JbiAssortmentItem {
+  const massT = Number((0.56 * lengthMm * widthMm * heightMm * 2.5 / 1e9).toFixed(2));
+  return {
+    id: `slab-${mark.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-')}`,
+    group: 'slab',
+    groupLabel: JBI_GROUP_LABELS.slab,
+    mark,
+    standard: 'ГОСТ 9561-2016',
+    sizeLabel: `${lengthMm} × ${widthMm} × ${heightMm} мм`,
+    massT,
+    note: 'Многопустотная, масса ориентировочно по геометрии сечения',
+  };
+}
+
+function pileItem(mark: string, lengthMm: number, sectionMm = 300): JbiAssortmentItem {
+  const massT = Number((lengthMm * sectionMm * sectionMm * 2.5 / 1e9).toFixed(2));
+  return {
+    id: `pile-${mark.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-')}`,
+    group: 'pile',
+    groupLabel: JBI_GROUP_LABELS.pile,
+    mark,
+    standard: 'ГОСТ 19804-2012',
+    sizeLabel: `${lengthMm} × ${sectionMm} × ${sectionMm} мм`,
+    massT,
+    note: 'Свая квадратная, масса ориентировочно по геометрии',
+  };
+}
+
+const EXTRA_JBI_ITEMS: readonly JbiAssortmentItem[] = [
+  slabItem('ПК 24-10-8', 2380, 990),
+  slabItem('ПК 27-12-8', 2680, 1190),
+  slabItem('ПК 30-12-8', 2980, 1190),
+  slabItem('ПК 36-12-8', 3580, 1190),
+  slabItem('ПК 42-12-8', 4180, 1190),
+  slabItem('ПК 48-10-8', 4780, 990),
+  slabItem('ПК 48-12-8', 4780, 1190),
+  slabItem('ПК 60-10-8', 5980, 990),
+  slabItem('ПК 63-12-8', 6280, 1190),
+  slabItem('ПК 63-15-8', 6280, 1490),
+  slabItem('ПК 72-12-8', 7180, 1190),
+  slabItem('ПК 72-15-8', 7180, 1490),
+  pileItem('С 5.30-3', 5000),
+  pileItem('С 7.30-3', 7000),
+  pileItem('С 9.30-3', 9000),
+  pileItem('С 11.30-3', 11000),
+];
+
 /** Типовые ЖБИ: массы ориентировочные, уточняйте по серии/ГОСТ и паспорту изделия. */
 export const JBI_ASSORTMENT: readonly JbiAssortmentItem[] = [
   { id: 'pk-30-10', group: 'slab', groupLabel: JBI_GROUP_LABELS.slab, mark: 'ПК 30-10-8', standard: 'ГОСТ 9561-2016', sizeLabel: '2980 × 990 × 220 мм', massT: 0.9, note: 'Многопустотная, масса ориентировочно' },
@@ -43,6 +90,7 @@ export const JBI_ASSORTMENT: readonly JbiAssortmentItem[] = [
   { id: 'ks-10-9', group: 'ring', groupLabel: JBI_GROUP_LABELS.ring, mark: 'КС 10-9', standard: 'ГОСТ 8020-2016', sizeLabel: 'Ø 1160 × H 890 мм (внутр. Ø 1000)', massT: 0.55 },
   { id: 'ks-15-6', group: 'ring', groupLabel: JBI_GROUP_LABELS.ring, mark: 'КС 15-6', standard: 'ГОСТ 8020-2016', sizeLabel: 'Ø 1680 × H 590 мм (внутр. Ø 1500)', massT: 0.68 },
   { id: 'ks-15-9', group: 'ring', groupLabel: JBI_GROUP_LABELS.ring, mark: 'КС 15-9', standard: 'ГОСТ 8020-2016', sizeLabel: 'Ø 1680 × H 890 мм (внутр. Ø 1500)', massT: 1.0 },
+  ...EXTRA_JBI_ITEMS,
 ];
 
 export const JBI_SOURCE_NOTE = 'Марки, габариты и массы — справочные ориентиры по ГОСТ 9561-2016, ГОСТ 19804-2012, ГОСТ 8020-2016; для рабочей документации принимайте по серии, ГОСТ и паспорту изделия.';
@@ -171,8 +219,10 @@ export interface FastenerRow {
 }
 
 const BOLT_STRESS_AREA: ReadonlyArray<[string, number, number]> = [
-  ['М8', 8, 36.6], ['М10', 10, 58.0], ['М12', 12, 84.3], ['М16', 16, 157],
-  ['М20', 20, 245], ['М24', 24, 353], ['М27', 27, 459], ['М30', 30, 561], ['М36', 36, 817],
+  ['М6', 6, 20.1], ['М8', 8, 36.6], ['М10', 10, 58.0], ['М12', 12, 84.3],
+  ['М14', 14, 115], ['М16', 16, 157], ['М18', 18, 192], ['М20', 20, 245],
+  ['М22', 22, 303], ['М24', 24, 353], ['М27', 27, 459], ['М30', 30, 561],
+  ['М33', 33, 694], ['М36', 36, 817], ['М42', 42, 1120], ['М48', 48, 1470],
 ];
 
 export const FASTENER_ROWS: readonly FastenerRow[] = [

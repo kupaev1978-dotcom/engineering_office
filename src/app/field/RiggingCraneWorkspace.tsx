@@ -6,6 +6,7 @@ import {
 } from '../../core/field/riggingSurvey';
 import { selectCraneByLoadChart } from '../../core/field/craneSelection';
 import {
+  LOOP_DIAMETERS_MM,
   LOOP_STEEL_GRADES,
   TRAVERSE_STEELS,
   TRAVERSE_TUBES,
@@ -14,6 +15,8 @@ import {
   type LoopSteelGrade,
   type TraverseSteel,
 } from '../../core/field/mountingLoopsAndTraverse';
+import { findRebarAssortmentItem } from '../../core/norms/steelAssortment';
+import { AssortmentPicker } from '../shared/AssortmentPicker';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
@@ -174,6 +177,31 @@ export function RiggingCraneWorkspace({
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте параметры монтажных петель.' };
     }
   }, [loopMass, loopCount, loopWorking, loopAngle, loopDyn, loopGrade, loopDia, loopAnchor]);
+
+  const loopDiameterOptions = useMemo(() => LOOP_DIAMETERS_MM.map(diameterMm => {
+    const rebar = findRebarAssortmentItem(diameterMm);
+    try {
+      const res = checkMountingLoop({
+        elementMassTons: parseNum(loopMass),
+        loopCount: Math.round(parseNum(loopCount)),
+        workingLoops: Math.round(parseNum(loopWorking)),
+        slingAngleDeg: parseNum(loopAngle || '0'),
+        dynamicFactor: parseNum(loopDyn || '1.4'),
+        steelGrade: loopGrade,
+        providedDiameterMm: diameterMm,
+        anchorageLengthMm: parseNum(loopAnchor),
+      });
+      return {
+        id: String(diameterMm),
+        label: `Ø${diameterMm} мм · A=${fmt(res.providedAreaMm2, 1)} мм²${rebar ? ` · ${fmt(rebar.massKgPerM, 3)} кг/м` : ''}`,
+        details: `Класс ${LOOP_STEEL_GRADES[loopGrade].label} · R_s = ${LOOP_STEEL_GRADES[loopGrade].rsMPa} МПа · ${rebar?.standard ?? 'сортамент арматуры'}`,
+        statusLabel: `${res.passes ? 'проходит' : 'не проходит'} · использование ${fmt(res.utilization * 100, 0)}%`,
+        statusTone: res.passes ? 'verified' as const : 'warning' as const,
+      };
+    } catch {
+      return { id: String(diameterMm), label: `Ø${diameterMm} мм` };
+    }
+  }), [loopMass, loopCount, loopWorking, loopAngle, loopDyn, loopGrade, loopAnchor]);
 
   const traverse = useMemo(() => {
     const tube = TRAVERSE_TUBES.find(t => t.id === trTubeId) ?? TRAVERSE_TUBES[4];
@@ -476,7 +504,16 @@ export function RiggingCraneWorkspace({
                   ))}
                 </select>
               </label>
-              <label>Диаметр петли по проекту, мм<input inputMode="decimal" value={loopDia} onChange={e => setLoopDia(e.target.value)} /></label>
+              <AssortmentPicker
+                label="Диаметр петли по проекту, мм"
+                wide
+                value={loopDia}
+                options={loopDiameterOptions}
+                onChange={setLoopDia}
+                searchPlaceholder="Поиск диаметра: 12, 16, 20…"
+                recommendedLabel={loops.ok ? `Принять Ø${loops.res.selectedDiameterMm} мм по расчёту (A_s,тр = ${fmt(loops.res.requiredAreaMm2, 1)} мм²)` : undefined}
+                onPickRecommended={loops.ok ? () => setLoopDia(String(loops.res.selectedDiameterMm)) : undefined}
+              />
               <label>Длина анкеровки по проекту, мм<input inputMode="decimal" value={loopAnchor} onChange={e => setLoopAnchor(e.target.value)} /></label>
             </div>
 

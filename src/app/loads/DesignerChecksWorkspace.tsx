@@ -105,6 +105,8 @@ import {
   type CorbelLoadKind,
 } from '../../core/structural/steelCorbel';
 import { ALL_STEEL_PROFILES_CATALOG } from '../../core/structural/beamBending';
+import { profileMinInertiaCm4, steelBendingUtilization } from '../../core/norms/steelAssortment';
+import { AssortmentPicker } from '../shared/AssortmentPicker';
 import {
   BUILDING_FIRE_DEGREE_REQUIREMENTS,
   FIRE_MEMBER_KIND_LABELS,
@@ -385,6 +387,7 @@ export function DesignerChecksWorkspace({
   const [frLoading, setFrLoading] = useState<'static' | 'dynamic'>('static');
   const [frRbt, setFrRbt] = useState('770'), [frTension, setFrTension] = useState('0');
 
+  const [nsbProfileId, setNsbProfileId] = useState('30K1');
   const [nsbN, setNsbN] = useState('850'), [nsbLef, setNsbLef] = useState('4.2'), [nsbA, setNsbA] = useState('79.6');
   const [nsbImin, setNsbImin] = useState('2920'), [nsbRy, setNsbRy] = useState('240'), [nsbCurve, setNsbCurve] = useState<SteelBucklingCurve>('b');
   // Внецентренное сжатие стальной колонны (СП 16.13330, п. 9.2.2, формула 109)
@@ -2741,13 +2744,57 @@ export function DesignerChecksWorkspace({
             <button className={`secondary-button compact-button ${ancMode === 'concrete' ? 'active' : ''}`} onClick={() => setAncMode('concrete')}>Бетон · СП 63</button>
             <button className={`secondary-button compact-button ${ancMode === 'masonry' ? 'active' : ''}`} onClick={() => setAncMode('masonry')}>Кладка · СП 15</button>
           </div>
-          {ancMode === 'concrete' ? (
+          {ancMode === 'concrete' ? (() => {
+            const anchorChecks = ANCHOR_BOLT_SPECS.map(spec => {
+              try {
+                const res = checkAnchorGroupAndBaseplate({
+                  boltClass: spec.id,
+                  concreteClass: ancConc,
+                  rowsAlongM: Math.round(parseNum(ancRows)),
+                  boltsPerRow: Math.round(parseNum(ancPerRow)),
+                  spacingAlongMMm: parseNum(ancS1),
+                  spacingAcrossMMm: parseNum(ancS2 || '200'),
+                  edgeDistC1Mm: parseNum(ancC1),
+                  edgeDistC2Mm: parseNum(ancC2),
+                  embedmentDepthHefMm: parseNum(ancHef),
+                  axialForceKN: parseNum(ancN),
+                  momentKNM: parseNum(ancM || '0'),
+                  shearForceKN: parseNum(ancV || '0'),
+                  crackedConcrete: ancCracked,
+                });
+                return { spec, res };
+              } catch {
+                return null;
+              }
+            }).filter((item): item is { spec: typeof ANCHOR_BOLT_SPECS[number]; res: ReturnType<typeof checkAnchorGroupAndBaseplate> } => item !== null);
+            const anchorById = new Map(anchorChecks.map(item => [item.spec.id, item.res] as const));
+            const anchorPassing = anchorChecks
+              .filter(item => item.res.passes)
+              .sort((a, b) => a.spec.stressAreaMm2 - b.spec.stressAreaMm2);
+            const anchorOptions = ANCHOR_BOLT_SPECS.map(spec => {
+              const res = anchorById.get(spec.id);
+              const util = res ? Math.max(res.utilizationSteelTensionPct, res.utilizationConcreteConePct, res.utilizationShearPct, res.utilizationCombinedPct) : Number.NaN;
+              return {
+                id: spec.id,
+                label: `${spec.label} · A=${spec.stressAreaMm2} мм²`,
+                details: `R_ba=${spec.rbaMPa} МПа · R_bs=${spec.rbsMPa} МПа`,
+                statusLabel: res ? `${res.passes ? 'проходит' : 'не проходит'} · ${Number.isFinite(util) ? util.toFixed(0) : '—'}%` : undefined,
+                statusTone: res ? (res.passes ? 'verified' as const : 'warning' as const) : undefined,
+              };
+            });
+            return (
+          <>
           <div className="form-grid">
-            <label className="form-wide">Тип и класс анкера / болта
-              <select value={ancClass} onChange={e => setAncClass(e.target.value as AnchorBoltClass)}>
-                {ANCHOR_BOLT_SPECS.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
-              </select>
-            </label>
+            <AssortmentPicker
+              label="Тип и класс анкера / болта (подбор по прочности)"
+              wide
+              value={ancClass}
+              options={anchorOptions}
+              onChange={id => setAncClass(id as AnchorBoltClass)}
+              searchPlaceholder="Поиск анкера: М24, 09Г2С, хим."
+              recommendedLabel={anchorPassing[0] ? `Подобрать минимальный по прочности: ${anchorPassing[0].spec.label}` : undefined}
+              onPickRecommended={anchorPassing[0] ? () => setAncClass(anchorPassing[0].spec.id) : undefined}
+            />
             <label>Класс бетона<select value={ancConc} onChange={e => setAncConc(e.target.value as ConcreteClassId)}>{(['B15', 'B20', 'B25', 'B30', 'B35', 'B40'] as ConcreteClassId[]).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
             <label>Рядов болтов (вдоль M)<input inputMode="numeric" value={ancRows} onChange={e => setAncRows(e.target.value)} /></label>
             <label>Болтов в ряду<input inputMode="numeric" value={ancPerRow} onChange={e => setAncPerRow(e.target.value)} /></label>
@@ -2761,7 +2808,9 @@ export function DesignerChecksWorkspace({
             <label>Поперечный сдвиг V, кН<input inputMode="decimal" value={ancV} onChange={e => setAncV(e.target.value)} /></label>
             <label className="checkbox-inline"><input type="checkbox" checked={ancCracked} onChange={e => setAncCracked(e.target.checked)} /> Бетон с трещинами в растянутой зоне</label>
           </div>
-          ) : (
+          </>
+            );
+          })() : (
           <>
             <div className="form-grid">
               <label>Материал кладки
@@ -3295,8 +3344,53 @@ export function DesignerChecksWorkspace({
         </>
       )}
 
-      {mod === 'steel-buckling' && (
+      {mod === 'steel-buckling' && (() => {
+        const N = parseNum(nsbN), lef = parseNum(nsbLef), ry = parseNum(nsbRy);
+        const checks = ALL_STEEL_PROFILES_CATALOG.map(profile => {
+          try {
+            const res = checkSteelColumnBuckling({
+              axialForceKN: N, effectiveLengthM: lef, areaCm2: profile.areaCm2,
+              inertiaMinCm4: profileMinInertiaCm4(profile), ryMPa: ry, curve: nsbCurve,
+            });
+            return { profile, res };
+          } catch {
+            return null;
+          }
+        }).filter((item): item is { profile: typeof ALL_STEEL_PROFILES_CATALOG[number]; res: ReturnType<typeof checkSteelColumnBuckling> } => item !== null);
+        const checkById = new Map(checks.map(item => [item.profile.id, item.res] as const));
+        const passing = checks.filter(item => item.res.passes).sort((a, b) => a.profile.massKgPerM - b.profile.massKgPerM);
+        const options = ALL_STEEL_PROFILES_CATALOG.map(profile => {
+          const res = checkById.get(profile.id);
+          return {
+            id: profile.id,
+            label: `${profile.name} · A=${fmt(profile.areaCm2, 1)} см² · i_min=${fmt(Math.sqrt(profileMinInertiaCm4(profile) / profile.areaCm2), 2)} см`,
+            details: `I_min=${fmt(profileMinInertiaCm4(profile), 1)} см⁴ · ${fmt(profile.massKgPerM, 2)} кг/м`,
+            statusLabel: res ? `${res.passes ? 'проходит' : 'не проходит'} · ${(res.utilization * 100).toFixed(0)}%` : undefined,
+            statusTone: res ? (res.passes ? 'verified' as const : 'warning' as const) : undefined,
+          };
+        });
+        return (
         <div className="form-grid">
+          <AssortmentPicker
+            label="Профиль колонны из сортамента (подбор по устойчивости)"
+            wide
+            value={nsbProfileId}
+            options={options}
+            onChange={id => {
+              const profile = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === id);
+              if (!profile) return;
+              setNsbProfileId(id);
+              setNsbA(String(profile.areaCm2));
+              setNsbImin(String(profileMinInertiaCm4(profile)));
+            }}
+            searchPlaceholder="Поиск марки: 30К1, 40Б2, труба 200…"
+            recommendedLabel={passing[0] ? `Подобрать минимальный по устойчивости: ${passing[0].profile.name}` : undefined}
+            onPickRecommended={passing[0] ? () => {
+              setNsbProfileId(passing[0].profile.id);
+              setNsbA(String(passing[0].profile.areaCm2));
+              setNsbImin(String(profileMinInertiaCm4(passing[0].profile)));
+            } : undefined}
+          />
           <label>Продольная сила N, кН<input inputMode="decimal" value={nsbN} onChange={e => setNsbN(e.target.value)} /></label>
           <label>Расчётная длина l_ef, м<input inputMode="decimal" value={nsbLef} onChange={e => setNsbLef(e.target.value)} /></label>
           <label>Площадь сечения A, см²<input inputMode="decimal" value={nsbA} onChange={e => setNsbA(e.target.value)} /></label>
@@ -3304,20 +3398,55 @@ export function DesignerChecksWorkspace({
           <label>Расчётное сопротивление Ry, МПа<input inputMode="decimal" value={nsbRy} onChange={e => setNsbRy(e.target.value)} /></label>
           <label>Кривая устойчивости<select value={nsbCurve} onChange={e => setNsbCurve(e.target.value as SteelBucklingCurve)}><option value="a">a</option><option value="b">b</option><option value="c">c</option></select></label>
         </div>
-      )}
+        );
+      })()}
 
       {mod === 'steel-eccentric' && (() => {
         const sel = ALL_STEEL_PROFILES_CATALOG.find(p => p.id === seProfile) ?? ALL_STEEL_PROFILES_CATALOG[0];
+        const eccentricChecks = ALL_STEEL_PROFILES_CATALOG.map(profile => {
+          try {
+            const res = checkSteelEccentricCompression({
+              axialForceKN: parseNum(seN),
+              momentKNM: parseNum(seM),
+              effectiveLengthM: parseNum(seLef),
+              areaCm2: profile.areaCm2,
+              inertiaCm4: profile.ixCm4,
+              sectionModulusCm3: profile.wxCm3,
+              ryMPa: parseNum(seRy),
+              gammaC: parseNum(seGammaC || '1'),
+              shapeFactor: parseNum(seEta || '1'),
+              curve: seCurve,
+            });
+            return { profile, res };
+          } catch {
+            return null;
+          }
+        }).filter((item): item is { profile: typeof ALL_STEEL_PROFILES_CATALOG[number]; res: ReturnType<typeof checkSteelEccentricCompression> } => item !== null);
+        const eccentricById = new Map(eccentricChecks.map(item => [item.profile.id, item.res] as const));
+        const eccentricPassing = eccentricChecks.filter(item => item.res.passes).sort((a, b) => a.profile.massKgPerM - b.profile.massKgPerM);
+        const eccentricOptions = ALL_STEEL_PROFILES_CATALOG.map(profile => {
+          const res = eccentricById.get(profile.id);
+          return {
+            id: profile.id,
+            label: `${profile.name} · A=${fmt(profile.areaCm2, 2)} см² · Wx=${fmt(profile.wxCm3, 1)} см³`,
+            details: `Ix=${fmt(profile.ixCm4, 1)} см⁴ · ${fmt(profile.massKgPerM, 2)} кг/м`,
+            statusLabel: res ? `${res.passes ? 'проходит' : 'не проходит'} · ${(res.utilization * 100).toFixed(0)}%` : undefined,
+            statusTone: res ? (res.passes ? 'verified' as const : 'warning' as const) : undefined,
+          };
+        });
         return (
           <>
             <div className="form-grid">
-              <label className="form-wide">Профиль из сортамента
-                <select value={seProfile} onChange={e => setSeProfile(e.target.value)}>
-                  {ALL_STEEL_PROFILES_CATALOG.map(p => (
-                    <option key={p.id} value={p.id}>{p.name} (A={p.areaCm2} см², I_x={p.ixCm4} см⁴, W_x={p.wxCm3} см³)</option>
-                  ))}
-                </select>
-              </label>
+              <AssortmentPicker
+                label="Профиль колонны из сортамента"
+                wide
+                value={seProfile}
+                options={eccentricOptions}
+                onChange={setSeProfile}
+                searchPlaceholder="Поиск марки: 25К1, 40Ш2, труба 160…"
+                recommendedLabel={eccentricPassing[0] ? `Подобрать минимальный по прочности: ${eccentricPassing[0].profile.name}` : undefined}
+                onPickRecommended={eccentricPassing[0] ? () => setSeProfile(eccentricPassing[0].profile.id) : undefined}
+              />
               <label>Продольная сила N, кН<input inputMode="decimal" value={seN} onChange={e => setSeN(e.target.value)} /></label>
               <label>Изгибающий момент M, кН·м<input inputMode="decimal" value={seM} onChange={e => setSeM(e.target.value)} /></label>
               <label>Расчётная длина l_ef, м<input inputMode="decimal" value={seLef} onChange={e => setSeLef(e.target.value)} /></label>
@@ -3430,7 +3559,30 @@ export function DesignerChecksWorkspace({
         </>
       )}
 
-      {mod === 'steel-corbel' && (
+      {mod === 'steel-corbel' && (() => {
+        const corbelLength = parseNum(cbL);
+        const corbelPoint = cbKind === 'uniform' ? 0 : parseNum(cbP || '0');
+        const corbelUniform = cbKind === 'point' ? 0 : parseNum(cbQ || '0');
+        const corbelMoment = Math.max(0, (Number.isFinite(corbelLength) ? corbelLength : 0) > 0
+          ? corbelPoint * corbelLength + (corbelUniform * corbelLength ** 2) / 2
+          : 0);
+        const corbelRy = parseNum(cbRy);
+        const corbelGamma = parseNum(cbGammaC || '1');
+        const corbelChecks = ALL_STEEL_PROFILES_CATALOG.map(profile => ({
+          profile,
+          ratio: steelBendingUtilization(profile, corbelMoment, corbelRy, corbelGamma),
+        }));
+        const corbelPassing = corbelChecks
+          .filter(item => Number.isFinite(item.ratio) && item.ratio <= 1)
+          .sort((a, b) => a.profile.massKgPerM - b.profile.massKgPerM);
+        const corbelOptions = corbelChecks.map(item => ({
+          id: item.profile.id,
+          label: `${item.profile.name} · Wx=${fmt(item.profile.wxCm3, 1)} см³ · ${fmt(item.profile.massKgPerM, 1)} кг/м`,
+          details: `A=${fmt(item.profile.areaCm2, 2)} см² · Ix=${fmt(item.profile.ixCm4, 1)} см⁴`,
+          statusLabel: Number.isFinite(item.ratio) ? `${item.ratio <= 1 ? 'проходит' : 'не проходит'} · ${(item.ratio * 100).toFixed(0)}%` : undefined,
+          statusTone: Number.isFinite(item.ratio) ? (item.ratio <= 1 ? 'verified' as const : 'warning' as const) : undefined,
+        }));
+        return (
         <>
           <div className="form-grid">
             <label>Схема нагружения
@@ -3440,13 +3592,16 @@ export function DesignerChecksWorkspace({
                 ))}
               </select>
             </label>
-            <label>Профиль консоли
-              <select value={cbProfile} onChange={e => setCbProfile(e.target.value)}>
-                {ALL_STEEL_PROFILES_CATALOG.map(p => (
-                  <option key={p.id} value={p.id}>{p.name} · W_x = {p.wxCm3} см³</option>
-                ))}
-              </select>
-            </label>
+            <AssortmentPicker
+              label="Профиль консоли из сортамента"
+              wide
+              value={cbProfile}
+              options={corbelOptions}
+              onChange={setCbProfile}
+              searchPlaceholder="Поиск марки: 30Б1, швеллер 20П, труба 160…"
+              recommendedLabel={corbelPassing[0] ? `Подобрать минимальный по прочности: ${corbelPassing[0].profile.name}` : undefined}
+              onPickRecommended={corbelPassing[0] ? () => setCbProfile(corbelPassing[0].profile.id) : undefined}
+            />
             <label>Вылет консоли L, м<input inputMode="decimal" value={cbL} onChange={e => setCbL(e.target.value)} /></label>
             <label>Сила на конце P, кН<input inputMode="decimal" value={cbP} onChange={e => setCbP(e.target.value)} /></label>
             <label>Равномерная нагрузка q, кН/м<input inputMode="decimal" value={cbQ} onChange={e => setCbQ(e.target.value)} /></label>
@@ -3573,7 +3728,8 @@ export function DesignerChecksWorkspace({
             </>
           )}
         </>
-      )}
+        );
+      })()}
 
       {mod === 'footing-bearing' && (
         <div className="form-grid">

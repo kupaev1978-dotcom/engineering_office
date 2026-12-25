@@ -13,11 +13,14 @@ import {
   STEEL_ANGLE_CATALOG,
   STEEL_CHANNEL_CATALOG,
   STEEL_IBEAM_CATALOG,
+  STEEL_PROFILE_FAMILY_LABELS,
   STEEL_TUBE_CATALOG,
   type BeamPointLoad,
   type BeamSupportKind,
+  type SteelIBeamProfile,
   type SteelProfileFamily,
 } from '../../core/structural/beamBending';
+import { AssortmentPicker } from '../shared/AssortmentPicker';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import {
   RC_DEFLECTION_SCHEME_LABELS,
@@ -87,9 +90,33 @@ export function BeamBendingWorkspace({
     }).catch(() => undefined);
   }, []);
 
+  const activeProfiles = useMemo<readonly SteelIBeamProfile[]>(() => (
+    steelFamily === 'channel'
+      ? STEEL_CHANNEL_CATALOG
+      : steelFamily === 'tube'
+        ? STEEL_TUBE_CATALOG
+        : steelFamily === 'angle'
+          ? STEEL_ANGLE_CATALOG
+          : STEEL_IBEAM_CATALOG
+  ), [steelFamily]);
+
+  const changeFamily = (family: SteelProfileFamily) => {
+    setSteelFamily(family);
+    const nextProfiles = family === 'channel'
+      ? STEEL_CHANNEL_CATALOG
+      : family === 'tube'
+        ? STEEL_TUBE_CATALOG
+        : family === 'angle'
+          ? STEEL_ANGLE_CATALOG
+          : STEEL_IBEAM_CATALOG;
+    if (!nextProfiles.some(profile => profile.id === steelProfileId) && nextProfiles[0]) {
+      setSteelProfileId(nextProfiles[0].id);
+    }
+  };
+
   const sectionParams = useMemo(() => {
     if (sectionSource === 'steel-catalog') {
-      const p = ALL_STEEL_PROFILES_CATALOG.find(item => item.id === steelProfileId) ?? STEEL_IBEAM_CATALOG[3];
+      const p = ALL_STEEL_PROFILES_CATALOG.find(item => item.id === steelProfileId) ?? activeProfiles[0] ?? STEEL_IBEAM_CATALOG[3];
       return {
         label: `Прокат ${p.name}`,
         eMPa: 206000,
@@ -115,7 +142,7 @@ export function BeamBendingWorkspace({
       inertiaM4: parseNum(manualICm4) * 1e-8,
       wxM3: parseNum(manualWCm3) * 1e-6,
     };
-  }, [sectionSource, steelProfileId, sections, savedSectionId, manualEMPa, manualICm4, manualWCm3]);
+  }, [sectionSource, steelProfileId, activeProfiles, sections, savedSectionId, manualEMPa, manualICm4, manualWCm3]);
 
   const analysis = useMemo(() => {
     try {
@@ -130,13 +157,6 @@ export function BeamBendingWorkspace({
         inertiaM4: sectionParams.inertiaM4,
         sectionModulusM3: sectionParams.wxM3,
       });
-      const activeProfiles = steelFamily === 'channel'
-        ? STEEL_CHANNEL_CATALOG
-        : steelFamily === 'tube'
-          ? STEEL_TUBE_CATALOG
-          : steelFamily === 'angle'
-            ? STEEL_ANGLE_CATALOG
-            : STEEL_IBEAM_CATALOG;
       const catalogChecks = evaluateSteelIBeamCatalog({
         spanM: L,
         supportKind,
@@ -175,7 +195,23 @@ export function BeamBendingWorkspace({
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : 'Проверьте параметры балки.' };
     }
-  }, [spanM, supportKind, uniformLoad, pointLoads, sectionParams, steelFamily, steelRyMPa, deflLimitDenom, rcWidthMm, rcHeightMm, rcCoverMm, rcConcrete, rcGrade]);
+  }, [spanM, supportKind, uniformLoad, pointLoads, sectionParams, activeProfiles, steelFamily, steelRyMPa, deflLimitDenom, rcWidthMm, rcHeightMm, rcCoverMm, rcConcrete, rcGrade]);
+
+  const profileChecksById = new Map(analysis.ok ? analysis.catalogChecks.map(check => [check.profile.id, check] as const) : []);
+  const passingProfiles = analysis.ok
+    ? [...analysis.catalogChecks].filter(check => check.passes).sort((a, b) => a.profile.massKgPerM - b.profile.massKgPerM)
+    : [];
+  const recommendedProfile = passingProfiles[0] ?? null;
+  const profilePickerOptions = activeProfiles.map(profile => {
+    const check = profileChecksById.get(profile.id);
+    return {
+      id: profile.id,
+      label: `${profile.name} · ${STEEL_PROFILE_FAMILY_LABELS[profile.family ?? 'i-beam']} · Wx=${fmt(profile.wxCm3, 1)} см³`,
+      details: `A=${fmt(profile.areaCm2, 2)} см² · Ix=${fmt(profile.ixCm4, 1)} см⁴ · ${fmt(profile.massKgPerM, 2)} кг/м`,
+      statusLabel: check ? `${check.passes ? 'проходит' : 'не проходит'} · использование ${(Math.max(check.stressRatio, check.lateralRatio) * 100).toFixed(0)}%` : undefined,
+      statusTone: check ? (check.passes ? 'verified' as const : 'warning' as const) : undefined,
+    };
+  });
 
   const addPointLoad = () => {
     const pos = parseNum(newPlPos);
@@ -365,7 +401,25 @@ export function BeamBendingWorkspace({
         <label>Равномерная нагрузка q, кН/м<input inputMode="decimal" value={uniformLoad} onChange={e => setUniformLoad(e.target.value)} /></label>
         <label>Источник сечения<select value={sectionSource} onChange={e => setSectionSource(e.target.value as 'steel-catalog' | 'geometry-section' | 'manual')}><option value="steel-catalog">Сортамент проката (двутавр, швеллер, труба, уголок)</option>{sections.length > 0 && <option value="geometry-section">Сечение из «Геометрии PRO»</option>}<option value="manual">Задать Ix и Wx вручную</option></select></label>
         {sectionSource === 'steel-catalog' ? (
-          <label>Профиль из сортамента<select value={steelProfileId} onChange={e => setSteelProfileId(e.target.value)}>{ALL_STEEL_PROFILES_CATALOG.map(p => <option key={p.id} value={p.id}>{p.name} (Wx={p.wxCm3} см³, Ix={p.ixCm4} см⁴, {p.massKgPerM} кг/м)</option>)}</select></label>
+          <>
+            <label>Семейство проката
+              <select value={steelFamily} onChange={e => changeFamily(e.target.value as SteelProfileFamily)}>
+                {(Object.keys(STEEL_PROFILE_FAMILY_LABELS) as SteelProfileFamily[]).map(family => (
+                  <option key={family} value={family}>{STEEL_PROFILE_FAMILY_LABELS[family]}</option>
+                ))}
+              </select>
+            </label>
+            <AssortmentPicker
+              label="Профиль из сортамента"
+              wide
+              value={steelProfileId}
+              options={profilePickerOptions}
+              onChange={setSteelProfileId}
+              searchPlaceholder="Поиск марки: 30Б1, швеллер 20П, труба 100…"
+              recommendedLabel={recommendedProfile ? `Подобрать минимальный по прочности: ${recommendedProfile.profile.name}` : undefined}
+              onPickRecommended={recommendedProfile ? () => setSteelProfileId(recommendedProfile.profile.id) : undefined}
+            />
+          </>
         ) : sectionSource === 'geometry-section' ? (
           <label>Сохранённое сечение<select value={savedSectionId} onChange={e => setSavedSectionId(e.target.value)}>{sections.map(s => { const inertia = calculateSectionSecondMoments(s.geometry); return <option key={s.id} value={s.id}>{s.name} (Ix={(inertia.ixM4 * 1e8).toFixed(1)} см⁴)</option>; })}</select></label>
         ) : (
@@ -520,11 +574,11 @@ export function BeamBendingWorkspace({
 
           <div className="card-title" style={{ marginTop: 18 }}>
             <h4>Подбор стального проката (Ry={steelRyMPa} МПа, f ≤ L/{deflLimitDenom})</h4>
-            <select aria-label="Семейство проката" value={steelFamily} onChange={e => setSteelFamily(e.target.value as SteelProfileFamily)}>
-              <option value="i-beam">Двутавры (ГОСТ Р 57837)</option>
-              <option value="channel">Швеллеры (ГОСТ 8240)</option>
-              <option value="tube">Профильные трубы (ГОСТ 30245)</option>
-              <option value="angle">Уголки равнополочные (ГОСТ 8509)</option>
+            <select aria-label="Семейство проката" value={steelFamily} onChange={e => changeFamily(e.target.value as SteelProfileFamily)}>
+              <option value="i-beam">Двутавры (ГОСТ 35087-2024)</option>
+              <option value="channel">Швеллеры (ГОСТ 8240-97)</option>
+              <option value="tube">Профильные трубы (ГОСТ 30245-2012)</option>
+              <option value="angle">Уголки равнополочные (ГОСТ 8509-93)</option>
             </select>
           </div>
           <div className="table-wrap">

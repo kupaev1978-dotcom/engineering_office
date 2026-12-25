@@ -26,6 +26,7 @@ import { calculationRepository } from '../../infrastructure/database/calculation
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { ToleranceQuickCard } from './ToleranceQuickCard';
+import { AssortmentPicker } from '../shared/AssortmentPicker';
 
 type SubNormTab =
   | 'finishing-vor'
@@ -397,14 +398,21 @@ export function MaterialNormsWorkspace({
 
       {sub === 'steel-fire-vor' && (
         <div className="form-grid">
-          <label>Профиль МК из сортамента
-            <select value={stProfileId} onChange={e => handleSteelProfilePick(e.target.value)}>
-              {ALL_STEEL_PROFILES_CATALOG.map(p => (
-                <option key={p.id} value={p.id}>{p.name} (A={p.areaCm2} см², {p.massKgPerM} кг/м)</option>
-              ))}
-              <option value="manual">Задать сечение A и P_обогр вручную</option>
-            </select>
-          </label>
+          <AssortmentPicker
+            label="Профиль МК из сортамента"
+            wide
+            value={stProfileId}
+            options={[
+              ...ALL_STEEL_PROFILES_CATALOG.map(p => ({
+                id: p.id,
+                label: `${p.name} · A=${p.areaCm2} см² · ${p.massKgPerM} кг/м`,
+                details: `Ix=${p.ixCm4} см⁴ · Wx=${p.wxCm3} см³${p.standard ? ` · ${p.standard}` : ''}`,
+              })),
+              { id: 'manual', label: 'Задать сечение A и P_обогр вручную' },
+            ]}
+            onChange={handleSteelProfilePick}
+            searchPlaceholder="Поиск профиля: 30Б1, швеллер 20П, труба 100…"
+          />
           <label>Площадь сечения A, см²<input inputMode="decimal" value={stAreaCm2} onChange={e => { setStProfileId('manual'); setStAreaCm2(e.target.value); }} /></label>
           <label>Периметр обогрева P_обогр, см<input inputMode="decimal" value={stPerimCm} onChange={e => { setStProfileId('manual'); setStPerimCm(e.target.value); }} /></label>
           <label>Масса металлоконструкций, т<input inputMode="decimal" value={stTons} onChange={e => setStTons(e.target.value)} /></label>

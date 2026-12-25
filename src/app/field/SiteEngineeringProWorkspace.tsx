@@ -26,6 +26,7 @@ import { calculationRepository } from '../../infrastructure/database/calculation
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { buildXlsx, deliverExportFile } from '../../infrastructure/export/ooxml';
 import { exportCalculationReport } from '../calculations/reportExport';
+import { AssortmentPicker } from '../shared/AssortmentPicker';
 
 type SubTool = 'sheet-pile' | 'slope-stability' | 'stairs-ramps' | 'pipe-insulation' | 'metal-mass';
 
@@ -599,11 +600,18 @@ export function SiteEngineeringProWorkspace({
               </select>
             </label>
             {mmKind === 'profile' ? (
-              <label className="form-wide">Профиль ГОСТ
-                <select value={mmProfileId} onChange={e => setMmProfileId(e.target.value)}>
-                  {ALL_STEEL_PROFILES_CATALOG.map(p => <option key={p.id} value={p.id}>{p.name} ({p.massKgPerM} кг/м)</option>)}
-                </select>
-              </label>
+              <AssortmentPicker
+                label="Профиль ГОСТ"
+                wide
+                value={mmProfileId}
+                options={ALL_STEEL_PROFILES_CATALOG.map(p => ({
+                  id: p.id,
+                  label: `${p.name} · ${p.massKgPerM} кг/м`,
+                  details: `A=${p.areaCm2} см² · Ix=${p.ixCm4} см⁴ · Wx=${p.wxCm3} см³${p.standard ? ` · ${p.standard}` : ''}`,
+                }))}
+                onChange={setMmProfileId}
+                searchPlaceholder="Поиск профиля: 30Б1, швеллер 20П, уголок 75…"
+              />
             ) : mmKind === 'rebar' ? (
               <label>Диаметр арматуры, мм
                 <select value={mmRebarDia} onChange={e => setMmRebarDia(e.target.value)}>

@@ -2,6 +2,26 @@ import type { ConcreteClassId, RebarGradeId } from '../field/rebar';
 import { REBAR_DIAMETERS_MM, REBAR_GRADE_PARAMS, getRebarSectionSpec } from '../field/rebar';
 import type { CalculationStep } from '../calculations/model';
 import { checkSteelBeamLateral } from './steelBeamLateral';
+import {
+  ALL_STEEL_PROFILES_CATALOG,
+  STEEL_ANGLE_CATALOG,
+  STEEL_CHANNEL_CATALOG,
+  STEEL_IBEAM_CATALOG,
+  STEEL_PROFILE_FAMILY_LABELS,
+  STEEL_TUBE_CATALOG,
+  type SteelIBeamProfile,
+  type SteelProfileFamily,
+} from '../norms/steelAssortment';
+
+export {
+  ALL_STEEL_PROFILES_CATALOG,
+  STEEL_ANGLE_CATALOG,
+  STEEL_CHANNEL_CATALOG,
+  STEEL_IBEAM_CATALOG,
+  STEEL_PROFILE_FAMILY_LABELS,
+  STEEL_TUBE_CATALOG,
+};
+export type { SteelIBeamProfile, SteelProfileFamily };
 
 export type BeamSupportKind = 'pinned-pinned' | 'cantilever' | 'fixed-pinned' | 'fixed-fixed';
 
@@ -10,81 +30,6 @@ export interface BeamPointLoad {
   positionM: number;
   forceKN: number;
 }
-
-export type SteelProfileFamily = 'i-beam' | 'channel' | 'tube' | 'angle';
-
-export interface SteelIBeamProfile {
-  id: string;
-  family?: SteelProfileFamily;
-  name: string;
-  hMm: number;
-  bMm: number;
-  areaCm2: number;
-  ixCm4: number;
-  wxCm3: number;
-  massKgPerM: number;
-  /** Толщина стенки s по сортаменту, мм (ГОСТ Р 57837-2017 / ГОСТ 35087-2024). */
-  webThicknessMm?: number;
-  /** Толщина полки t по сортаменту, мм. */
-  flangeThicknessMm?: number;
-  /** Момент инерции I_y (слабая ось) по сортаменту, см⁴. */
-  iyCm4?: number;
-}
-
-/** Справочный сортамент стальных двутавров (ГОСТ Р 57837-2017, заменён ГОСТ 35087-2024; СТО АСЧМ 20-93). */
-export const STEEL_IBEAM_CATALOG: readonly SteelIBeamProfile[] = [
-  { id: '16B1', family: 'i-beam', name: '16Б1', hMm: 157, bMm: 82, areaCm2: 16.2, ixCm4: 689, wxCm3: 87.8, massKgPerM: 12.7, webThicknessMm: 4.0, flangeThicknessMm: 5.9 },
-  { id: '18B1', family: 'i-beam', name: '18Б1', hMm: 177, bMm: 91, areaCm2: 19.6, ixCm4: 1063, wxCm3: 120.1, massKgPerM: 15.4, webThicknessMm: 4.3, flangeThicknessMm: 6.5 },
-  { id: '20B1', family: 'i-beam', name: '20Б1', hMm: 199, bMm: 99, areaCm2: 26.8, ixCm4: 1844, wxCm3: 185.3, massKgPerM: 21.0 },
-  { id: '25B1', family: 'i-beam', name: '25Б1', hMm: 248, bMm: 124, areaCm2: 32.7, ixCm4: 3541, wxCm3: 285.5, massKgPerM: 25.7 },
-  { id: '30B1', family: 'i-beam', name: '30Б1', hMm: 296, bMm: 149, areaCm2: 42.0, ixCm4: 6320, wxCm3: 427.0, massKgPerM: 32.9, webThicknessMm: 5.5, flangeThicknessMm: 8.0, iyCm4: 442.0 },
-  { id: '35B1', family: 'i-beam', name: '35Б1', hMm: 346, bMm: 174, areaCm2: 53.3, ixCm4: 11120, wxCm3: 642.8, massKgPerM: 41.8 },
-  { id: '40B1', family: 'i-beam', name: '40Б1', hMm: 396, bMm: 199, areaCm2: 72.1, ixCm4: 20030, wxCm3: 1011.6, massKgPerM: 56.6 },
-  { id: '20SH1', family: 'i-beam', name: '20Ш1', hMm: 193, bMm: 150, areaCm2: 39.0, ixCm4: 2670, wxCm3: 276.7, massKgPerM: 30.6 },
-  { id: '25SH1', family: 'i-beam', name: '25Ш1', hMm: 244, bMm: 175, areaCm2: 56.2, ixCm4: 6046, wxCm3: 495.6, massKgPerM: 44.1 },
-  { id: '30SH1', family: 'i-beam', name: '30Ш1', hMm: 294, bMm: 200, areaCm2: 72.4, ixCm4: 11340, wxCm3: 771.4, massKgPerM: 56.8 },
-  { id: '20K1', family: 'i-beam', name: '20К1', hMm: 195, bMm: 200, areaCm2: 52.8, ixCm4: 3686, wxCm3: 378.1, massKgPerM: 41.5 },
-  { id: '25K1', family: 'i-beam', name: '25К1', hMm: 246, bMm: 249, areaCm2: 79.6, ixCm4: 8748, wxCm3: 711.2, massKgPerM: 62.5 },
-  { id: '30K1', family: 'i-beam', name: '30К1', hMm: 296, bMm: 299, areaCm2: 107.6, ixCm4: 17110, wxCm3: 1156.0, massKgPerM: 84.5 },
-];
-
-/** Справочный сортамент швеллеров (ГОСТ 8240-97, серия П). */
-export const STEEL_CHANNEL_CATALOG: readonly SteelIBeamProfile[] = [
-  { id: '10P', family: 'channel', name: 'Швеллер 10П', hMm: 100, bMm: 46, areaCm2: 10.9, ixCm4: 174, wxCm3: 34.8, massKgPerM: 8.59 },
-  { id: '12P', family: 'channel', name: 'Швеллер 12П', hMm: 120, bMm: 52, areaCm2: 13.3, ixCm4: 304, wxCm3: 50.6, massKgPerM: 10.4 },
-  { id: '14P', family: 'channel', name: 'Швеллер 14П', hMm: 140, bMm: 58, areaCm2: 15.6, ixCm4: 491, wxCm3: 70.2, massKgPerM: 12.3 },
-  { id: '16P', family: 'channel', name: 'Швеллер 16П', hMm: 160, bMm: 64, areaCm2: 18.1, ixCm4: 747, wxCm3: 93.4, massKgPerM: 14.2 },
-  { id: '18P', family: 'channel', name: 'Швеллер 18П', hMm: 180, bMm: 70, areaCm2: 20.7, ixCm4: 1090, wxCm3: 121.0, massKgPerM: 16.3 },
-  { id: '20P', family: 'channel', name: 'Швеллер 20П', hMm: 200, bMm: 76, areaCm2: 23.4, ixCm4: 1520, wxCm3: 152.0, massKgPerM: 18.4 },
-  { id: '24P', family: 'channel', name: 'Швеллер 24П', hMm: 240, bMm: 90, areaCm2: 30.6, ixCm4: 2900, wxCm3: 242.0, massKgPerM: 24.0 },
-  { id: '30P', family: 'channel', name: 'Швеллер 30П', hMm: 300, bMm: 100, areaCm2: 40.5, ixCm4: 5810, wxCm3: 387.0, massKgPerM: 31.8 },
-];
-
-/** Справочный сортамент гнутых замкнутых профильных труб (ГОСТ 30245). */
-export const STEEL_TUBE_CATALOG: readonly SteelIBeamProfile[] = [
-  { id: '80x80x4', family: 'tube', name: 'Труба 80×80×4', hMm: 80, bMm: 80, areaCm2: 11.9, ixCm4: 112, wxCm3: 28.1, massKgPerM: 9.31 },
-  { id: '100x100x4', family: 'tube', name: 'Труба 100×100×4', hMm: 100, bMm: 100, areaCm2: 15.1, ixCm4: 226, wxCm3: 45.3, massKgPerM: 11.8 },
-  { id: '120x120x5', family: 'tube', name: 'Труба 120×120×5', hMm: 120, bMm: 120, areaCm2: 22.4, ixCm4: 482, wxCm3: 80.3, massKgPerM: 17.6 },
-  { id: '160x120x5', family: 'tube', name: 'Труба 160×120×5', hMm: 160, bMm: 120, areaCm2: 26.4, ixCm4: 954, wxCm3: 119.0, massKgPerM: 20.7 },
-  { id: '200x160x6', family: 'tube', name: 'Труба 200×160×6', hMm: 200, bMm: 160, areaCm2: 40.3, ixCm4: 2305, wxCm3: 230.0, massKgPerM: 31.7 },
-];
-
-/** Справочный сортамент равнополочных уголков (ГОСТ 8509-93). */
-export const STEEL_ANGLE_CATALOG: readonly SteelIBeamProfile[] = [
-  { id: 'L50x5', family: 'angle', name: 'Уголок 50×50×5', hMm: 50, bMm: 50, areaCm2: 4.80, ixCm4: 11.2, wxCm3: 3.13, massKgPerM: 3.77 },
-  { id: 'L63x5', family: 'angle', name: 'Уголок 63×63×5', hMm: 63, bMm: 63, areaCm2: 6.13, ixCm4: 23.1, wxCm3: 5.08, massKgPerM: 4.81 },
-  { id: 'L75x6', family: 'angle', name: 'Уголок 75×75×6', hMm: 75, bMm: 75, areaCm2: 8.78, ixCm4: 46.6, wxCm3: 8.59, massKgPerM: 6.89 },
-  { id: 'L90x7', family: 'angle', name: 'Уголок 90×90×7', hMm: 90, bMm: 90, areaCm2: 12.3, ixCm4: 94.3, wxCm3: 14.5, massKgPerM: 9.64 },
-  { id: 'L100x8', family: 'angle', name: 'Уголок 100×100×8', hMm: 100, bMm: 100, areaCm2: 15.6, ixCm4: 147, wxCm3: 20.4, massKgPerM: 12.2 },
-  { id: 'L125x9', family: 'angle', name: 'Уголок 125×125×9', hMm: 125, bMm: 125, areaCm2: 22.0, ixCm4: 327, wxCm3: 36.2, massKgPerM: 17.3 },
-];
-
-export const ALL_STEEL_PROFILES_CATALOG: readonly SteelIBeamProfile[] = [
-  ...STEEL_IBEAM_CATALOG,
-  ...STEEL_CHANNEL_CATALOG,
-  ...STEEL_TUBE_CATALOG,
-  ...STEEL_ANGLE_CATALOG,
-];
 
 export interface BeamSamplePoint {
   xM: number;
@@ -110,13 +55,6 @@ export interface BeamBendingResult {
   samples: BeamSamplePoint[];
   warnings: string[];
 }
-
-export const STEEL_PROFILE_FAMILY_LABELS: Record<SteelProfileFamily, string> = {
-  'i-beam': 'Двутавр',
-  channel: 'Швеллер',
-  tube: 'Труба',
-  angle: 'Уголок',
-};
 
 export interface SteelProfileCheck {
   profile: SteelIBeamProfile;

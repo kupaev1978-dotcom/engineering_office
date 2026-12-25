@@ -21,7 +21,10 @@ function nonNeg(v: number, label: string) {
 // 1. АНКЕРНЫЕ ГРУППЫ, БАЗЫ КОЛОНН И ЗАКЛАДНЫЕ ДЕТАЛИ
 // =========================================================================
 
-export type AnchorBoltClass = 'M16-BSt3' | 'M20-09G2S' | 'M24-09G2S' | 'M30-09G2S' | 'M36-09G2S' | 'M16-Chem8.8' | 'M20-Chem8.8' | 'M24-Chem8.8';
+export type AnchorBoltClass =
+  | 'M12-St3' | 'M16-BSt3' | 'M20-09G2S' | 'M24-09G2S' | 'M30-09G2S' | 'M36-09G2S'
+  | 'M42-09G2S' | 'M48-09G2S' | 'M56-09G2S'
+  | 'M10-Chem8.8' | 'M12-Chem8.8' | 'M16-Chem8.8' | 'M20-Chem8.8' | 'M24-Chem8.8' | 'M30-Chem8.8' | 'M36-Chem8.8';
 
 export interface AnchorBoltSpec {
   id: AnchorBoltClass;
@@ -42,6 +45,14 @@ export const ANCHOR_BOLT_SPECS: readonly AnchorBoltSpec[] = [
   { id: 'M16-Chem8.8', label: 'Шпилька хим. анкера М16 (кл. 8.8)', diameterMm: 16, stressAreaMm2: 157, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
   { id: 'M20-Chem8.8', label: 'Шпилька хим. анкера М20 (кл. 8.8)', diameterMm: 20, stressAreaMm2: 245, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
   { id: 'M24-Chem8.8', label: 'Шпилька хим. анкера М24 (кл. 8.8)', diameterMm: 24, stressAreaMm2: 353, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
+  { id: 'M12-St3', label: 'Болт фунд. М12 (Ст3кп2, ГОСТ 24379.1)', diameterMm: 12, stressAreaMm2: 84.3, rbaMPa: 185, rbsMPa: 145, kind: 'gost-24379' },
+  { id: 'M42-09G2S', label: 'Болт фунд. М42 (09Г2С, ГОСТ 24379.1)', diameterMm: 42, stressAreaMm2: 1120, rbaMPa: 240, rbsMPa: 190, kind: 'gost-24379' },
+  { id: 'M48-09G2S', label: 'Болт фунд. М48 (09Г2С, ГОСТ 24379.1)', diameterMm: 48, stressAreaMm2: 1470, rbaMPa: 240, rbsMPa: 190, kind: 'gost-24379' },
+  { id: 'M56-09G2S', label: 'Болт фунд. М56 (09Г2С, ГОСТ 24379.1)', diameterMm: 56, stressAreaMm2: 2030, rbaMPa: 240, rbsMPa: 190, kind: 'gost-24379' },
+  { id: 'M10-Chem8.8', label: 'Шпилька хим. анкера М10 (кл. 8.8)', diameterMm: 10, stressAreaMm2: 58.0, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
+  { id: 'M12-Chem8.8', label: 'Шпилька хим. анкера М12 (кл. 8.8)', diameterMm: 12, stressAreaMm2: 84.3, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
+  { id: 'M30-Chem8.8', label: 'Шпилька хим. анкера М30 (кл. 8.8)', diameterMm: 30, stressAreaMm2: 561, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
+  { id: 'M36-Chem8.8', label: 'Шпилька хим. анкера М36 (кл. 8.8)', diameterMm: 36, stressAreaMm2: 817, rbaMPa: 420, rbsMPa: 290, kind: 'chemical-anchor' },
 ];
 
 export interface AnchorBoltCoord {
