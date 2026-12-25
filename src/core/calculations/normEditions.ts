@@ -97,10 +97,17 @@ interface ResolvedReference {
   current: NormCatalogEntry | null;
   statusCode: 'active' | 'superseded' | 'outdated' | 'unverified' | null;
   warning: string | null;
+  /** Обозначение заменяющего документа, если ссылка устарела или заменена. */
+  replacement?: string | null;
 }
 
 function withYear(key: string, year: string): string {
   return key.startsWith('ГОСТ') ? `${key}-${year}` : `${key}.${year}`;
+}
+
+function replacementOf(resolved: ResolvedReference): string | undefined {
+  if (resolved.statusCode === 'outdated') return resolved.current?.designation;
+  return resolved.replacement ?? undefined;
 }
 
 function resolveReference(key: string, year: string | null, designation: string): ResolvedReference {
@@ -108,14 +115,17 @@ function resolveReference(key: string, year: string | null, designation: string)
   if (!current) return { key, entry: null, current: null, statusCode: null, warning: null };
   const exact = year ? findNormCatalogEntry(designation) : current;
   if (exact && (exact.status === 'superseded' || exact.status === 'cancelled')) {
-    const replacement = exact.supersededBy ?? current.designation;
-    const since = current.effectiveFrom ? ` (действует с ${formatNormDate(current.effectiveFrom)})` : '';
+    const replacement = exact.supersededBy ?? (current.designation !== exact.designation ? current.designation : null);
+    const replacementEntry = replacement ? findNormCatalogEntry(replacement) : null;
+    const sinceDate = replacementEntry?.effectiveFrom ?? (current.designation !== exact.designation ? current.effectiveFrom : null);
+    const since = sinceDate ? ` (действует с ${formatNormDate(sinceDate)})` : '';
     return {
       key,
       entry: exact,
       current,
       statusCode: 'superseded',
-      warning: `Документ ${exact.designation} заменён${exact.supersededBy ? ` на ${exact.supersededBy}` : ''}${since}; в расчёте использована недействующая редакция — обновите ссылки и пересчитайте по ${replacement}.`,
+      replacement,
+      warning: `Документ ${exact.designation} заменён${exact.supersededBy ? ` на ${exact.supersededBy}` : ''}${since}; в расчёте использована недействующая редакция — ${replacement ? `обновите ссылки и пересчитайте по ${replacement}` : 'обновите ссылки на действующую редакцию'}.`,
     };
   }
   if (exact && exact.designation !== current.designation) {
@@ -124,6 +134,7 @@ function resolveReference(key: string, year: string | null, designation: string)
       entry: exact,
       current,
       statusCode: 'outdated',
+      replacement: current.designation,
       warning: `В расчёте указана редакция ${exact.designation}; действующая редакция — ${formatNormEdition(current)}${current.effectiveFrom ? ` (введена ${formatNormDate(current.effectiveFrom)})` : ''}. Обновите ссылки и пересчитайте по действующей редакции.`,
     };
   }
@@ -133,6 +144,7 @@ function resolveReference(key: string, year: string | null, designation: string)
       entry: null,
       current,
       statusCode: 'outdated',
+      replacement: current.designation,
       warning: `В расчёте указана редакция ${designation}; действующая редакция — ${formatNormEdition(current)}${current.effectiveFrom ? ` (введена ${formatNormDate(current.effectiveFrom)})` : ''}. Обновите ссылки и пересчитайте по действующей редакции.`,
     };
   }
@@ -143,6 +155,7 @@ function resolveReference(key: string, year: string | null, designation: string)
     current,
     statusCode: entry.verified ? 'active' : 'unverified',
     warning: null,
+    replacement: null,
   };
 }
 
@@ -166,7 +179,7 @@ export function collectNormWarnings(
     for (const ref of refs) {
       const resolved = resolveReference(ref.key, ref.year, ref.designation);
       if (!resolved.warning) continue;
-      const replacement = resolved.entry?.supersededBy;
+      const replacement = replacementOf(resolved);
       if (replacement) {
         const replacementRef = extractNormReferences(replacement)[0];
         if (replacementRef && compactSource.includes(compactText(replacementRef.designation))) continue;
@@ -189,7 +202,7 @@ export function collectNormWarnings(
       }
       const resolved = resolveReference(ref.key, year, designation);
       if (!resolved.warning) continue;
-      const replacement = resolved.entry?.supersededBy;
+      const replacement = replacementOf(resolved);
       if (replacement) {
         const replacementRef = extractNormReferences(replacement)[0];
         if (replacementRef && compactText(stepsText).includes(compactText(replacementRef.designation))) continue;
@@ -209,15 +222,15 @@ export function collectNormWarnings(
   return [...warnings];
 }
 
-function statusForEntry(entry: NormCatalogEntry, current: NormCatalogEntry | null, resolvedStatus: ResolvedReference['statusCode']): { status: string; statusCode: NormEditionUse['statusCode'] } {
-  if (resolvedStatus === 'superseded') {
-    const target = entry.supersededBy ?? current?.designation;
+function statusForEntry(entry: NormCatalogEntry, resolved: ResolvedReference): { status: string; statusCode: NormEditionUse['statusCode'] } {
+  if (resolved.statusCode === 'superseded') {
+    const target = replacementOf(resolved);
     return { status: target ? `Заменён — действует ${target}` : 'Заменён', statusCode: 'superseded' };
   }
-  if (resolvedStatus === 'outdated' && current) {
-    return { status: `Устаревшая редакция — действует ${current.designation}`, statusCode: 'outdated' };
+  if (resolved.statusCode === 'outdated' && resolved.current) {
+    return { status: `Устаревшая редакция — действует ${resolved.current.designation}`, statusCode: 'outdated' };
   }
-  if (resolvedStatus === 'unverified' || !entry.verified) {
+  if (resolved.statusCode === 'unverified' || !entry.verified) {
     return { status: `Справочно (требует сверки, каталог от ${NORM_CATALOG_ACTUALITY_LABEL})`, statusCode: 'unverified' };
   }
   return { status: `Справочно (каталог от ${NORM_CATALOG_ACTUALITY_LABEL})`, statusCode: 'active' };
@@ -254,14 +267,14 @@ export function collectNormEditions(
     let statusCode: NormEditionUse['statusCode'];
     let warning: string | undefined;
     if (resolved.statusCode === 'superseded' || resolved.statusCode === 'outdated') {
-      const target = resolved.current?.designation ?? resolved.entry?.supersededBy;
+      const target = replacementOf(resolved);
       status = resolved.statusCode === 'superseded'
         ? (target ? `Заменён — действует ${target}` : 'Заменён')
         : `Устаревшая редакция — действует ${target ?? 'новая редакция'}`;
       statusCode = resolved.statusCode;
       warning = resolved.warning ?? undefined;
     } else if (doc.verification === 'derived' && entry) {
-      const info = statusForEntry(entry, resolved.current, resolved.statusCode);
+      const info = statusForEntry(entry, resolved);
       status = info.status;
       statusCode = info.statusCode;
     } else if (doc.verification === 'verified') {
@@ -296,7 +309,7 @@ export function collectNormEditions(
         else if (resolved.current) edition = formatNormEdition(resolved.current);
         else edition = 'редакция не указана — сверьте с нормативной базой';
         const statusInfo = entry
-          ? statusForEntry(entry, resolved.current, resolved.statusCode)
+          ? statusForEntry(entry, resolved)
           : { status: VERIFICATION_LABELS.unverified, statusCode: 'unverified' as const };
         use = {
           designation: ref.key,
@@ -312,7 +325,7 @@ export function collectNormEditions(
       }
       if (!use.clauses.includes(clauseRef)) use.clauses.push(clauseRef);
       if (use && (resolved.statusCode === 'superseded' || resolved.statusCode === 'outdated') && use.statusCode !== resolved.statusCode) {
-        const target = resolved.current?.designation ?? resolved.entry?.supersededBy;
+        const target = replacementOf(resolved);
         use.status = resolved.statusCode === 'superseded'
           ? (target ? `Заменён — действует ${target}` : 'Заменён')
           : `Устаревшая редакция — действует ${target ?? 'новая редакция'}`;
