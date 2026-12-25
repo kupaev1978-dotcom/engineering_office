@@ -236,6 +236,7 @@ describe('границы применимости, редакции СП и ве
       workspace: 'constructor',
       moduleId: 'designer-steel-buckling',
       title: 'СП 16 Устойчивость стойки',
+      inputs: [{ key: 'N', label: 'Сжимающая сила N, кН', value: 400, unitId: 'kN' }],
       results: [
         { key: 'util', label: 'Использование', value: 0.8 },
         { key: 'passes', label: 'Устойчивость обеспечена', value: true },
