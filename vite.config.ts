@@ -41,6 +41,8 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         navigateFallback: BASE + 'index.html',
+        // Обработчик Web Push и клика по уведомлению добавляется к сгенерированному sw.js
+        importScripts: ['push-sw.js'],
       },
     }),
   ],
