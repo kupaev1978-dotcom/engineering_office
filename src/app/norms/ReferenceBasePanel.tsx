@@ -11,6 +11,13 @@ import {
   sp20SnowLoadForSlope,
 } from '../../core/norms/sp20Regions';
 import {
+  CITY_CLIMATE,
+  CITY_CLIMATE_SOURCE_NOTE,
+  citySeismicityLabel,
+  findCityClimate,
+  searchCityClimate,
+} from '../../core/norms/cityClimate';
+import {
   DUCT_SOURCE_NOTE,
   FASTENER_ROWS,
   FASTENER_SOURCE_NOTE,
@@ -54,9 +61,15 @@ const num = (raw: string) => {
 
 const fmt = (value: number, digits = 2) => value.toLocaleString('ru-RU', { maximumFractionDigits: digits });
 
-/** Нормативно-справочная база: СП 20 (снег и ветер по городам), сортаменты, коэффициенты и допуски. */
+const HUMIDITY_ZONE_LABELS: Record<'dry' | 'normal' | 'wet', string> = {
+  dry: 'сухая (3)',
+  normal: 'нормальная (2)',
+  wet: 'влажная (1)',
+};
+
+/** Нормативно-справочная база: СП 20 (снег и ветер по городам), климат по городам, сортаменты, коэффициенты и допуски. */
 export function ReferenceBasePanel() {
-  const [section, setSection] = useState<'sp20' | 'assortments' | 'coefficients' | 'tolerances'>('sp20');
+  const [section, setSection] = useState<'sp20' | 'climate' | 'assortments' | 'coefficients' | 'tolerances'>('sp20');
 
   return (
     <>
@@ -64,10 +77,11 @@ export function ReferenceBasePanel() {
         <div className="card-title">
           <div>
             <span className="kicker">НОРМАТИВНО-СПРАВОЧНАЯ БАЗА · СПРАВОЧНО</span>
-            <h3>Снег и ветер по СП 20, сортаменты, коэффициенты и допуски</h3>
+            <h3>Снег и ветер по СП 20, климат по городам, сортаменты, коэффициенты и допуски</h3>
             <p className="muted-copy">
-              Снеговые и ветровые районы по городам России, типовые сортаменты ЖБИ, труб, воздуховодов и крепежа,
-              табличные коэффициенты и предельные отклонения с указанием источника. Значения справочные — уточняйте по действующим редакциям СП, ГОСТ и проекту.
+              Снеговые и ветровые районы по городам России, климатические данные СП 131 и сейсмичность СП 14,
+              типовые сортаменты ЖБИ, труб, воздуховодов и крепежа, табличные коэффициенты и предельные отклонения
+              с указанием источника. Значения справочные — уточняйте по действующим редакциям СП, ГОСТ и проекту.
             </p>
           </div>
           <BookOpen size={19} />
@@ -75,6 +89,7 @@ export function ReferenceBasePanel() {
         <div className="quick-chip-row" style={{ marginTop: 12 }}>
           {([
             ['sp20', 'СП 20 · Снег и ветер'],
+            ['climate', 'Климат по городам'],
             ['assortments', 'Сортаменты ЖБИ, труб, воздуховодов, крепежа'],
             ['coefficients', 'Табличные коэффициенты'],
             ['tolerances', 'Допуски'],
@@ -93,6 +108,7 @@ export function ReferenceBasePanel() {
       </section>
 
       {section === 'sp20' && <Sp20Section />}
+      {section === 'climate' && <CityClimateSection />}
       {section === 'assortments' && <AssortmentsSection />}
       {section === 'coefficients' && <CoefficientsSection />}
       {section === 'tolerances' && <TolerancesSection />}
@@ -161,6 +177,148 @@ function Sp20Section() {
         <p className="muted-copy" style={{ marginTop: 6 }}>Ветровые районы: Ia ({fmt(0.17, 2)}), I ({fmt(0.23, 2)}), II ({fmt(0.30, 2)}), III ({fmt(0.38, 2)}), IV ({fmt(0.48, 2)}), V ({fmt(0.60, 2)}), VI ({fmt(0.73, 2)}), VII ({fmt(0.85, 2)}) кПа.</p>
       </div>
       <p className="muted-copy" style={{ marginTop: 8 }}>{SP20_SOURCE_NOTE}</p>
+    </section>
+  );
+}
+
+function CityClimateSection() {
+  const [query, setQuery] = useState('');
+  const [cityId, setCityId] = useState('moscow');
+  const matches = useMemo(() => searchCityClimate(query).slice(0, 8), [query]);
+  const rows = useMemo(() => searchCityClimate(query), [query]);
+  const city = findCityClimate(cityId) ?? findCityClimate('moscow') ?? CITY_CLIMATE[0];
+
+  return (
+    <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
+      <div className="card-title">
+        <div>
+          <span className="kicker">КЛИМАТ ПО ГОРОДАМ · СП 131 / СП 20 / СП 14 · СПРАВОЧНО</span>
+          <h3>Снег, ветер, сейсмичность и отопительный период по городам России</h3>
+          <p className="muted-copy">
+            Единый справочник для подстановки исходных данных в расчёты снеговой и ветровой нагрузки, сейсмики,
+            теплопотерь и зимнего бетонирования. Значения справочные и в расчётах доступны для ручной правки.
+          </p>
+        </div>
+      </div>
+      <div className="form-grid" style={{ marginTop: 12 }}>
+        <label>Поиск города или региона
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Например: Москва, Крым, Якутск…" />
+        </label>
+        <label>Город (справочник {CITY_CLIMATE.length} городов)
+          <select value={city.id} onChange={e => setCityId(e.target.value)}>
+            {CITY_CLIMATE.map(c => (
+              <option key={c.id} value={c.id}>{c.name}{c.region ? ` (${c.region})` : ''}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {query.trim() && (
+        <div className="quick-chip-row" style={{ marginTop: 8 }}>
+          {matches.length === 0
+            ? <span className="muted-copy">Город не найден — выберите ближайший пункт из списка или воспользуйтесь картами СП 20 / СП 131 / СП 14.</span>
+            : matches.map(c => (
+              <button key={c.id} type="button" className="quick-chip" onClick={() => { setCityId(c.id); setQuery(''); }}>
+                {c.name}{c.t5_092C !== undefined ? ` · t₅=${c.t5_092C}°C` : ''} · сейсм. {citySeismicityLabel(c.seismicityPoints)}
+              </button>
+            ))}
+        </div>
+      )}
+
+      <div className="metric-grid" style={{ marginTop: 12 }}>
+        <div className="metric-card">
+          <span>Снеговой район</span>
+          <b>{city.snowRegion ?? '—'}</b>
+          <small>{city.sgKPa !== undefined ? `Sg = ${fmt(city.sgKPa, 1)} кПа` : 'нет данных СП 20 — уточните по карте 1 прил. Е'}</small>
+        </div>
+        <div className="metric-card">
+          <span>Ветровой район</span>
+          <b>{city.windRegion ?? '—'}</b>
+          <small>{city.w0KPa !== undefined ? `W0 = ${fmt(city.w0KPa, 2)} кПа` : 'нет данных СП 20 — уточните по карте 3 прил. Е'}</small>
+        </div>
+        <div className="metric-card">
+          <span>Сейсмичность (СП 14)</span>
+          <b>{citySeismicityLabel(city.seismicityPoints)} балл.</b>
+          <small>{city.seismicityPoints === 6 ? 'вне сейсмоопасной зоны; в расчёте принимают 7 — уточните' : 'по картам СП 14 · справочно'}</small>
+        </div>
+        <div className="metric-card">
+          <span>t₅ холодной пятидневки (0,92)</span>
+          <b>{city.t5_092C !== undefined ? `${city.t5_092C} °C` : '—'}</b>
+          <small>{city.t5_092C !== undefined ? 'СП 131.13330.2025, табл. 5.1' : 'нет данных СП 131'}</small>
+        </div>
+        <div className="metric-card">
+          <span>Отопительный период (≤ 8 °C)</span>
+          <b>{city.zOt8Days !== undefined ? `${city.zOt8Days} сут` : '—'}</b>
+          <small>
+            {city.tOt8C !== undefined ? `t_от = ${city.tOt8C} °C` : 'нет данных СП 131'}
+            {city.zOt10Days !== undefined && city.tOt10C !== undefined ? ` · ≤ 10 °C: ${city.zOt10Days} сут, ${city.tOt10C} °C` : ''}
+          </small>
+        </div>
+        <div className="metric-card">
+          <span>ГСОП при t_в = 20 °C</span>
+          <b>{city.gsop8At20C !== undefined ? `${fmt(city.gsop8At20C, 0)} °C·сут` : '—'}</b>
+          <small>
+            {city.tOt8C !== undefined && city.zOt8Days !== undefined
+              ? `(20 − (${city.tOt8C}))·${city.zOt8Days}`
+              : 'период 8 °C'}
+            {city.gsop10At20C !== undefined ? ` · 10 °C: ${fmt(city.gsop10At20C, 0)}` : ''}
+          </small>
+        </div>
+        <div className="metric-card">
+          <span>Зона влажности (СП 50)</span>
+          <b>{city.humidityZone ? HUMIDITY_ZONE_LABELS[city.humidityZone] : '—'}</b>
+          <small>{city.phiColdMonthPct !== undefined ? `влажность холодного месяца φ = ${city.phiColdMonthPct} %` : 'нет данных СП 131'}</small>
+        </div>
+      </div>
+      {(city.altName || city.region) && (
+        <p className="muted-copy" style={{ marginTop: 8 }}>
+          {city.region ? `Регион: ${city.region}. ` : ''}
+          {city.altName ? `В справочнике СП 131: ${city.altName}.` : ''}
+        </p>
+      )}
+      {city.humidityZoneNote && (
+        <div className="thermal-zone-note" style={{ marginTop: 8 }}>{city.humidityZoneNote}</div>
+      )}
+
+      <div className="table-wrap" style={{ marginTop: 12 }}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Город</th>
+              <th>Регион</th>
+              <th>Снег (район / Sg)</th>
+              <th>Ветер (район / W0)</th>
+              <th>Сейсм., балл</th>
+              <th>t₅ (0,92), °C</th>
+              <th>Отопит. период ≤ 8 °C</th>
+              <th>Отопит. период ≤ 10 °C</th>
+              <th>ГСОП (20 °C)</th>
+              <th>Зона влажности</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(c => (
+              <tr key={c.id}>
+                <td>
+                  <b>{c.name}</b>
+                  {c.altName ? <><br /><small>{c.altName}</small></> : null}
+                </td>
+                <td>{c.region ?? '—'}</td>
+                <td>{c.snowRegion !== undefined && c.sgKPa !== undefined ? `${c.snowRegion} · ${fmt(c.sgKPa, 1)} кПа` : '—'}</td>
+                <td>{c.windRegion !== undefined && c.w0KPa !== undefined ? `${c.windRegion} · ${fmt(c.w0KPa, 2)} кПа` : '—'}</td>
+                <td>{citySeismicityLabel(c.seismicityPoints)}</td>
+                <td>{c.t5_092C !== undefined ? c.t5_092C : '—'}</td>
+                <td>{c.tOt8C !== undefined && c.zOt8Days !== undefined ? `${c.tOt8C} °C / ${c.zOt8Days} сут` : '—'}</td>
+                <td>{c.tOt10C !== undefined && c.zOt10Days !== undefined ? `${c.tOt10C} °C / ${c.zOt10Days} сут` : '—'}</td>
+                <td>{c.gsop8At20C !== undefined ? fmt(c.gsop8At20C, 0) : '—'}</td>
+                <td>{c.humidityZone ? HUMIDITY_ZONE_LABELS[c.humidityZone] : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted-copy" style={{ marginTop: 8 }}>
+        {CITY_CLIMATE_SOURCE_NOTE} Показано городов: {rows.length} из {CITY_CLIMATE.length}.
+      </p>
     </section>
   );
 }

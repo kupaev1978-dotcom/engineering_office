@@ -27,6 +27,8 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { ToleranceQuickCard } from './ToleranceQuickCard';
 import { AssortmentPicker } from '../shared/AssortmentPicker';
+import { CityClimatePicker } from '../shared/CityClimatePicker';
+import { CITY_CLIMATE_WITH_SP131 } from '../../core/norms/cityClimate';
 
 type SubNormTab =
   | 'finishing-vor'
@@ -104,6 +106,8 @@ export function MaterialNormsWorkspace({
   const [cmChairsM2, setCmChairsM2] = useState('5');
 
   // 6. Зимний прогрев ПНСВ
+  const [pnCityId, setPnCityId] = useState('');
+  const [pnTout, setPnTout] = useState('-15');
   const [pnVol, setPnVol] = useState('24');
   const [pnPud, setPnPud] = useState('650');
   const [pnVolt, setPnVolt] = useState<55 | 65 | 75 | 85 | 95>(65);
@@ -213,6 +217,7 @@ export function MaterialNormsWorkspace({
             specificPowerWPerM3: parseNum(pnPud),
             stepVoltageV: pnVolt,
             targetHeatPerMeterW: parseNum(pnQTarget),
+            outdoorTempC: pnTout.trim() !== '' && Number.isFinite(parseNum(pnTout)) ? parseNum(pnTout) : undefined,
           }),
         };
       }
@@ -239,7 +244,7 @@ export function MaterialNormsWorkspace({
     stProfileId, stAreaCm2, stPerimCm, stTons, stExplicitArea, stFireRating, stDft, stVsPct, stFireRate, stLossPct,
     masUnit, masGross, masOpen, masThick, masJoint, masWaste,
     cmClass, cmVol, cmRebarT, cmAreaM2, cmPmdPct, cmWirePerT, cmChairsM2,
-    pnVol, pnPud, pnVolt, pnQTarget,
+    pnVol, pnPud, pnVolt, pnQTarget, pnTout,
     lvBench, lvBackMm, lvForeMm, lvDesign, lvAllowMm,
   ]);
 
@@ -463,6 +468,19 @@ export function MaterialNormsWorkspace({
 
       {sub === 'pnsv' && (
         <div className="form-grid">
+          <CityClimatePicker
+            label="Город (СП 131 · зимнее бетонирование)"
+            wide
+            value={pnCityId || undefined}
+            options={CITY_CLIMATE_WITH_SP131}
+            onSelect={city => {
+              setPnCityId(city.id);
+              if (city.t5_092C !== undefined) setPnTout(String(city.t5_092C));
+            }}
+            placeholder="Например: Москва, Новосибирск, Якутск…"
+            hint="Расчётная температура холодного периода подставлена по СП 131.13330; t_н можно править вручную."
+          />
+          <label>Расчётная температура наружного воздуха t_н, °C<input inputMode="decimal" value={pnTout} onChange={e => setPnTout(e.target.value)} /></label>
           <label>Объём конструкции, м³<input inputMode="decimal" value={pnVol} onChange={e => setPnVol(e.target.value)} /></label>
           <label>Удельная мощность прогрева, Вт/м³<input inputMode="decimal" value={pnPud} onChange={e => setPnPud(e.target.value)} /></label>
           <label>Ступень напряжения КТПТО-80, В

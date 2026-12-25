@@ -229,6 +229,8 @@ export interface WinterWireHeatingResult {
   wireSpecificPowerWPerM: number;
   loopsCount: number;
   totalPnsvWireM: number;
+  /** Расчётная температура наружного воздуха t_н, °C (справочно для ТТК зимнего бетонирования). */
+  outdoorTempC?: number;
   steps: CalculationStep[];
   warnings: string[];
 }
@@ -239,11 +241,15 @@ export function calculateWinterWireHeatingPnsv(args: {
   stepVoltageV: 55 | 65 | 75 | 85 | 95;
   targetHeatPerMeterW?: number;
   pnsvResistanceOhmPerM?: number;
+  outdoorTempC?: number;
 }): WinterWireHeatingResult {
   pos(args.concreteVolumeM3, 'Объём бетонирования, м³');
   pos(args.specificPowerWPerM3, 'Удельная мощность прогрева, Вт/м³');
   const targetQ = Math.min(45, Math.max(15, args.targetHeatPerMeterW ?? 32));
   const rPerM = Math.max(0.08, args.pnsvResistanceOhmPerM ?? 0.15);
+  const outdoorTempC = args.outdoorTempC !== undefined && Number.isFinite(args.outdoorTempC)
+    ? args.outdoorTempC
+    : undefined;
 
   const totalPowerKW = (args.concreteVolumeM3 * args.specificPowerWPerM3) / 1000;
   const ktptoLoadKVA = totalPowerKW / 0.92;
@@ -266,6 +272,9 @@ export function calculateWinterWireHeatingPnsv(args: {
   if (loopCurrentA > 16) {
     warnings.push(`Расчётный ток петли (${loopCurrentA.toFixed(1)} А) выше типичных 14–16 А для ПНСВ-1.2: увеличьте длину петли или снизьте ступень напряжения.`);
   }
+  if (outdoorTempC !== undefined && outdoorTempC <= -30) {
+    warnings.push(`Расчётная температура наружного воздуха ${outdoorTempC.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} °C: проверьте утепление опалубки, температуру бетонной смеси и выдерживание по ТТК (СП 70.13330).`);
+  }
 
   return {
     totalPowerKW,
@@ -277,8 +286,15 @@ export function calculateWinterWireHeatingPnsv(args: {
     wireSpecificPowerWPerM,
     loopsCount,
     totalPnsvWireM,
+    outdoorTempC,
     warnings,
     steps: [
+      ...(outdoorTempC !== undefined ? [{
+        stepTitle: 'Расчётная температура наружного воздуха',
+        formula: 't_н — наиболее холодная пятидневка обеспеченностью 0,92 (СП 131.13330.2025)',
+        result: `${outdoorTempC.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} °C (справочно для технологической карты зимнего бетонирования)`,
+        clauseRef: 'СП 131.13330.2025, табл. 5.1',
+      }] : []),
       { stepTitle: 'Требуемая тепловая мощность и КТПТО-80', formula: 'P = V · P_уд / 1000', result: `${totalPowerKW.toFixed(1)} кВт (~${ktptoLoadKVA.toFixed(1)} кВА, КТПТО-80: ${transformersNeeded} шт)` },
       { stepTitle: 'Оптимальная длина петли ПНСВ-1.2 на ступени ' + args.stepVoltageV + ' В', formula: 'L_пет = U / √(r₀ · q_уд)', result: `${loopLengthM.toFixed(1)} м (ток I = ${loopCurrentA.toFixed(1)} А, q = ${wireSpecificPowerWPerM.toFixed(1)} Вт/м)` },
       { stepTitle: 'Количество петель и общий метраж провода ПНСВ', formula: 'n = ⌈P / P_пет⌉;  L_общ = 1.05 · n · L_пет', result: `${loopsCount} петель → ${totalPnsvWireM.toFixed(0)} м провода` },

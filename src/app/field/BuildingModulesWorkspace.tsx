@@ -53,6 +53,8 @@ import { exportCalculationReport } from '../calculations/reportExport';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
+import { CityClimatePicker } from '../shared/CityClimatePicker';
+import { CITY_CLIMATE_WITH_SP131 } from '../../core/norms/cityClimate';
 
 const escPrintHtml = (v: unknown) =>
   String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -559,6 +561,7 @@ export function BuildingModulesWorkspace({
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
 
   // 8. Теплопотери помещений и подбор отопительных приборов
+  const [hlCityId, setHlCityId] = useState('');
   const [hlTout, setHlTout] = useState('-25');
   const [hlRwall, setHlRwall] = useState('3.2');
   const [hlRwin, setHlRwin] = useState('0.56');
@@ -1918,6 +1921,18 @@ export function BuildingModulesWorkspace({
       {sub === 'heat-loss' && (
         <>
           <div className="form-grid">
+            <CityClimatePicker
+              label="Город (СП 131 · расчётная температура холодного периода)"
+              wide
+              value={hlCityId || undefined}
+              options={CITY_CLIMATE_WITH_SP131}
+              onSelect={city => {
+                setHlCityId(city.id);
+                if (city.t5_092C !== undefined) setHlTout(String(city.t5_092C));
+              }}
+              placeholder="Например: Москва, Казань, Якутск…"
+              hint="t₅ (наиболее холодная пятидневка 0,92) подставлена по СП 131.13330; поле t_н можно править вручную."
+            />
             <label>Расчётная температура наружного воздуха t_н, °C<input inputMode="decimal" value={hlTout} onChange={e => setHlTout(e.target.value)} /></label>
             <label>R теплопередаче стен, м²·°C/Вт<input inputMode="decimal" value={hlRwall} onChange={e => setHlRwall(e.target.value)} /></label>
             <label>R теплопередаче окон, м²·°C/Вт<input inputMode="decimal" value={hlRwin} onChange={e => setHlRwin(e.target.value)} /></label>

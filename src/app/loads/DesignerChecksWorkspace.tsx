@@ -107,6 +107,14 @@ import {
 import { ALL_STEEL_PROFILES_CATALOG } from '../../core/structural/beamBending';
 import { profileMinInertiaCm4, steelBendingUtilization } from '../../core/norms/steelAssortment';
 import { AssortmentPicker } from '../shared/AssortmentPicker';
+import { CityClimatePicker } from '../shared/CityClimatePicker';
+import {
+  CITY_CLIMATE,
+  CITY_CLIMATE_WITH_SNOW_WIND,
+  citySeismicityNote,
+  effectiveSeismicityPoints,
+  findCityClimate,
+} from '../../core/norms/cityClimate';
 import {
   BUILDING_FIRE_DEGREE_REQUIREMENTS,
   FIRE_MEMBER_KIND_LABELS,
@@ -231,6 +239,7 @@ export function DesignerChecksWorkspace({
   // 1. Snow/Wind/Floor
   const [sg, setSg] = useState('1.5'), [muSnow, setMuSnow] = useState('1.0');
   const [w0, setW0] = useState('0.30'), [kz, setKz] = useState('1.0'), [cWind, setCWind] = useState('1.4');
+  const [snowWindCityId, setSnowWindCityId] = useState('');
   const [slabT, setSlabT] = useState('200'), [finishQ, setFinishQ] = useState('1.5'), [liveQ, setLiveQ] = useState('2.0');
   const [floors, setFloors] = useState('5'), [tribArea, setTribArea] = useState('36');
 
@@ -468,6 +477,11 @@ export function DesignerChecksWorkspace({
 
   // 12. Seismic load SP 14: first-mode equivalent static loads and floor forces
   const [seisPoints, setSeisPoints] = useState<SeismicityPoints>(7);
+  const [seisCityId, setSeisCityId] = useState('');
+  const selectedSeisCity = useMemo(
+    () => (seisCityId ? findCityClimate(seisCityId) : undefined),
+    [seisCityId],
+  );
   const [seisSoil, setSeisSoil] = useState<SeismicSoilCategory>('II');
   const [seisBuilding, setSeisBuilding] = useState<SeismicBuildingType>('frame-rc');
   const [seisFloors, setSeisFloors] = useState('9');
@@ -2427,6 +2441,19 @@ export function DesignerChecksWorkspace({
       {mod === 'snow-wind-floor' && (
         <>
           <div className="form-grid">
+            <CityClimatePicker
+              label="Город (СП 20 · снег и ветер)"
+              wide
+              value={snowWindCityId || undefined}
+              options={CITY_CLIMATE_WITH_SNOW_WIND}
+              onSelect={city => {
+                setSnowWindCityId(city.id);
+                if (city.sgKPa !== undefined) setSg(String(city.sgKPa));
+                if (city.w0KPa !== undefined) setW0(String(city.w0KPa));
+              }}
+              placeholder="Например: Москва, Новосибирск, Сочи…"
+              hint="Sg и w0 подставлены по СП 20.13330; поля Sg, μ, w0, k(z), c можно править вручную."
+            />
             <label>Снег Sg (норматив), кПа<input inputMode="decimal" value={sg} onChange={e => setSg(e.target.value)} /></label>
             <label>Коэффициент формы μ<input inputMode="decimal" value={muSnow} onChange={e => setMuSnow(e.target.value)} /></label>
             <label>Ветер w0 (норматив), кПа<input inputMode="decimal" value={w0} onChange={e => setW0(e.target.value)} /></label>
@@ -4095,6 +4122,18 @@ export function DesignerChecksWorkspace({
       {mod === 'seismic-sp14' && (
         <>
           <div className="form-grid">
+            <CityClimatePicker
+              label="Город (СП 14 · сейсмичность)"
+              wide
+              value={seisCityId || undefined}
+              options={CITY_CLIMATE}
+              onSelect={city => {
+                setSeisCityId(city.id);
+                setSeisPoints(effectiveSeismicityPoints(city));
+              }}
+              placeholder="Например: Сочи, Иркутск, Петропавловск-Камчатский…"
+              hint="Балльность подставлена по картам СП 14.13330 (справочно) и доступна для ручной правки."
+            />
             <label>Сейсмичность площадки, баллы
               <select value={seisPoints} onChange={e => setSeisPoints(Number(e.target.value) as SeismicityPoints)}>
                 <option value={7}>7 баллов (K = 0,10; a ≈ 1 м/с²)</option>
@@ -4122,6 +4161,11 @@ export function DesignerChecksWorkspace({
             <label>Размер в плане B (для кручения), м<input inputMode="decimal" value={seisPlanB} onChange={e => setSeisPlanB(e.target.value)} placeholder="пусто — без кручения" /></label>
             <label>Смещение центра жёсткости e_ж, м<input inputMode="decimal" value={seisEcc} onChange={e => setSeisEcc(e.target.value)} /></label>
           </div>
+          {selectedSeisCity && (
+            <div className="thermal-zone-note" style={{ marginTop: 8 }}>
+              {citySeismicityNote(selectedSeisCity)}
+            </div>
+          )}
           {computed.ok && computed.kind === 'seismic-sp14' && (
             <>
               <div className="metric-grid" style={{ marginTop: 12 }}>
