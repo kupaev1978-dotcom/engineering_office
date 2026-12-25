@@ -77,6 +77,7 @@ export function buildActDocx(
   const docTpl = resolveDocTemplate(docTemplate);
   const reqFields = docTpl.fields.actCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const actWording = splitWordingParagraphs(docTpl.actWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
 
   const blocks: DocxBlock[] = [
     ...(docTpl.headerNote
@@ -125,6 +126,13 @@ export function buildActDocx(
       ? [
         { kind: 'heading' as const, text: 'Дополнительные требования заказчика', level: 2 as const },
         ...actWording.map(text => ({ kind: 'paragraph' as const, text })),
+      ]
+      : []),
+
+    ...(signingOrder.length > 0
+      ? [
+        { kind: 'heading' as const, text: 'Порядок подписания и согласования', level: 2 as const },
+        ...signingOrder.map(text => ({ kind: 'paragraph' as const, text })),
       ]
       : []),
 
@@ -222,6 +230,7 @@ export function buildActXlsx(
   const docTpl = resolveDocTemplate(options?.docTemplate);
   const reqFields = docTpl.fields.actCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const actWording = splitWordingParagraphs(docTpl.actWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
 
   const mainRows: Array<Array<string | number | { value: string | number; style?: 'banner' | 'header' | 'text' | 'number' | 'pass' | 'warn' }>> = [
     [{ value: `${meta.fullTitle} № ${act.actNumber}`, style: 'banner' }, { value: '', style: 'banner' }, { value: '', style: 'banner' }],
@@ -249,6 +258,13 @@ export function buildActXlsx(
       ? [[
         { value: 'Дополнительные требования заказчика', style: 'header' as const },
         actWording.join('\n'),
+        docTpl.contractRef || '—',
+      ]]
+      : []),
+    ...(signingOrder.length > 0
+      ? [[
+        { value: 'Порядок подписания и согласования', style: 'header' as const },
+        signingOrder.join('\n'),
         docTpl.contractRef || '—',
       ]]
       : []),
@@ -347,15 +363,18 @@ export function buildActHtmlForPrint(
   const docTpl = resolveDocTemplate(docTemplate);
   const reqFields = docTpl.fields.actCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const actWording = splitWordingParagraphs(docTpl.actWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const headerNoteHtml = docTpl.headerNote
     ? `<div style="text-align:center;font-weight:700;font-size:9.5pt;margin-bottom:4px">${esc(docTpl.headerNote)}</div>`
     : '';
   const customerFieldsHtml = reqFields
     .map(req => `<div class="lbl">${esc(req.label)}</div><div class="line">${esc(req.value)}</div>`)
     .join('');
-  const wordingHtml = actWording.length > 0
+  const wordingHtml = (actWording.length > 0
     ? `<div class="lbl">Дополнительные требования заказчика</div><div class="line">${actWording.map(esc).join('<br/>')}</div>`
-    : '';
+    : '') + (signingOrder.length > 0
+    ? `<div class="lbl">Порядок подписания и согласования</div><div class="line">${signingOrder.map(esc).join('<br/>')}</div>`
+    : '');
   const photoHtml = photos
     .filter(p => p.mimeType.startsWith('image/'))
     .map(p => `<div style="display:inline-block;margin:6px;text-align:center"><img src="data:${esc(p.mimeType)};base64,${p.dataBase64}" style="max-width:210px;max-height:150px;border:1px solid #888"/><div style="font-size:8pt">${esc(p.fileName)}</div></div>`)

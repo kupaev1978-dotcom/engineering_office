@@ -44,7 +44,7 @@ import { IdTransferPanel } from './IdTransferPanel';
 import { ExecutiveActCard } from './ExecutiveActCard';
 import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
 import { signActByAllParties } from '../../core/pto/signing';
-import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
+import { resolveCustomerDocTemplate, findCustomerDocPackage, isCustomerDocTemplateConfigured } from '../../core/pto/docTemplates';
 
 const uid = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -545,6 +545,16 @@ export function ExecutiveActsPanel({
             <Users size={15} /> {participantsOpen ? 'Свернуть' : 'Настроить'} {participantsOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
           </button>
         </div>
+        {isCustomerDocTemplateConfigured(docTemplate) && (() => {
+          const pkg = findCustomerDocPackage(docTemplate.packageId);
+          return (
+            <div className="info-banner" style={{ marginTop: 10 }}>
+              <b>Пакет требований заказчика:</b> {pkg ? pkg.name : 'свои требования'}.
+              {' '}Шаблон применяется к новым актам и всем выгрузкам проекта; изменить его можно в разделе «Шаблоны документов».
+              {pkg && <div className="muted-copy" style={{ marginTop: 4 }}>{pkg.differences}</div>}
+            </div>
+          );
+        })()}
         {participantsOpen && (
           <div className="form-grid mobile-single-col" style={{ marginTop: 12 }}>
             <label className="form-wide">Полное наименование и адрес объекта<input value={tpl.objectFullName} onChange={e => setTpl({ ...tpl, objectFullName: e.target.value })} /></label>

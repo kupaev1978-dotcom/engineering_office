@@ -1,5 +1,5 @@
 import { getActTemplateMeta, getActSignatureSummary, type ExecutiveActRecord, type ProjectParticipantsTemplate } from './acts';
-import type { CustomerDocTemplate } from './docTemplates';
+import { customerRequisiteFields, resolveCustomerDocTemplate, type CustomerDocTemplate } from './docTemplates';
 import { evaluateConcreteMaturity, type ConcretePourLog } from './concreteMaturity';
 import { evaluateGeodeticPoint, type GeodeticMeasurement } from './geodeticSurvey';
 import type { FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from './model';
@@ -247,11 +247,17 @@ export function buildIdCompletenessReport(args: {
 }
 
 export function exportIdRegistryDocx(projectName: string, report: IdCompletenessReport, participants: ProjectParticipantsTemplate | null): Blob {
+  const docTpl = resolveCustomerDocTemplate(participants);
+  const reqFields = customerRequisiteFields(docTpl);
   const blocks: DocxBlock[] = [
+    ...(docTpl.headerNote
+      ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
+      : []),
     { kind: 'paragraph', text: 'ОПИСЬ ИСПОЛНИТЕЛЬНОЙ ДОКУМЕНТАЦИИ · ГОСТ Р 21.101-2026', align: 'right', small: true },
     { kind: 'title', text: 'Реестр исполнительной документации для сдачи объекта', subtitle: `Объект: ${participants?.objectFullName || projectName}` },
     { kind: 'field', label: 'Застройщик / техн. заказчик', value: participants?.developerOrg || '—' },
     { kind: 'field', label: 'Генподрядчик', value: participants?.contractorOrg || '—' },
+    ...reqFields.map(req => ({ kind: 'field' as const, label: req.label, value: req.value })),
     { kind: 'field', label: 'Готовность комплекта к сдаче этапа', value: `${report.completenessPercent}% (подписанных актов: ${report.signedActsCount}, паспортов: ${report.batchCertsCount})` },
     { kind: 'heading', text: '1. Перечень документов тома ИД', level: 1 },
     {

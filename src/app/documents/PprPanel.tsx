@@ -24,6 +24,7 @@ import {
   type QualityControlKind,
 } from '../../core/pto/ppr';
 import { buildTtkCardDocx, buildTtkCardPrintHtml } from '../../core/pto/ttkKokkExport';
+import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { printHtmlDocument } from '../../infrastructure/export/print';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
@@ -64,6 +65,7 @@ export function PprPanel({
   const [workTemplateId, setWorkTemplateId] = useState('');
 
   const allTemplates = useMemo(() => [...BUILTIN_TTK_TEMPLATES, ...customTemplates], [customTemplates]);
+  const docTemplate = useMemo(() => resolveCustomerDocTemplate(participants), [participants]);
 
   const refresh = async () => {
     if (!projectId) { setDocs([]); setTasks([]); return; }
@@ -264,6 +266,7 @@ export function PprPanel({
     hasBatches: batches.length > 0,
     hasGeodetic: geodeticPoints.length > 0,
     hasPourLogs: pourLogs.length > 0,
+    docTemplate,
   } : null);
 
   const exportDocx = async () => {

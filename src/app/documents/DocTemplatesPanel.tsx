@@ -2,20 +2,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { FileText, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { emptyParticipantsTemplate, type ProjectParticipantsTemplate } from '../../core/pto/acts';
 import {
+  CUSTOMER_DOC_PACKAGES,
   DEFAULT_CUSTOMER_DOC_FIELDS,
   customerRequisiteFields,
+  findCustomerDocPackage,
   isCustomerDocTemplateConfigured,
   normalizeCustomerDocTemplate,
   resolveCustomerDocTemplate,
   splitWordingParagraphs,
   validateCustomerDocTemplate,
   type CustomerDocFields,
+  type CustomerDocPackage,
   type CustomerDocTemplate,
 } from '../../core/pto/docTemplates';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 
 const FIELD_GROUPS: Array<{
-  id: 'act' | 'test' | 'shift';
+  id: 'act' | 'test' | 'shift' | 'ppr';
   title: string;
   hint: string;
   items: Array<{ key: keyof CustomerDocFields; label: string }>;
@@ -48,6 +51,14 @@ const FIELD_GROUPS: Array<{
     items: [
       { key: 'shiftCustomerRequisites', label: 'Реквизиты заказчика и договор в шапке отчёта' },
       { key: 'shiftSignatures', label: 'Блок подписей прораба и стройконтроля' },
+    ],
+  },
+  {
+    id: 'ppr',
+    title: 'ППР (проект производства работ)',
+    hint: 'Блоки ППР в Word и печатной форме A4.',
+    items: [
+      { key: 'pprCustomerRequisites', label: 'Реквизиты заказчика и договор в титульном разделе ППР' },
     ],
   },
 ];
@@ -101,6 +112,8 @@ export function DocTemplatesPanel({
     setTemplate(prev => ({ ...prev, fields: { ...prev.fields, [key]: value } }));
   };
 
+  const selectedPackage = useMemo(() => findCustomerDocPackage(template.packageId), [template.packageId]);
+
   const preview = useMemo(() => {
     const reqFields = customerRequisiteFields(template);
     return {
@@ -108,15 +121,17 @@ export function DocTemplatesPanel({
       actWording: splitWordingParagraphs(template.actWording),
       testWording: splitWordingParagraphs(template.testWording),
       shiftWording: splitWordingParagraphs(template.shiftWording),
+      pprWording: splitWordingParagraphs(template.pprWording),
+      signingOrder: splitWordingParagraphs(template.signingOrder),
     };
   }, [template]);
 
   const configured = isCustomerDocTemplateConfigured(template);
   const dirty = !saved || JSON.stringify(normalizeCustomerDocTemplate(template)) !== JSON.stringify(saved);
 
-  const save = async () => {
+  const persistTemplate = async (value: CustomerDocTemplate, successMessage: string) => {
     if (!projectId) return;
-    const validation = validateCustomerDocTemplate(template);
+    const validation = validateCustomerDocTemplate(value);
     if (!validation.valid) {
       onNotify(validation.errors.join(' '));
       return;
@@ -126,7 +141,7 @@ export function DocTemplatesPanel({
       const existing = await ptoRepository.getParticipantsTemplate(projectId);
       const now = new Date().toISOString();
       const base: ProjectParticipantsTemplate = existing ?? emptyParticipantsTemplate(projectId, projectName);
-      const normalized = normalizeCustomerDocTemplate(template);
+      const normalized = normalizeCustomerDocTemplate(value);
       const updated: ProjectParticipantsTemplate = {
         ...base,
         projectId,
@@ -137,13 +152,27 @@ export function DocTemplatesPanel({
       await ptoRepository.saveParticipantsTemplate(updated);
       setTemplate(normalized);
       setSaved(normalized);
-      onNotify('Шаблон документов заказчика сохранён — применяется к актам, протоколам и отчёту за смену.');
+      onNotify(successMessage);
       await onChanged?.();
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Не удалось сохранить шаблон документов.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const save = async () => {
+    await persistTemplate(
+      template,
+      'Шаблон документов заказчика сохранён — применяется к актам, протоколам, отчёту за смену и ППР.',
+    );
+  };
+
+  const applyPackage = async (pkg: CustomerDocPackage) => {
+    await persistTemplate(
+      normalizeCustomerDocTemplate(pkg.template),
+      `Пакет «${pkg.name}» применён — требования действуют для новых актов и выгрузок проекта.`,
+    );
   };
 
   const reset = async () => {
@@ -215,7 +244,8 @@ export function DocTemplatesPanel({
             <h3>Акты, протоколы и отчёты — {projectName}</h3>
             <p className="muted-copy">
               Настройте реквизиты и формулировки один раз: они подставляются в акты освидетельствования, протоколы
-              испытаний и отчёт за смену этого проекта. Состав полей позволяет отключать ненужные заказчику блоки.
+              испытаний, отчёт за смену и ППР этого проекта. Готовый пакет заказчика заполняет все поля сразу, а состав
+              полей позволяет отключать ненужные блоки.
             </p>
           </div>
           <FileText size={19} />
@@ -224,7 +254,7 @@ export function DocTemplatesPanel({
           <div className="metric-card">
             <span>Статус шаблона</span>
             <b>{configured ? 'Настроен' : 'Типовые формы'}</b>
-            <small>{configured ? 'Применяется к документам проекта' : 'Документы формируются по типовым бланкам'}</small>
+            <small>{selectedPackage ? `Пакет: ${selectedPackage.name}` : configured ? 'Свои требования применяются к документам' : 'Документы формируются по типовым бланкам'}</small>
           </div>
           <div className="metric-card">
             <span>Реквизитов в шапке</span>
@@ -233,14 +263,55 @@ export function DocTemplatesPanel({
           </div>
           <div className="metric-card">
             <span>Доп. формулировок</span>
-            <b>{preview.actWording.length + preview.testWording.length + preview.shiftWording.length}</b>
-            <small>Акты, протоколы, отчёт</small>
+            <b>{preview.actWording.length + preview.testWording.length + preview.shiftWording.length + preview.pprWording.length}</b>
+            <small>Акты, протоколы, отчёт, ППР</small>
           </div>
           <div className="metric-card">
             <span>Блоков включено</span>
             <b>{Object.values(template.fields).filter(Boolean).length} из {Object.keys(DEFAULT_CUSTOMER_DOC_FIELDS).length}</b>
             <small>Состав полей документов</small>
           </div>
+        </div>
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ГОТОВЫЕ ПАКЕТЫ ТРЕБОВАНИЙ ЗАКАЗЧИКОВ И ВЕДОМСТВ</span>
+            <h3>Выберите пакет под заказчика</h3>
+            <p className="muted-copy">
+              Пакет заполняет реквизиты, формулировки, нормативную ссылку, префикс актов, порядок подписания и состав
+              полей. Кнопка «Применить пакет» сразу сохраняет его для проекта: требования начнут действовать для новых
+              актов и всех выгрузок. После применения поля можно донастроить вручную и сохранить.
+            </p>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+          {CUSTOMER_DOC_PACKAGES.map(pkg => {
+            const active = template.packageId === pkg.id;
+            return (
+              <div key={pkg.id} className="doc-template-group">
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <b>{pkg.name}</b>
+                    {active && <span className="status-pill verified" style={{ marginLeft: 8 }}>Применён</span>}
+                    <p className="muted-copy" style={{ margin: '4px 0 0' }}>{pkg.differences}</p>
+                    <small className="muted-copy" style={{ display: 'block', marginTop: 4 }}>
+                      Префикс акта: {pkg.template.actNumberPrefix} · Норматив: {pkg.template.defaultNormRef}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className={active ? 'secondary-button' : 'primary-button'}
+                    disabled={busy}
+                    onClick={() => void applyPackage(pkg)}
+                  >
+                    {active ? 'Применить заново' : 'Применить пакет'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -334,6 +405,37 @@ export function DocTemplatesPanel({
               placeholder="Например: Отчёт согласовывается представителем технического заказчика ежедневно до 18:00"
             />
           </label>
+          <label className="form-wide">Для ППР
+            <textarea
+              rows={3}
+              value={template.pprWording}
+              onChange={event => patch({ pprWording: event.target.value })}
+              placeholder="Например: ППР согласовывается с техническим заказчиком до начала работ"
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ПОРЯДОК ПОДПИСАНИЯ И СОГЛАСОВАНИЯ</span>
+            <h3>Кто и в каком порядке подписывает документы</h3>
+            <p className="muted-copy">
+              Каждая строка выводится отдельным абзацем в разделе «Порядок подписания и согласования» актов,
+              протоколов, отчёта за смену и ППР.
+            </p>
+          </div>
+        </div>
+        <div className="form-grid" style={{ marginTop: 8 }}>
+          <label className="form-wide">Порядок подписания документов
+            <textarea
+              rows={3}
+              value={template.signingOrder}
+              onChange={event => patch({ signingOrder: event.target.value })}
+              placeholder="Например: Акт подписывают производитель работ, стройконтроль, технический заказчик и авторский надзор"
+            />
+          </label>
         </div>
       </section>
 
@@ -391,6 +493,12 @@ export function DocTemplatesPanel({
           )}
           {preview.shiftWording.length > 0 && (
             <div><b>Доп. требования в отчёте за смену:</b> {preview.shiftWording.join(' / ')}</div>
+          )}
+          {preview.pprWording.length > 0 && (
+            <div><b>Доп. требования в ППР:</b> {preview.pprWording.join(' / ')}</div>
+          )}
+          {preview.signingOrder.length > 0 && (
+            <div><b>Порядок подписания и согласования:</b> {preview.signingOrder.join(' / ')}</div>
           )}
         </div>
         <div className="section-actions" style={{ marginTop: 12 }}>

@@ -530,6 +530,7 @@ export function buildShiftReportDocx(report: ShiftReportData, docTemplate?: Cust
   const docTpl = resolveDocTemplate(docTemplate);
   const reqFields = docTpl.fields.shiftCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const shiftWording = splitWordingParagraphs(docTpl.shiftWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const blocks: DocxBlock[] = [
     ...(docTpl.headerNote
       ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
@@ -573,6 +574,11 @@ export function buildShiftReportDocx(report: ShiftReportData, docTemplate?: Cust
     for (const line of shiftWording) blocks.push({ kind: 'paragraph', text: line });
   }
 
+  if (signingOrder.length > 0) {
+    blocks.push({ kind: 'heading', text: 'Порядок подписания и согласования', level: 1 });
+    for (const line of signingOrder) blocks.push({ kind: 'paragraph', text: line });
+  }
+
   if (docTpl.fields.shiftSignatures) {
     blocks.push({
       kind: 'signatures',
@@ -591,6 +597,7 @@ export function buildShiftReportPrintHtml(report: ShiftReportData, docTemplate?:
   const docTpl = resolveDocTemplate(docTemplate);
   const reqFields = docTpl.fields.shiftCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const shiftWording = splitWordingParagraphs(docTpl.shiftWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const headerNoteHtml = docTpl.headerNote
     ? `<p style="text-align:center;font-weight:700;font-size:12px;margin:0 0 6px">${escHtml(docTpl.headerNote)}</p>`
     : '';
@@ -599,6 +606,9 @@ export function buildShiftReportPrintHtml(report: ShiftReportData, docTemplate?:
     : '';
   const wordingHtml = shiftWording.length > 0
     ? `<h2>Дополнительные требования заказчика</h2>${shiftWording.map(line => `<p>${escHtml(line)}</p>`).join('')}`
+    : '';
+  const signingOrderHtml = signingOrder.length > 0
+    ? `<h2>Порядок подписания и согласования</h2>${signingOrder.map(line => `<p>${escHtml(line)}</p>`).join('')}`
     : '';
   const signaturesHtml = docTpl.fields.shiftSignatures
     ? `<div class="sigs">
@@ -629,6 +639,7 @@ ${headerNoteHtml}
 <table><thead><tr><th>Вид записей</th><th>За смену</th><th>Нарастающим итогом</th></tr></thead><tbody>${summaryRows}</tbody></table>
 ${sectionsHtml}
 ${wordingHtml}
+${signingOrderHtml}
 ${signaturesHtml}
 <div class="print-hint">Сформировано: ${escHtml(new Date(report.generatedAt).toLocaleString('ru-RU'))} · Инженерный офис PRO · Печать / Сохранить в PDF</div>
 </body></html>`;

@@ -345,6 +345,7 @@ export function buildTestReportDocx(args: {
   const docTpl = resolveDocTemplate(args.docTemplate);
   const reqFields = docTpl.fields.testCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const testWording = splitWordingParagraphs(docTpl.testWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const blocks: DocxBlock[] = [
     ...(docTpl.headerNote
       ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
@@ -380,6 +381,12 @@ export function buildTestReportDocx(args: {
         ...testWording.map(text => ({ kind: 'paragraph' as const, text })),
       ]
       : []),
+    ...(signingOrder.length > 0
+      ? [
+        { kind: 'heading' as const, text: 'Порядок подписания и согласования', level: 1 as const },
+        ...signingOrder.map(text => ({ kind: 'paragraph' as const, text })),
+      ]
+      : []),
     ...(docTpl.fields.testWarnings && evaluation.warnings.length > 0
       ? [
         { kind: 'heading' as const, text: 'Допущения и предупреждения', level: 1 as const },
@@ -413,6 +420,7 @@ export function buildTestReportPrintHtml(args: {
   const docTpl = resolveDocTemplate(args.docTemplate);
   const reqFields = docTpl.fields.testCustomerRequisites ? customerRequisiteFields(docTpl) : [];
   const testWording = splitWordingParagraphs(docTpl.testWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const headerNoteHtml = docTpl.headerNote
     ? `<div style="text-align:center;font-weight:700;font-size:10pt;margin-bottom:6px">${esc(docTpl.headerNote)}</div>`
     : '';
@@ -421,6 +429,9 @@ export function buildTestReportPrintHtml(args: {
     .join('');
   const wordingHtml = testWording.length > 0
     ? `<h2>Дополнительные требования заказчика</h2>${testWording.map(line => `<p>${esc(line)}</p>`).join('')}`
+    : '';
+  const signingOrderHtml = signingOrder.length > 0
+    ? `<h2>Порядок подписания и согласования</h2>${signingOrder.map(line => `<p>${esc(line)}</p>`).join('')}`
     : '';
   const metricsHtml = evaluation.metrics.length > 0
     ? evaluation.metrics.map(m => `<tr><td>${esc(m.label)}</td><td><b>${esc(m.value)}</b></td></tr>`).join('')
@@ -470,6 +481,7 @@ ${reqFieldsHtml}
 <p>${esc(record.conclusion.trim() || `${evaluation.verdictLabel}. ${evaluation.headline}`)}</p>
 ${record.note.trim() ? `<p>Примечание: ${esc(record.note.trim())}</p>` : ''}
 ${wordingHtml}
+${signingOrderHtml}
 ${warningsHtml}
 <div class="sign">
   <div>

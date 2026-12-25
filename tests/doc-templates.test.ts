@@ -6,8 +6,10 @@ import {
   type ProjectParticipantsTemplate,
 } from '../src/core/pto/acts';
 import {
+  CUSTOMER_DOC_PACKAGES,
   DEFAULT_CUSTOMER_DOC_FIELDS,
   customerRequisiteFields,
+  findCustomerDocPackage,
   isCustomerDocTemplateConfigured,
   normalizeCustomerDocTemplate,
   resolveCustomerDocTemplate,
@@ -16,6 +18,7 @@ import {
   type CustomerDocTemplate,
 } from '../src/core/pto/docTemplates';
 import { buildActDocx, buildActHtmlForPrint, buildActXlsx } from '../src/core/pto/actExport';
+import { buildPprDocx, buildPprPrintHtml, createPprDocument } from '../src/core/pto/ppr';
 import {
   buildTestReportDocx,
   buildTestReportPrintHtml,
@@ -152,6 +155,8 @@ function customTemplate(over: Partial<CustomerDocTemplate> = {}): CustomerDocTem
     actWording: 'Строка акта 1\nСтрока акта 2',
     testWording: 'Требование к протоколу',
     shiftWording: 'Требование к отчёту смены',
+    pprWording: 'Требование к ППР',
+    signingOrder: 'Акт подписывают: прораб, стройконтроль, технический заказчик и авторский надзор',
     defaultNormRef: 'СП 48.13330.2019',
     actNumberPrefix: '14/',
     ...over,
@@ -207,17 +212,21 @@ describe('Шаблоны документов под требования зак
     expect(xml).toContain('Строка акта 2');
     expect(xml).toContain('Контроль подписания акта сторонами');
     expect(xml).toContain('Подписи представителей сторон');
+    expect(xml).toContain('Порядок подписания и согласования');
+    expect(xml).toContain('Акт подписывают');
 
     const sheet = await xlsxSheetXml(buildActXlsx(act, { docTemplate: tpl }));
     expect(sheet).toContain('Дополнительные требования заказчика');
     expect(sheet).toContain('Строка акта 1');
     expect(sheet).toContain('ГКУ «Заказчик»');
+    expect(sheet).toContain('Порядок подписания и согласования');
 
     const html = buildActHtmlForPrint(act, [], tpl);
     expect(html).toContain('Документация по требованиям технического заказчика');
     expect(html).toContain('ГКУ «Заказчик»');
     expect(html).toContain('Строка акта 1');
     expect(html).toContain('Контроль подписания сторон');
+    expect(html).toContain('Порядок подписания и согласования');
   });
 
   it('исключает отключённые блоки акта и сохраняет типовой вид без настроек', async () => {
@@ -275,6 +284,7 @@ describe('Шаблоны документов под требования зак
     expect(reportXml).toContain('Дополнительные требования заказчика');
     expect(reportXml).toContain('Требование к протоколу');
     expect(reportXml).toContain('Допущения и предупреждения');
+    expect(reportXml).toContain('Порядок подписания и согласования');
 
     const noWarnTpl = normalizeCustomerDocTemplate({
       ...tpl,
@@ -294,6 +304,7 @@ describe('Шаблоны документов под требования зак
     expect(reportHtml).toContain('Документация по требованиям технического заказчика');
     expect(reportHtml).toContain('Требование к протоколу');
     expect(reportHtml).toContain('ГКУ «Заказчик»');
+    expect(reportHtml).toContain('Порядок подписания и согласования');
     const reportHtmlNoReq = buildTestReportPrintHtml({ record, evaluation, docTemplate: noWarnTpl });
     expect(reportHtmlNoReq).not.toContain('ГКУ «Заказчик»');
     expect(reportHtmlNoReq).not.toContain('Допущения и предупреждения');
@@ -320,6 +331,7 @@ describe('Шаблоны документов под требования зак
     expect(shiftXml).toContain('ГКУ «Заказчик»');
     expect(shiftXml).toContain('Требование к отчёту смены');
     expect(shiftXml).toContain('подпись, дата');
+    expect(shiftXml).toContain('Порядок подписания и согласования');
 
     const noShiftSig = normalizeCustomerDocTemplate({
       ...tpl,
@@ -334,8 +346,163 @@ describe('Шаблоны документов под требования зак
     expect(shiftHtml).toContain('Документация по требованиям технического заказчика');
     expect(shiftHtml).toContain('Требование к отчёту смены');
     expect(shiftHtml).toContain('class="sigs"');
+    expect(shiftHtml).toContain('Порядок подписания и согласования');
     const shiftNoSigHtml = buildShiftReportPrintHtml(shift, noShiftSig);
     expect(shiftNoSigHtml).not.toContain('class="sigs"');
     expect(shiftNoSigHtml).not.toContain('ГКУ «Заказчик»');
+  });
+
+  it('содержит готовые пакеты требований заказчиков и ведомств с описанием отличий', () => {
+    expect(CUSTOMER_DOC_PACKAGES.map(pkg => pkg.id)).toEqual([
+      'rosavtodor',
+      'rosatom',
+      'gazprom',
+      'minoborony',
+      'regional-tech-supervision',
+    ]);
+    expect(new Set(CUSTOMER_DOC_PACKAGES.map(pkg => pkg.name)).size).toBe(CUSTOMER_DOC_PACKAGES.length);
+    expect(new Set(CUSTOMER_DOC_PACKAGES.map(pkg => pkg.differences)).size).toBe(CUSTOMER_DOC_PACKAGES.length);
+    expect(new Set(CUSTOMER_DOC_PACKAGES.map(pkg => pkg.template.actNumberPrefix)).size).toBe(CUSTOMER_DOC_PACKAGES.length);
+
+    for (const pkg of CUSTOMER_DOC_PACKAGES) {
+      const tpl = normalizeCustomerDocTemplate(pkg.template);
+      expect(tpl.packageId).toBe(pkg.id);
+      expect(pkg.name.length).toBeGreaterThan(5);
+      expect(pkg.differences.length).toBeGreaterThan(30);
+      expect(validateCustomerDocTemplate(tpl).valid).toBe(true);
+      expect(isCustomerDocTemplateConfigured(tpl)).toBe(true);
+      expect(tpl.customerName).not.toBe('');
+      expect(tpl.customerDetails).not.toBe('');
+      expect(tpl.contractRef).not.toBe('');
+      expect(tpl.headerNote).not.toBe('');
+      expect(tpl.actWording).not.toBe('');
+      expect(tpl.testWording).not.toBe('');
+      expect(tpl.shiftWording).not.toBe('');
+      expect(tpl.pprWording).not.toBe('');
+      expect(tpl.signingOrder).not.toBe('');
+      expect(tpl.defaultNormRef).not.toBe('');
+      expect(tpl.actNumberPrefix).not.toBe('');
+      expect(tpl.fields.pprCustomerRequisites).toBe(true);
+      expect(resolveCustomerDocTemplate({ docTemplate: pkg.template }).packageId).toBe(pkg.id);
+    }
+
+    expect(findCustomerDocPackage('rosavtodor')?.name).toContain('Росавтодор');
+    expect(findCustomerDocPackage('rosatom')?.template.actWording).toContain('код объекта');
+    expect(findCustomerDocPackage('gazprom')?.differences).toContain('Газпром');
+    expect(findCustomerDocPackage('minoborony')?.template.signingOrder).toContain('Минобороны');
+    expect(findCustomerDocPackage('regional-tech-supervision')?.template.pprWording).toContain('технадзора');
+    expect(findCustomerDocPackage('unknown')).toBeNull();
+    expect(findCustomerDocPackage('')).toBeNull();
+
+    expect(findCustomerDocPackage('rosavtodor')?.template.fields.testWarnings).toBe(false);
+    expect(findCustomerDocPackage('minoborony')?.template.fields.testWarnings).toBe(false);
+    expect(findCustomerDocPackage('rosatom')?.template.fields.testWarnings).toBe(true);
+  });
+
+  it('применяет пакет требований к актам, протоколам, отчёту и ППР проекта', async () => {
+    const pkg = findCustomerDocPackage('rosatom')!;
+    const tpl = normalizeCustomerDocTemplate(pkg.template);
+    const act = makeAct();
+
+    const actXml = await docxXml(buildActDocx(act, [], tpl));
+    expect(actXml).toContain(pkg.template.headerNote);
+    expect(actXml).toContain('Госкорпорация «Росатом»');
+    expect(actXml).toContain('Порядок подписания и согласования');
+    expect(actXml).toContain(pkg.template.signingOrder.split('\n')[0]);
+
+    const report = makeTestReport();
+    const evaluation = evaluateTestReport({ record: report, allReports: [report] });
+    const reportXml = await docxXml(buildTestReportDocx({
+      record: report,
+      evaluation,
+      participants: participants(),
+      docTemplate: tpl,
+    }));
+    expect(reportXml).toContain(pkg.template.headerNote);
+    expect(reportXml).toContain('Протокол испытаний содержит ссылку на договор');
+    expect(reportXml).toContain('Порядок подписания и согласования');
+
+    const shift = buildShiftReport({
+      projectId: 'p1',
+      projectName: 'ЖК Север',
+      objectName: 'Корпус 1',
+      date: '2026-03-15',
+      workItems: [],
+      acceptances: [],
+      pourLogs: [],
+      inspections: [],
+      testReports: [],
+      geodeticPoints: [],
+      notices: [],
+      weldingLogs: [],
+      installLogs: [],
+      foremanName: 'Прораб Петров',
+      supervisorName: 'Инженер Сидоров',
+    });
+    const shiftXml = await docxXml(buildShiftReportDocx(shift, tpl));
+    expect(shiftXml).toContain(pkg.template.headerNote);
+    expect(shiftXml).toContain('Порядок подписания и согласования');
+
+    const doc = createPprDocument({ projectId: 'p1', kind: 'general', title: 'ППР на монолитное перекрытие' });
+    const pprArgs = {
+      doc,
+      projectName: 'ЖК Север',
+      participants: participants(),
+      tasks: [],
+      workItems: [],
+      templates: [],
+      docTemplate: tpl,
+    };
+    const pprXml = await docxXml(buildPprDocx(pprArgs));
+    expect(pprXml).toContain(pkg.template.headerNote);
+    expect(pprXml).toContain('Госкорпорация «Росатом»');
+    expect(pprXml).toContain('ППР разрабатывается под конкретный этап');
+    expect(pprXml).toContain('Порядок подписания и согласования');
+    expect(pprXml).toContain('→ строительный контроль подрядчика');
+  });
+
+  it('применяет шаблон заказчика к ППР и уважает состав полей ППР', async () => {
+    const doc = createPprDocument({ projectId: 'p1', kind: 'general', title: 'ППР на объект' });
+    const tpl = customTemplate();
+    const baseArgs = {
+      doc,
+      projectName: 'ЖК Север',
+      participants: participants(),
+      tasks: [],
+      workItems: [],
+      templates: [],
+    };
+
+    const xml = await docxXml(buildPprDocx({ ...baseArgs, docTemplate: tpl }));
+    expect(xml).toContain('Документация по требованиям технического заказчика');
+    expect(xml).toContain('ГКУ «Заказчик»');
+    expect(xml).toContain('Дополнительные требования заказчика к ППР');
+    expect(xml).toContain('Требование к ППР');
+    expect(xml).toContain('Порядок подписания и согласования');
+    expect(xml).toContain('Акт подписывают');
+
+    const noReqTpl = normalizeCustomerDocTemplate({
+      ...tpl,
+      fields: { ...tpl.fields, pprCustomerRequisites: false },
+    });
+    const xmlNoReq = await docxXml(buildPprDocx({ ...baseArgs, docTemplate: noReqTpl }));
+    expect(xmlNoReq).not.toContain('Заказчик (требования заказчика)');
+    expect(xmlNoReq).toContain('Требование к ППР');
+
+    const fromParticipantsXml = await docxXml(buildPprDocx({
+      ...baseArgs,
+      participants: { ...participants(), docTemplate: tpl },
+    }));
+    expect(fromParticipantsXml).toContain('Требование к ППР');
+
+    const html = buildPprPrintHtml({ ...baseArgs, docTemplate: tpl });
+    expect(html).toContain('Документация по требованиям технического заказчика');
+    expect(html).toContain('ГКУ «Заказчик»');
+    expect(html).toContain('Дополнительные требования заказчика к ППР');
+    expect(html).toContain('Требование к ППР');
+    expect(html).toContain('Порядок подписания и согласования');
+    const htmlNoReq = buildPprPrintHtml({ ...baseArgs, docTemplate: noReqTpl });
+    expect(htmlNoReq).not.toContain('ГКУ «Заказчик»');
+    expect(htmlNoReq).toContain('Требование к ППР');
   });
 });

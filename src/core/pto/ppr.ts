@@ -1,5 +1,11 @@
 import { buildDocx, type DocxBlock } from '../../infrastructure/export/ooxml';
 import type { ProjectParticipantsTemplate } from './acts';
+import {
+  customerRequisiteFields,
+  resolveDocTemplate,
+  splitWordingParagraphs,
+  type CustomerDocTemplateInput,
+} from './docTemplates';
 import type { WorkScheduleTask, WorkVolumeItem } from './model';
 import type { TtkTemplate } from './ttkKokk';
 import type { ShiftReportRecord } from './shiftReport';
@@ -510,6 +516,8 @@ export interface PprExportData {
   hasBatches?: boolean;
   hasGeodetic?: boolean;
   hasPourLogs?: boolean;
+  /** Шаблон документов под требования заказчика (если не задан — берётся из реквизитов участников). */
+  docTemplate?: CustomerDocTemplateInput | null;
 }
 
 function derive(args: PprExportData) {
@@ -544,7 +552,14 @@ export function buildPprDocx(args: PprExportData): Blob {
   const doc = args.doc;
   const draft = derive(args);
   const enabled = enabledPprSections(doc);
+  const docTpl = resolveDocTemplate(args.docTemplate ?? args.participants?.docTemplate ?? null);
+  const reqFields = docTpl.fields.pprCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const pprWording = splitWordingParagraphs(docTpl.pprWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
   const blocks: DocxBlock[] = [
+    ...(docTpl.headerNote
+      ? [{ kind: 'paragraph' as const, text: docTpl.headerNote, align: 'center' as const, bold: true, small: true }]
+      : []),
     { kind: 'paragraph', text: 'ПРОЕКТ ПРОИЗВОДСТВА РАБОТ · СП 48.13330.2019', align: 'right', small: true },
     { kind: 'title', text: doc.title || 'ППР', subtitle: `Объект: ${objName(args)}` },
   ];
@@ -562,6 +577,7 @@ export function buildPprDocx(args: PprExportData): Blob {
       blocks.push({ kind: 'field', label: 'Проектная организация', value: args.participants?.designerOrg || '—' });
       blocks.push({ kind: 'field', label: 'Составил (ПТО)', value: args.participants?.repContractor || '—' });
       blocks.push({ kind: 'field', label: 'Проверил (качество)', value: args.participants?.repContractorQuality || '—' });
+      for (const req of reqFields) blocks.push({ kind: 'field', label: req.label, value: req.value });
     } else if (section.id === 'composition') {
       blocks.push({ kind: 'paragraph', text: `Состав ППР: ${enabled.map(s => `${s.number}. ${s.title}`).join('; ')}.` });
     } else if (section.id === 'characteristics') {
@@ -728,6 +744,15 @@ export function buildPprDocx(args: PprExportData): Blob {
     if (body) blocks.push({ kind: 'paragraph', text: body });
   }
 
+  if (pprWording.length > 0) {
+    blocks.push({ kind: 'heading', text: 'Дополнительные требования заказчика к ППР', level: 1 });
+    for (const line of pprWording) blocks.push({ kind: 'paragraph', text: line });
+  }
+  if (signingOrder.length > 0) {
+    blocks.push({ kind: 'heading', text: 'Порядок подписания и согласования', level: 1 });
+    for (const line of signingOrder) blocks.push({ kind: 'paragraph', text: line });
+  }
+
   const warnings = [...draft.workforce.warnings, ...draft.machines.warnings, ...draft.materials.warnings, ...draft.quality.warnings];
   if (warnings.length > 0) {
     blocks.push({ kind: 'heading', text: 'Примечания и допущения', level: 1 });
@@ -758,10 +783,20 @@ export function buildPprPrintHtml(args: PprExportData): string {
   const doc = args.doc;
   const draft = derive(args);
   const enabled = enabledPprSections(doc);
+  const docTpl = resolveDocTemplate(args.docTemplate ?? args.participants?.docTemplate ?? null);
+  const reqFields = docTpl.fields.pprCustomerRequisites ? customerRequisiteFields(docTpl) : [];
+  const pprWording = splitWordingParagraphs(docTpl.pprWording);
+  const signingOrder = splitWordingParagraphs(docTpl.signingOrder);
+  const headerNoteHtml = docTpl.headerNote
+    ? `<p style="text-align:center;font-weight:700;font-size:12px;margin:0 0 6px">${escHtml(docTpl.headerNote)}</p>`
+    : '';
+  const reqFieldsHtml = reqFields.length > 0
+    ? `<br>${reqFields.map(req => `<b>${escHtml(req.label)}:</b> ${escHtml(req.value)}`).join('<br>')}`
+    : '';
   const parts: string[] = [];
 
   parts.push(`<h1>${escHtml(doc.title || 'ППР')}</h1>`);
-  parts.push(`<div class="meta"><b>ПРОЕКТ ПРОИЗВОДСТВА РАБОТ · СП 48.13330.2019</b><br>Объект: ${escHtml(objName(args))} · Вид документа: ${escHtml(PPR_KIND_LABELS[doc.kind])}${doc.workKindName ? ` · Вид работ: ${escHtml(doc.workKindName)}` : ''}<br>Застройщик: ${escHtml(args.participants?.developerOrg || '—')} · Генподрядчик: ${escHtml(args.participants?.contractorOrg || '—')}</div>`);
+  parts.push(`<div class="meta"><b>ПРОЕКТ ПРОИЗВОДСТВА РАБОТ · СП 48.13330.2019</b><br>Объект: ${escHtml(objName(args))} · Вид документа: ${escHtml(PPR_KIND_LABELS[doc.kind])}${doc.workKindName ? ` · Вид работ: ${escHtml(doc.workKindName)}` : ''}<br>Застройщик: ${escHtml(args.participants?.developerOrg || '—')} · Генподрядчик: ${escHtml(args.participants?.contractorOrg || '—')}${reqFieldsHtml}</div>`);
 
   for (const section of enabled) {
     const body = (doc.sections[section.id]?.body ?? '').trim();
@@ -846,7 +881,14 @@ export function buildPprPrintHtml(args: PprExportData): string {
     if (body) parts.push(`<p>${escHtml(body).replace(/\r?\n/g, '<br>')}</p>`);
   }
 
+  if (pprWording.length > 0) {
+    parts.push(`<h2>Дополнительные требования заказчика к ППР</h2>${pprWording.map(line => `<p>${escHtml(line)}</p>`).join('')}`);
+  }
+  if (signingOrder.length > 0) {
+    parts.push(`<h2>Порядок подписания и согласования</h2>${signingOrder.map(line => `<p>${escHtml(line)}</p>`).join('')}`);
+  }
+
   return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>ППР · ${escHtml(objName(args))}</title>
 <style>body{font-family:Arial,sans-serif;font-size:11.5px;color:#111;margin:18px}h1{font-size:16px;margin:0 0 4px}h2{font-size:13px;margin:14px 0 6px;border-bottom:1px solid #999;padding-bottom:2px}h3{font-size:12px;margin:10px 0 4px}table{width:100%;border-collapse:collapse;margin:6px 0}th,td{border:1px solid #333;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f1f5f9}.meta{margin-bottom:10px;line-height:1.45}@media print{@page{size:A4;margin:12mm}}</style>
-</head><body>${parts.join('\n')}</body></html>`;
+</head><body>${headerNoteHtml}${parts.join('\n')}</body></html>`;
 }
