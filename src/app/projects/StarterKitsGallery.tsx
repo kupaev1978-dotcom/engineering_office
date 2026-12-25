@@ -71,8 +71,9 @@ export function StarterKitsGallery({
           <button className="icon-button" type="button" aria-label="Закрыть" onClick={onClose}><X size={18} /></button>
         </div>
         <p className="starter-kits-lead">
-          Готовый демо-проект по типу объекта: структура, ВОР, календарный график, карты КОКК, ТТК, ППР и набор исполнительных актов.
-          Проект создаётся в локальной базе и сразу готов к работе — останется уточнить реквизиты и объёмы.
+          Готовый демо-проект по типу объекта: структура, ВОР, календарный график, карты КОКК с результатами, ТТК,
+          ППР с заполненными разделами, исполнительные акты с формулировками, протоколы испытаний, ЖВК,
+          извещения и замечания с описанием. Проект создаётся в локальной базе и сразу готов к работе — останется уточнить реквизиты и объёмы.
         </p>
         <div className="starter-kits-toolbar">
           <label className="starter-kits-search">
@@ -117,6 +118,7 @@ export function StarterKitsGallery({
                 <div className="starter-kit-head">
                   <span className="starter-kit-code">{kit.code}</span>
                   <span className="starter-kit-type">{STARTER_KIT_CATEGORY_LABELS[kit.category]} · {kit.objectType}</span>
+                  {kit.showcase && <span className="status-pill verified" style={{ marginLeft: 'auto' }}>Готов к показу</span>}
                 </div>
                 <h3>{kit.name}</h3>
                 <p>{kit.description}</p>
@@ -126,9 +128,10 @@ export function StarterKitsGallery({
                 <ul className="starter-kit-facts">
                   <li><ClipboardList size={14} /> ВОР: <b>{stats.works}</b> позиций · смета {costLabel(stats.estimatedCost)}</li>
                   <li><Calendar size={14} /> График: <b>{stats.scheduleTasks}</b> задач на {dateLabel(stats.durationDays)}</li>
-                  <li><ShieldCheck size={14} /> КОКК: <b>{stats.kokk}</b> карт · ТТК: <b>{stats.ttk}</b></li>
-                  <li><FileText size={14} /> ППР: <b>{stats.pprDocuments}</b> · акты: <b>{stats.acts}</b> · ЖВК: <b>{stats.batches}</b></li>
-                  <li><Building2 size={14} /> Элементы: <b>{stats.elements}</b> · уровни: <b>{stats.levels}</b> · замечания: <b>{stats.remarks}</b></li>
+                  <li><ShieldCheck size={14} /> КОКК: <b>{stats.kokk}</b> карт · <b>{stats.kokkPoints}</b> проверок с результатами · ТТК: <b>{stats.ttk}</b></li>
+                  <li><FileText size={14} /> ППР: <b>{stats.pprDocuments}</b> (разделы заполнены) · акты: <b>{stats.acts}</b> с формулировками</li>
+                  <li><FileText size={14} /> Протоколы испытаний: <b>{stats.testReports}</b> · ЖВК: <b>{stats.batches}</b> · извещения: <b>{stats.notices}</b></li>
+                  <li><Building2 size={14} /> Элементы: <b>{stats.elements}</b> · уровни: <b>{stats.levels}</b> · замечания с описанием: <b>{stats.remarks}</b></li>
                 </ul>
                 <div className="starter-kit-actions">
                   <span className="starter-kit-object">{kit.objectName}</span>

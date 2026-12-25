@@ -1,5 +1,5 @@
 import type { StarterKit } from './starterKitTypes';
-import { skAct, skBatch, skElement, skKokk, skLevel, skRemark, skWork } from './starterKitTypes';
+import { skAct, skBatch, skElement, skKokk, skLevel, skRemark, skTestReport, skWork } from './starterKitTypes';
 
 /** Жилые объекты: ИЖС, многоквартирные дома, блокированная застройка. */
 export const STARTER_KITS_RESIDENTIAL: readonly StarterKit[] = [
@@ -8,6 +8,7 @@ export const STARTER_KITS_RESIDENTIAL: readonly StarterKit[] = [
     code: 'ИЖС-01',
     name: 'ИЖС: жилой дом из газобетона со скатной кровлей',
     category: 'residential',
+    showcase: true,
     objectType: 'ИЖС',
     objectName: 'Жилой дом 12×10 м на 2 семьи',
     description: 'Частный жилой дом: ленточный фундамент, стены из газобетонных блоков, сборные перекрытия, скатная кровля из металлочерепицы, инженерные сети и благоустройство.',
@@ -48,9 +49,49 @@ export const STARTER_KITS_RESIDENTIAL: readonly StarterKit[] = [
       skBatch('Блоки газобетонные D500 600×300×200', 'ООО «Газоблок-Юг»', 'ГБ-58', 145, 'м³', { targetClass: 'D500', element: 'С-1' }),
       skBatch('Бетонная смесь B25 П4', 'ООО «БетонСтрой»', 'П-118', 36, 'м³', { targetClass: 'B25', strength7MPa: 18.2, strength28MPa: 29.0, element: 'Ф-1' }),
     ],
+    testReports: [
+      skTestReport('concrete', {
+        element: 'Ф-1',
+        locationAxis: 'Фундамент Ф-1, лента',
+        concreteClass: 'B25',
+        batchNumber: 'П-118',
+        sampleCount: 3,
+        strength7dMPa: 18.2,
+        strength28dMPa: 29.0,
+        dateOffsetDays: 5,
+        conclusion: 'Прочность бетона B25 в проектном возрасте 29,0 МПа соответствует требованиям ГОСТ 18105-2018.',
+        note: 'Контроль прочности ленточного фундамента (серия образцов 3 шт.)',
+      }),
+      skTestReport('soil', {
+        element: 'Ф-1',
+        locationAxis: 'Котлован, песчаная подушка',
+        compactionFactor: 0.96,
+        requiredCompactionFactor: 0.95,
+        dateOffsetDays: 3,
+        note: 'Контроль уплотнения песчаной подушки под ленточный фундамент',
+      }),
+      skTestReport('pressure', {
+        locationAxis: 'Ввод водоснабжения и канализации',
+        pressureKind: 'hydraulic',
+        testPressureMPa: 1.0,
+        holdMinutes: 10,
+        pressureDropMPa: 0.02,
+        allowedDropMPa: 0.05,
+        dateOffsetDays: 12,
+        note: 'Гидравлическое испытание системы водоснабжения и канализации дома',
+      }),
+    ],
     remarks: [
-      skRemark('masonry-joint', 'Стена 1 этажа, ось Б', 'С-1'),
-      skRemark('waterproofing-base', 'Фундамент, цоколь', 'Ф-1'),
+      skRemark('masonry-joint', 'Стена 1 этажа, ось Б', 'С-1', {
+        description: 'При кладке стены 1 этажа по оси Б выявлены незаполненные вертикальные швы и неравномерная толщина горизонтального шва более 12 мм. Выполнить расшивку и заполнение швов, обеспечить перевязку кладки (СП 15.13330.2020).',
+        dueDays: 2,
+        responsible: 'Мастер СМР',
+      }),
+      skRemark('waterproofing-base', 'Фундамент, цоколь', 'Ф-1', {
+        description: 'Основание под обмазочную гидроизоляцию цоколя не очищено от наплывов и пыли, не выполнено огрунтование праймером. Подготовить основание и предъявить под гидроизоляцию (СП 71.13330.2017).',
+        dueDays: 2,
+        responsible: 'Мастер СМР',
+      }),
     ],
   },
   {

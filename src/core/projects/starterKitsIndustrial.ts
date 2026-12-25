@@ -1,5 +1,5 @@
 import type { StarterKit } from './starterKitTypes';
-import { skAct, skBatch, skElement, skKokk, skLevel, skRemark, skWork } from './starterKitTypes';
+import { skAct, skBatch, skElement, skKokk, skLevel, skRemark, skTestReport, skWork } from './starterKitTypes';
 
 /** Промышленные объекты: производственные корпуса, склады, ангары. */
 export const STARTER_KITS_INDUSTRIAL: readonly StarterKit[] = [
@@ -8,6 +8,7 @@ export const STARTER_KITS_INDUSTRIAL: readonly StarterKit[] = [
     code: 'ПРМ-01',
     name: 'Производственный корпус: стальной каркас и сэндвич-панели',
     category: 'industrial',
+    showcase: true,
     objectType: 'Промышленное здание',
     objectName: 'Производственный корпус 18×36 м',
     description: 'Одноэтажный производственный корпус с мостовым краном Q = 10 т: монолитные фундаменты, стальной каркас, сэндвич-панели, полы с топпингом и наружные сети.',
@@ -48,9 +49,56 @@ export const STARTER_KITS_INDUSTRIAL: readonly StarterKit[] = [
       skBatch('Бетонная смесь B25 W6 F150', 'ООО «БетонСтрой»', 'П-114', 95, 'м³', { targetClass: 'B25', strength7MPa: 18.5, strength28MPa: 29.4, element: 'Ф-1' }),
       skBatch('Арматура А500С Ø16 ГОСТ 34028-2016', 'ООО «МеталлТрейд»', '12', 8.5, 'т', { targetClass: 'А500С', element: 'Ф-1' }),
     ],
+    testReports: [
+      skTestReport('concrete', {
+        element: 'Ф-1',
+        locationAxis: 'Фундаменты под колонны, оси 1–4',
+        concreteClass: 'B25',
+        batchNumber: 'П-114',
+        sampleCount: 3,
+        strength7dMPa: 18.5,
+        strength28dMPa: 29.4,
+        dateOffsetDays: 7,
+        conclusion: 'Прочность бетона B25 в проектном возрасте 29,4 МПа соответствует требованиям ГОСТ 18105-2018.',
+        note: 'Контроль прочности монолитных ростверков и фундаментов под колонны',
+      }),
+      skTestReport('soil', {
+        element: 'Ф-1',
+        locationAxis: 'Котлован, основание под фундаменты',
+        compactionFactor: 0.97,
+        requiredCompactionFactor: 0.95,
+        dateOffsetDays: 4,
+        note: 'Контроль уплотнения основания и обратной засыпки пазух',
+      }),
+      skTestReport('pressure', {
+        locationAxis: 'Внутренние сети, ввод водоснабжения',
+        pressureKind: 'hydraulic',
+        testPressureMPa: 1.0,
+        holdMinutes: 10,
+        pressureDropMPa: 0.02,
+        allowedDropMPa: 0.05,
+        dateOffsetDays: 14,
+        note: 'Гидравлическое испытание внутренних сетей водоснабжения и пожаротушения',
+      }),
+      skTestReport('insulation', {
+        locationAxis: 'Электрощитовая корпуса',
+        insulationResistanceMOhm: 1.2,
+        requiredResistanceMOhm: 0.5,
+        dateOffsetDays: 15,
+        note: 'Измерение сопротивления изоляции кабельных линий и электрооборудования корпуса',
+      }),
+    ],
     remarks: [
-      skRemark('concrete-cover', 'Оси 2–3, фундаменты', 'Ф-1'),
-      skRemark('steel-weld', 'Оси 1–2, ферма покрытия', 'Б-1'),
+      skRemark('concrete-cover', 'Оси 2–3, фундаменты', 'Ф-1', {
+        description: 'На фундаментах под колонны по осям 2–3 защитный слой арматуры менее проектных 40 мм. Установить фиксаторы, откорректировать каркасы и предъявить фундаменты к повторному освидетельствованию до бетонирования.',
+        dueDays: 2,
+        responsible: 'Прораб / мастер СМР',
+      }),
+      skRemark('steel-weld', 'Оси 1–2, ферма покрытия', 'Б-1', {
+        description: 'В монтажных стыках фермы покрытия по осям 1–2 выявлены подрезы и непровар катета шва менее проектных 8 мм. Выполнить зачистку и подварку стыков, провести повторный ВИК (СП 70.13330.2012, СП 16.13330.2017).',
+        dueDays: 2,
+        responsible: 'Мастер сварочных работ',
+      }),
     ],
   },
   {

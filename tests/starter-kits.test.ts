@@ -4,6 +4,7 @@ import { ACT_TEMPLATE_CATALOG, validateExecutiveAct } from '../src/core/pto/acts
 import { BUILTIN_TTK_TEMPLATES, validateKokkInspection } from '../src/core/pto/ttkKokk';
 import { validateWorkVolumeItem } from '../src/core/pto/operations';
 import { validatePprDocument } from '../src/core/pto/ppr';
+import { validateTestReport } from '../src/core/pto/testReports';
 import { validateMaterialBatch } from '../src/core/pto/workLogs';
 import { validateConstructionNotice } from '../src/core/pto/notices';
 import { TYPICAL_REMARKS } from '../src/core/pto/typicalRemarks';
@@ -15,6 +16,7 @@ import {
   describeStarterKitResult,
   getStarterKit,
   searchStarterKits,
+  starterKitDocumentSummary,
   starterKitStats,
 } from '../src/core/projects/starterKits';
 import { EMPTY_PROJECT_REGISTRY } from '../src/core/projects/model';
@@ -131,12 +133,15 @@ describe('сборка записей стартового набора', () => 
       for (const kokk of records.kokkInspections) {
         expect(validateKokkInspection(kokk), kit.id).toEqual({ valid: true, errors: [] });
         expect(kokk.entries.length, kit.id).toBeGreaterThan(0);
+        expect(kokk.overallStatus, kit.id).toBe('passed');
+        expect(kokk.entries.every(entry => entry.status === 'passed' && entry.actualValue.trim().length > 0 && entry.checkedAt.length > 0), kit.id).toBe(true);
       }
 
       expect(records.pprDocuments.length, kit.id).toBe(2);
       expect(records.ttkTemplateIds).toEqual(kit.ttkIds.slice());
       for (const ppr of records.pprDocuments) {
         expect(validatePprDocument(ppr), kit.id).toEqual({ valid: true, errors: [] });
+        expect(Object.values(ppr.sections).every(section => section.enabled && section.body.trim().length > 0), kit.id).toBe(true);
       }
       expect(records.pprDocuments[0].kind).toBe('general');
       expect(records.pprDocuments[0].ttkTemplateIds).toEqual(kit.ttkIds.slice());
@@ -149,6 +154,17 @@ describe('сборка записей стартового набора', () => 
         expect(validateExecutiveAct(act), kit.id).toEqual({ valid: true, errors: [] });
         expect(act.signatures, kit.id).toBeTruthy();
         expect(act.status, kit.id).toBe('draft');
+        expect(act.workDescription.trim().length, kit.id).toBeGreaterThan(10);
+        expect(act.projectDocsRef.trim().length, kit.id).toBeGreaterThan(10);
+        expect(act.materialsAndCerts.trim().length, kit.id).toBeGreaterThan(10);
+        expect(act.testingAndSurveys.trim().length, kit.id).toBeGreaterThan(10);
+        expect(act.nextWorkAllowed.trim().length, kit.id).toBeGreaterThan(10);
+      }
+
+      expect(records.testReports.length, kit.id).toBeGreaterThan(0);
+      for (const report of records.testReports) {
+        expect(validateTestReport(report), kit.id).toEqual({ valid: true, errors: [] });
+        expect(report.conclusion.trim().length, kit.id).toBeGreaterThan(10);
       }
 
       expect(records.batches, kit.id).toHaveLength(kit.batches?.length ?? 0);
@@ -164,6 +180,7 @@ describe('сборка записей стартового набора', () => 
       for (const inspection of records.inspections) {
         expect(['defect', 'input-control'], kit.id).toContain(inspection.kind);
         expect(inspection.status, kit.id).toBe('open');
+        expect(inspection.description.trim().length, kit.id).toBeGreaterThan(40);
       }
 
       const stats = starterKitStats(kit);
@@ -171,7 +188,40 @@ describe('сборка записей стартового набора', () => 
       expect(stats.scheduleTasks, kit.id).toBe(kit.works.length);
       expect(stats.durationDays, kit.id).toBeGreaterThan(0);
       expect(stats.pprDocuments, kit.id).toBe(2);
+      expect(stats.testReports, kit.id).toBe(records.testReports.length);
+      expect(stats.kokkPoints, kit.id).toBeGreaterThan(0);
       expect(describeStarterKitResult(kit), kit.id).toContain(`ВОР ${kit.works.length}`);
+      expect(starterKitDocumentSummary(kit), kit.id).toContain('протоколы испытаний');
+    }
+  });
+
+  it('четыре флагманских набора полностью готовы к показу', () => {
+    const flagshipIds = ['school-550', 'izhs-gas-house', 'prom-corpus-steel', 'reconstruct-industrial'];
+    for (const id of flagshipIds) {
+      const kit = getStarterKit(id);
+      expect(kit, id).toBeTruthy();
+      expect(kit?.showcase, id).toBe(true);
+      const stats = starterKitStats(kit!);
+      expect(stats.showcase, id).toBe(true);
+      expect(stats.testReports, id).toBeGreaterThanOrEqual(3);
+      expect(stats.kokkPoints, id).toBeGreaterThan(0);
+      const elements = kit!.elements.map((element, index) => ({ id: `el-${index}`, code: element.code, name: element.name }));
+      const participants = buildStarterKitParticipants('pr-showcase', kit!.objectName);
+      const records = buildStarterKitRecords(kit!, {
+        projectId: 'pr-showcase',
+        projectCode: kit!.code,
+        projectName: kit!.name,
+        objectName: kit!.objectName,
+        objectAddress: kit!.address,
+        today: '2026-06-20',
+        elements,
+        participants,
+      });
+      expect(records.acts.every(act => act.workDescription.length > 40), id).toBe(true);
+      expect(records.testReports.every(report => validateTestReport(report).valid), id).toBe(true);
+      expect(records.inspections.every(inspection => inspection.description.length > 60), id).toBe(true);
+      expect(Object.values(records.pprDocuments[0].sections).every(section => section.body.length > 40), id).toBe(true);
+      expect(records.kokkInspections.every(kokk => kokk.entries.every(entry => entry.status === 'passed' && entry.actualValue.length > 0)), id).toBe(true);
     }
   });
 });
@@ -196,6 +246,7 @@ describe('создание проекта из стартового набора
     expect(await ptoRepository.listKokkInspections(projectId)).toHaveLength(kit.kokk.length);
     expect(await ptoRepository.listPprDocs(projectId)).toHaveLength(2);
     expect(await ptoRepository.listActs(projectId)).toHaveLength(kit.acts.length);
+    expect(await ptoRepository.listTestReports(projectId)).toHaveLength(starterKitStats(kit).testReports);
     expect(await ptoRepository.listBatches(projectId)).toHaveLength(kit.batches?.length ?? 0);
     expect(await ptoRepository.listNotices(projectId)).toHaveLength(1);
     expect(await ptoRepository.listInspections(projectId)).toHaveLength(kit.remarks?.length ?? 0);

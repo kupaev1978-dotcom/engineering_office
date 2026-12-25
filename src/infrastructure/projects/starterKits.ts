@@ -32,7 +32,8 @@ function uniqueProjectIdentity(current: ProjectRegistry, baseCode: string, baseN
 
 /**
  * Создаёт проект из стартового набора: структуру объекта, ВОР, календарный график,
- * карты КОКК, ППР с ТТК, исполнительные акты, ЖВК, извещения и замечания.
+ * карты КОКК с результатами, ППР с заполненными разделами, исполнительные акты,
+ * протоколы испытаний, ЖВК, извещения и замечания.
  */
 export async function createStarterKitProject(
   current: ProjectRegistry,
@@ -111,6 +112,7 @@ export async function createStarterKitProject(
   for (const kokk of records.kokkInspections) await ptoRepository.saveKokkInspection(kokk);
   for (const ppr of records.pprDocuments) await ptoRepository.savePprDoc(ppr);
   for (const act of records.acts) await ptoRepository.saveAct(act);
+  for (const report of records.testReports) await ptoRepository.saveTestReport(report);
   for (const batch of records.batches) await ptoRepository.saveBatch(batch);
   for (const notice of records.notices) await ptoRepository.saveNotice(notice);
   for (const inspection of records.inspections) await ptoRepository.saveInspection(inspection);

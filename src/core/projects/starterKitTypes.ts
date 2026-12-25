@@ -2,6 +2,7 @@ import type { ElementType } from './model';
 import type { ActFormTemplateId } from '../pto/acts';
 import type { WorkUnitLabel } from '../pto/model';
 import type { NoticeKind } from '../pto/notices';
+import type { PressureTestKind, TestReportKind } from '../pto/testReports';
 
 /** Категория стартового набора (тип объекта). */
 export type StarterKitCategory = 'industrial' | 'residential' | 'public' | 'infrastructure' | 'mep' | 'reconstruction';
@@ -59,12 +60,48 @@ export interface StarterKitKokk {
   element?: string | null;
 }
 
-export interface StarterKitAct {
+export interface StarterKitActDetails {
+  /** Заполненная формулировка освидетельствуемых работ (если отличается от краткой `work`). */
+  workDescription?: string;
+  projectDocsRef?: string;
+  materialsAndCerts?: string;
+  testingAndSurveys?: string;
+  nextWorkAllowed?: string;
+  attachmentsNote?: string;
+}
+
+export interface StarterKitAct extends StarterKitActDetails {
   templateId: ActFormTemplateId;
   work: string;
   axis: string;
   element?: string | null;
   norm?: string;
+}
+
+export interface StarterKitTestReport {
+  kind: TestReportKind;
+  element?: string | null;
+  locationAxis?: string;
+  concreteClass?: string;
+  batchNumber?: string;
+  sampleCount?: number | null;
+  strength7dMPa?: number | null;
+  strength28dMPa?: number | null;
+  pressureKind?: PressureTestKind;
+  testPressureMPa?: number | null;
+  holdMinutes?: number | null;
+  pressureDropMPa?: number | null;
+  allowedDropMPa?: number | null;
+  insulationResistanceMOhm?: number | null;
+  requiredResistanceMOhm?: number | null;
+  compactionFactor?: number | null;
+  requiredCompactionFactor?: number | null;
+  labName?: string;
+  performer?: string;
+  conclusion?: string;
+  note?: string;
+  protocolNumber?: string;
+  dateOffsetDays?: number;
 }
 
 export interface StarterKitBatch {
@@ -79,7 +116,15 @@ export interface StarterKitBatch {
   element?: string | null;
 }
 
-export interface StarterKitRemark {
+export interface StarterKitRemarkDetails {
+  title?: string;
+  description?: string;
+  normativeRef?: string;
+  responsible?: string;
+  dueDays?: number;
+}
+
+export interface StarterKitRemark extends StarterKitRemarkDetails {
   remarkId: string;
   axis: string;
   element?: string | null;
@@ -91,6 +136,8 @@ export interface StarterKit {
   code: string;
   name: string;
   category: StarterKitCategory;
+  /** Флагманский набор, полностью готовый к показу: заполненные акты, протоколы, КОКК, ППР и замечания. */
+  showcase?: boolean;
   /** Тип объекта коротко: «Промышленное здание», «ИЖС», «Реконструкция»… */
   objectType: string;
   objectName: string;
@@ -105,6 +152,7 @@ export interface StarterKit {
   ttkIds: readonly string[];
   kokk: readonly StarterKitKokk[];
   acts: readonly StarterKitAct[];
+  testReports?: readonly StarterKitTestReport[];
   batches?: readonly StarterKitBatch[];
   notices?: readonly NoticeKind[];
   remarks?: readonly StarterKitRemark[];
@@ -138,7 +186,13 @@ export const skAct = (
   axis: string,
   element: string | null = null,
   norm = '',
-): StarterKitAct => ({ templateId, work, axis, element, norm });
+  details: StarterKitActDetails = {},
+): StarterKitAct => ({ templateId, work, axis, element, norm, ...details });
+
+export const skTestReport = (
+  kind: TestReportKind,
+  options: Omit<StarterKitTestReport, 'kind'> = {},
+): StarterKitTestReport => ({ kind, ...options });
 
 export const skBatch = (
   materialName: string,
@@ -159,4 +213,9 @@ export const skBatch = (
   element: options.element ?? null,
 });
 
-export const skRemark = (remarkId: string, axis: string, element: string | null = null): StarterKitRemark => ({ remarkId, axis, element });
+export const skRemark = (
+  remarkId: string,
+  axis: string,
+  element: string | null = null,
+  details: StarterKitRemarkDetails = {},
+): StarterKitRemark => ({ remarkId, axis, element, ...details });
