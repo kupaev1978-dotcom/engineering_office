@@ -198,7 +198,7 @@ function ifcString(raw: string): string {
 
 function ifcNumber(raw: string): number | null {
   const trimmed = raw.trim();
-  if (/^[-+]?\d+(?:\.\d+)?(?:[Ee][-+]?\d+)?$/.test(trimmed)) {
+  if (/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?$/.test(trimmed)) {
     const value = Number(trimmed);
     return Number.isFinite(value) ? value : null;
   }
@@ -284,7 +284,7 @@ function resolveIfcPlacement(step: StepFile, placementRef: number | null, visite
   if (pointArgs) {
     const coordsRaw = pointArgs[0]?.trim() ?? '';
     if (coordsRaw.startsWith('(') && coordsRaw.endsWith(')')) {
-      const coords = splitStepArgs(coordsRaw.slice(1, -1)).map(ifcNumber).filter((value): value is number => value !== null);
+      const coords = splitStepArgs(coordsRaw.slice(1, -1)).map(value => ifcNumber(value) ?? 0);
       local = { x: coords[0] ?? 0, y: coords[1] ?? 0, z: coords[2] ?? 0 };
     }
   }
