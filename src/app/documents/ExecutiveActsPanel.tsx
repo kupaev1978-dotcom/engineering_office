@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, Edit3, FileCheck2, FilePlus2, FileSpreadsheet,
-  FileText, FolderArchive, Plus, Send, Share2, Trash2, Upload, Users,
+  Archive, Camera, CheckSquare, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileSpreadsheet,
+  FileText, FolderArchive, Plus, Send, Trash2, Upload, Users,
 } from 'lucide-react';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { FieldAttachment, FieldInspectionRecord, WeldingLogEntry, WorkVolumeItem } from '../../core/pto/model';
@@ -41,6 +41,7 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { bytesToBase64, compressSiteImage, sha256Hex } from '../../infrastructure/media/imageCompression';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { IdTransferPanel } from './IdTransferPanel';
+import { ExecutiveActCard } from './ExecutiveActCard';
 import { flashRecordElement, requestRecordFocus, useRecordFocus } from '../navigation/recordFocus';
 import { signActByAllParties } from '../../core/pto/signing';
 import { resolveCustomerDocTemplate } from '../../core/pto/docTemplates';
@@ -883,71 +884,25 @@ export function ExecutiveActsPanel({
         ) : (
           <div className="geometry-list">
             {visibleActs.map(act => {
-              const tMeta = getActTemplateMeta(act.templateId);
               const actPhotos = attachments.filter(a => act.attachmentIds.includes(a.id));
-              const checked = selectedActIds.includes(act.id);
-              const actSignature = signatureSummaryByAct.get(act.id) ?? getActSignatureSummary(act);
               return (
-                <article className="geometry-item" key={act.id} data-record-id={act.id}>
-                  <div className="geometry-item-head">
-                    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                      <input type="checkbox" checked={checked} onChange={() => toggleSelectAct(act.id)} style={{ width: 20, height: 20, marginTop: 2 }} aria-label={`Выбрать акт ${act.actNumber}`} />
-                      <div>
-                        <b>{tMeta.shortName} № {act.actNumber} · {act.workDescription}</b>
-                        <small>
-                          {act.actDate} · {act.locationAxis || 'Оси не указаны'} · Файлов: {actPhotos.length} ·{' '}
-                          <span className={`status-pill ${actSignature.allSigned ? 'verified' : 'warning'}`}>{actSignature.statusLabel}</span>
-                          {' '}· Оригиналы: {actSignature.originalsReceivedCount}/{actSignature.totalCount}
-                        </small>
-                        {act.signing?.status === 'returned' && !actSignature.allSigned && (
-                          <small style={{ display: 'block' }}>
-                            <span className="status-pill danger">Возвращён на доработку</span>
-                            {act.signing.returnComment ? ` ${act.signing.returnComment}` : ''}
-                          </small>
-                        )}
-                        {!actSignature.allSigned && (
-                          <small className="muted-copy" style={{ display: 'block' }}>{actSignature.missingLabel}</small>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="act-export-bar">
-                    <button className="secondary-button compact-button" onClick={() => void exportAct(act, 'docx', false)}>
-                      <FileText size={15} /> Word (.docx)
-                    </button>
-                    <button className="secondary-button compact-button" onClick={() => void exportAct(act, 'xlsx', false)}>
-                      <FileSpreadsheet size={15} /> Excel (.xlsx)
-                    </button>
-                    <button className="secondary-button compact-button" onClick={() => void exportActXml(act)} title="Экспорт XML по структуре Приказа Минстроя № 344/пр">
-                      <FileText size={15} /> XML (№ 344/пр)
-                    </button>
-                    <button className="primary-button compact-button" onClick={() => void exportAct(act, 'docx', true)}>
-                      <Send size={15} /> На ноутбук (Word)
-                    </button>
-                    <button className="primary-button compact-button" onClick={() => void exportAct(act, 'xlsx', true)}>
-                      <Share2 size={15} /> На ноутбук (Excel)
-                    </button>
-                    <button className="secondary-button compact-button" onClick={() => printAct(act)}>
-                      <FileText size={15} /> Печать А4
-                    </button>
-                    <button
-                      className="secondary-button compact-button"
-                      title="Открыть маршрут подписания и согласования"
-                      onClick={() => {
-                        requestRecordFocus({ kind: 'act', id: act.id, projectId: project.id });
-                        nav.go('documents', 'signing');
-                      }}
-                    >
-                      <Edit3 size={15} /> Подписание
-                    </button>
-                    <button className="secondary-button compact-button" onClick={() => editAct(act)}>
-                      Изменить
-                    </button>
-                    <button className="mini-icon-button danger" title="Удалить" onClick={() => { if (window.confirm(`Удалить акт № ${act.actNumber}?`)) void ptoRepository.deleteAct(act.id).then(loadActs).then(onChanged); }}>
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </article>
+                <ExecutiveActCard
+                  key={act.id}
+                  act={act}
+                  photosCount={actPhotos.length}
+                  checked={selectedActIds.includes(act.id)}
+                  signature={signatureSummaryByAct.get(act.id) ?? getActSignatureSummary(act)}
+                  onToggle={() => toggleSelectAct(act.id)}
+                  onExport={(format, share) => void exportAct(act, format, share)}
+                  onExportXml={() => void exportActXml(act)}
+                  onPrint={() => printAct(act)}
+                  onSigning={() => {
+                    requestRecordFocus({ kind: 'act', id: act.id, projectId: project.id });
+                    nav.go('documents', 'signing');
+                  }}
+                  onEdit={() => editAct(act)}
+                  onDelete={() => { if (window.confirm(`Удалить акт № ${act.actNumber}?`)) void ptoRepository.deleteAct(act.id).then(loadActs).then(onChanged); }}
+                />
               );
             })}
           </div>
