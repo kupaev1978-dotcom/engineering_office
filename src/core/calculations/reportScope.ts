@@ -48,6 +48,12 @@ function benchmarkDomainsFor(task: CalculationTask): Array<VerificationBenchmark
   if (/frame-2d|рама|frame/.test(src)) domains.add('frame-2d');
   if (/axial|осев|ферм/.test(src)) domains.add('axial-truss');
   if (/steel|сп\s*16|16\.13330|buckl|устойчив|внецентр|сталь/.test(src)) domains.add('stability-sp16');
+  if (/rc-slab|designer-rc-slab|сп\s*63.*плит|плит.*сп\s*63/.test(src)) domains.add('rc-slab');
+  if (/rc-column|designer-rc-column|сп\s*63.*колонн|колонн.*сп\s*63/.test(src)) domains.add('rc-column');
+  if (/masonry|кладк|сп\s*15|15\.13330/.test(src)) domains.add('masonry-sp15');
+  if (/footing-bearing|foundation|фундамент|подошв|основан|сп\s*22|22\.13330/.test(src)) domains.add('foundation-sp22');
+  if (/fire-resistance|огнест|2\.13130|468\.1325800|433\.1325800/.test(src)) domains.add('fire-sp2');
+  if (/ventilation|вентиляц|воздухообмен|60\.13330/.test(src)) domains.add('ventilation-sp60');
   return [...domains];
 }
 

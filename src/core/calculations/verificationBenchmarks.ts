@@ -10,14 +10,30 @@ import { solveBeamBending } from '../structural/beamBending';
 import { analyzeFrame2DCase } from '../structural/frameSolver2d';
 import { assembleAxialStiffnessMatrix } from '../structural/axialSolver';
 import { analyzeAxialModel } from '../structural/axialAnalysis';
-import { checkSteelColumnBuckling } from '../structural/normChecks';
+import { checkFootingBearing, checkSteelColumnBuckling } from '../structural/normChecks';
+import { checkRcColumnEccentric, checkRcSlabTwoWay } from '../structural/loadsAndElements';
+import { checkMasonryPier } from '../structural/masonryChecks';
+import { checkFireResistance } from '../structural/fireResistance';
+import { calculateVentilationAirExchange } from '../field/ventilation';
+import { calculateRoomHeatLossAndRadiators } from '../field/heatLossRadiators';
 import type { StructuralModel } from '../structural/model';
 import type { LoadAction, LoadCase } from '../loads/model';
 import type { StructuralLoadAssignment } from '../structural/loadAssignments';
 
 export interface VerificationBenchmarkCase {
   id: string;
-  domain: 'thermal-sp50' | 'beam-euler' | 'frame-2d' | 'axial-truss' | 'stability-sp16';
+  domain:
+    | 'thermal-sp50'
+    | 'beam-euler'
+    | 'frame-2d'
+    | 'axial-truss'
+    | 'stability-sp16'
+    | 'rc-slab'
+    | 'rc-column'
+    | 'masonry-sp15'
+    | 'foundation-sp22'
+    | 'fire-sp2'
+    | 'ventilation-sp60';
   title: string;
   referenceSource: string;
   expectedValue: number;
@@ -451,9 +467,215 @@ export function runVerificationBenchmarkSuite(): VerificationBenchmarkSuiteRepor
     tolerance: 1e-4,
   }));
 
+  // --- 7. ЖБ ПЛИТА И КОЛОННА, КЛАДКА, ОСНОВАНИЕ, ОГНЕСТОЙКОСТЬ, ВЕНТИЛЯЦИЯ И ТЕПЛОПОТЕРИ ---
+  const slabBench = checkRcSlabTwoWay({
+    spanXM: 4.5, spanYM: 6.0, thicknessMm: 200, coverMm: 30,
+    designLoadKPa: 11, supportMode: 'four-sides', concreteClass: 'B25', rebarGrade: 'A500C',
+  });
+  const slabRatio4 = (6.0 / 4.5) ** 4;
+  const slabKx = slabRatio4 / (1 + slabRatio4);
+  cases.push(makeCase({
+    id: 'SL-01',
+    domain: 'rc-slab',
+    title: 'Плита 4,5×6 м по контуру, q=11 кПа: момент Mx = kx·q·lx²/8',
+    referenceSource: 'СП 63.13330 п. 8.1 (коэффициенты Маркуса для плиты по контуру)',
+    expectedValue: (slabKx * 11 * 4.5 ** 2) / 8,
+    actualValue: slabBench.mxKNMPerM,
+    unit: 'кН·м/м',
+    tolerance: 1e-3,
+  }));
+  cases.push(makeCase({
+    id: 'SL-02',
+    domain: 'rc-slab',
+    title: 'Плита B25 h=200 мм: момент трещинообразования M_crc = Rbt,ser·1,3·b·h²/6',
+    referenceSource: 'СП 63.13330 п. 8.2.5–8.2.6 (Rbt,ser=1,55 МПа, W_пл=1,3·b·h²/6)',
+    expectedValue: (1.55 * 1.3 * 1000 * 200 ** 2) / 6 / 1e6,
+    actualValue: slabBench.crackingMomentKNM,
+    unit: 'кН·м/м',
+    tolerance: 0.1,
+  }));
+
+  const rcColumnBench = checkRcColumnEccentric({
+    axialForceKN: 1200, momentKNM: 80, widthMm: 400, heightMm: 400,
+    effectiveLengthM: 4.0, coverMm: 40, concreteClass: 'B25', rebarGrade: 'A500C',
+    providedTotalAsMm2: 3000,
+  });
+  cases.push(makeCase({
+    id: 'RC-01',
+    domain: 'rc-column',
+    title: 'Колонна 400×400, N=1200 кН, M=80 кН·м: расчётный эксцентриситет e0 = max(M/N; ea)',
+    referenceSource: 'СП 63.13330 п. 8.1.15',
+    expectedValue: Math.max((80 * 1000) / 1200, Math.max(400 / 30, (4.0 * 1000) / 600, 10)),
+    actualValue: rcColumnBench.e0Mm,
+    unit: 'мм',
+    tolerance: 1e-3,
+  }));
+  cases.push(makeCase({
+    id: 'RC-02',
+    domain: 'rc-column',
+    title: 'Колонна 400×400: минимальное общее армирование 0,002·b·h',
+    referenceSource: 'СП 63.13330 п. 10.3',
+    expectedValue: 0.002 * 400 * 400,
+    actualValue: rcColumnBench.minTotalAsMm2,
+    unit: 'мм²',
+    tolerance: 0.5,
+  }));
+
+  const masonryBench = checkMasonryPier({
+    material: 'brick-ceramic', resistanceMPa: 1.5, widthMm: 1200, heightMm: 380,
+    wallHeightM: 3.3, support: 'floor', axialForceKN: 420, momentKNM: 0,
+  });
+  cases.push(makeCase({
+    id: 'MS-01',
+    domain: 'masonry-sp15',
+    title: 'Простенок 1200×380, H=3,3 м с перекрытиями: расчётная длина l0 = 0,9H',
+    referenceSource: 'СП 15.13330.2020 п. 7.7',
+    expectedValue: 0.9 * 3.3,
+    actualValue: masonryBench.effectiveLengthM,
+    unit: 'м',
+    tolerance: 1e-3,
+  }));
+  cases.push(makeCase({
+    id: 'MS-02',
+    domain: 'masonry-sp15',
+    title: 'Простенок 1200×380 из кирпича R=1,5 МПа: N_ult = mg·φ·R·A',
+    referenceSource: 'СП 15.13330.2020 п. 7.7, табл. 7.1 (φ≈0,924)',
+    expectedValue: (0.9237 * 1.5 * 1200 * 380) / 1000,
+    actualValue: masonryBench.capacityKN,
+    unit: 'кН',
+    tolerance: 2,
+  }));
+
+  const footingBench = checkFootingBearing({
+    verticalLoadKN: 600, momentXKNM: 50, momentYKNM: 0,
+    widthBM: 2.0, lengthLM: 2.0, depthM: 1.5, soilResistanceKPa: 220,
+  });
+  cases.push(makeCase({
+    id: 'FD-01',
+    domain: 'foundation-sp22',
+    title: 'Фундамент 2×2 м, d=1,5 м, N=600 кН: среднее давление p_avg = (N+γ·A·d)/A',
+    referenceSource: 'СП 22.13330 п. 5.6.26 (γ=20 кН/м³)',
+    expectedValue: (600 + 20 * 2 * 2 * 1.5) / 4,
+    actualValue: footingBench.pAvgKPa,
+    unit: 'кПа',
+    tolerance: 1e-4,
+  }));
+  cases.push(makeCase({
+    id: 'FD-02',
+    domain: 'foundation-sp22',
+    title: 'Фундамент 2×2 м, Mx=50 кН·м: краевое давление p_max = p_avg + Mx/Wx',
+    referenceSource: 'СП 22.13330 п. 5.6.26 (Wx=L·B²/6=1,333 м³)',
+    expectedValue: 180 + 50 / ((2 * 2 ** 2) / 6),
+    actualValue: footingBench.pMaxKPa,
+    unit: 'кПа',
+    tolerance: 1e-4,
+  }));
+
+  const fireBench = checkFireResistance({
+    memberKind: 'rc-slab', buildingDegree: 'II', loadUtilization: 0.7,
+    thicknessMm: 120, axisDistanceMm: 30,
+  });
+  cases.push(makeCase({
+    id: 'FI-01',
+    domain: 'fire-sp2',
+    title: 'Перекрытие здания II степени огнестойкости: требуемый предел REI45',
+    referenceSource: 'СП 2.13130 табл. 21',
+    expectedValue: 45,
+    actualValue: fireBench.requiredRatingMin,
+    unit: 'мин',
+    tolerance: 1e-6,
+  }));
+  cases.push(makeCase({
+    id: 'FI-02',
+    domain: 'fire-sp2',
+    title: 'Плита h=120 мм, a=30 мм, η_fi=0,7: табличный предел R_факт = 120 мин',
+    referenceSource: 'СП 468.1325800.2019 (табличная интерполяция)',
+    expectedValue: 120,
+    actualValue: fireBench.actualResistanceMin,
+    unit: 'мин',
+    tolerance: 1e-6,
+  }));
+
+  const ventilationBench = calculateVentilationAirExchange({
+    supplyTempC: 18, extractTempC: 26, maxVelocityMS: 4, localLossCoeff: 2,
+    rooms: [{
+      id: 'r1', name: '101 · Кабинет', volumeM3: 48, supplyAch: 3, exhaustAch: 3,
+      heatGainW: 300, ductLengthM: 12,
+    }],
+  });
+  cases.push(makeCase({
+    id: 'VN-01',
+    domain: 'ventilation-sp60',
+    title: 'Помещение V=48 м³, кратность 3: расход по кратностям L_кр = n·V',
+    referenceSource: 'СП 60.13330 (воздухообмен по кратностям)',
+    expectedValue: 3 * 48,
+    actualValue: ventilationBench.rooms[0].supplyFlowM3PerHour,
+    unit: 'м³/ч',
+    tolerance: 1e-6,
+  }));
+  cases.push(makeCase({
+    id: 'VN-02',
+    domain: 'ventilation-sp60',
+    title: 'Теплоизбытки 300 Вт, Δt=8 °C: расход L_теп = 3,6·Q/(ρ·c·Δt)',
+    referenceSource: 'СП 60.13330 (ρ=1,2 кг/м³, c=1,005 кДж/(кг·°C))',
+    expectedValue: (3.6 * 300) / (1.2 * 1.005 * 8),
+    actualValue: ventilationBench.rooms[0].heatGainFlowM3PerHour,
+    unit: 'м³/ч',
+    tolerance: 1e-4,
+  }));
+  cases.push(makeCase({
+    id: 'VN-03',
+    domain: 'ventilation-sp60',
+    title: 'Расход 144 м³/ч, v_max=4 м/с: подбор стандартного воздуховода Ø125 мм',
+    referenceSource: 'СП 60.13330 (стандартный ряд диаметров, v ≤ 4 м/с)',
+    expectedValue: 125,
+    actualValue: ventilationBench.rooms[0].designDiameterMm,
+    unit: 'мм',
+    tolerance: 0,
+  }));
+
+  const heatLossBench = calculateRoomHeatLossAndRadiators({
+    outdoorTempC: -25,
+    wallResistanceM2KPerW: 3.2,
+    windowResistanceM2KPerW: 0.56,
+    roofResistanceM2KPerW: 4.6,
+    supplyTempC: 95,
+    returnTempC: 85,
+    heaterKind: 'bi-metal',
+    reservePercent: 15,
+    rooms: [{
+      id: 'r1', name: '101 · Кабинет', indoorTempC: 20, volumeM3: 48,
+      wallAreaM2: 14, windowAreaM2: 3.2, roofAreaM2: 24,
+      infiltrationAch: 0.3, ventilationAch: 1,
+    }],
+  });
+  const heatRho = 353 / 248;
+  const expectedHeatLossW = 14 * 45 / 3.2 + 3.2 * 45 / 0.56 + 24 * 45 / 4.6
+    + 0.28 * 0.3 * 48 * heatRho * 45 + 0.28 * 1 * 48 * heatRho * 45;
+  cases.push(makeCase({
+    id: 'HL-01',
+    domain: 'thermal-sp50',
+    title: 'Теплопотери кабинета 48 м³: Q = Q_огр + Q_инф + Q_вент (tв=20, tн=−25 °C)',
+    referenceSource: 'СП 50.13330; СП 60.13330 (Q_огр=ΣA·Δt/R; 0,28·n·V·ρ·Δt)',
+    expectedValue: expectedHeatLossW,
+    actualValue: heatLossBench.rooms[0].totalLossW,
+    unit: 'Вт',
+    tolerance: 0.05,
+  }));
+  cases.push(makeCase({
+    id: 'HL-02',
+    domain: 'thermal-sp50',
+    title: 'Подбор биметаллических радиаторов 190 Вт с запасом 15 %: число секций',
+    referenceSource: 'СП 60.13330 (Q_тр = Q·1,15; N = ceil(Q_тр/190))',
+    expectedValue: 11,
+    actualValue: heatLossBench.rooms[0].deviceCount,
+    unit: 'шт.',
+    tolerance: 0,
+  }));
+
   const passedCount = cases.filter(c => c.passed).length;
   return {
-    suiteVersion: '2.5.5',
+    suiteVersion: '2.9.0',
     total: cases.length,
     passedCount,
     failedCount: cases.length - passedCount,

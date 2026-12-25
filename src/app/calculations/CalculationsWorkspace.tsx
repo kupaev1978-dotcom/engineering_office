@@ -391,8 +391,8 @@ export function CalculationsWorkspace({
       <section className="surface-card settings-section">
         <div className="card-title">
           <div>
-            <span className="kicker">ВЕРИФИКАЦИЯ ЯДРА · НАБОР ЭТАЛОНОВ 2.5.5</span>
-            <h3>Эталонные контрольные примеры (СП 50, балки Бернулли, МКЭ рамы, фермы, СП 16)</h3>
+            <span className="kicker">ВЕРИФИКАЦИЯ ЯДРА · НАБОР ЭТАЛОНОВ 2.9.0</span>
+            <h3>Эталонные контрольные примеры (СП 50/60, балки, МКЭ рамы и фермы, СП 63, СП 15, СП 22, СП 16, СП 2.13130)</h3>
           </div>
           <button
             className="secondary-button"

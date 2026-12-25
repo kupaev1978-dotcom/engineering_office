@@ -159,6 +159,8 @@ import {
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
+import { SP_EXAMPLES, type SpExampleId } from '../../core/calculations/spExamples';
+import { SpExampleCard } from '../shared/SpExampleCard';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { countLabel } from '../../core/units/model';
@@ -213,10 +215,15 @@ export function DesignerChecksWorkspace({
   const [mod, setMod] = useState<DesignerModule>(() => groupModules[0] ?? 'snow-wind-floor');
   const [saving, setSaving] = useState(false);
   const [linkedElementId, setLinkedElementId] = useState('');
+  const [appliedExampleId, setAppliedExampleId] = useState<SpExampleId | null>(null);
 
   useEffect(() => {
     if (groupModules.length > 0 && !groupModules.includes(mod)) setMod(groupModules[0]);
   }, [group]);
+
+  useEffect(() => {
+    setAppliedExampleId(null);
+  }, [mod]);
 
   const effectiveProjId = activeProjectId || projects[0]?.id || '';
   const projectElements = useMemo(
@@ -1094,6 +1101,101 @@ export function DesignerChecksWorkspace({
     efsB, efsL, efsN, efsMx, efsMy, efsK, efsR, efsSlim, efsTilt,
     seisPoints, seisSoil, seisBuilding, seisFloors, seisFloorH, seisFloorWeight, seisPlanB, seisEcc,
   ]);
+
+  const spExample = useMemo(() => {
+    if (isBatchScreen) return null;
+    if (mod === 'rc-slab') return SP_EXAMPLES['rc-slab-two-way'];
+    if (mod === 'rc-column') return SP_EXAMPLES['rc-column-eccentric'];
+    if (mod === 'steel-buckling') return SP_EXAMPLES['steel-column-buckling'];
+    if (mod === 'masonry' && masKind === 'pier') return SP_EXAMPLES['masonry-pier'];
+    if (mod === 'footing-bearing') return SP_EXAMPLES['footing-bearing'];
+    if (mod === 'fire-resistance') return SP_EXAMPLES['fire-rc-slab'];
+    return null;
+  }, [isBatchScreen, mod, masKind]);
+
+  const spExampleActual = (() => {
+    if (!spExample || !computed.ok) return {};
+    const result = computed.res as unknown as Record<string, unknown>;
+    const read = (key: string) => (typeof result[key] === 'number' ? result[key] as number : undefined);
+    if (spExample.id === 'rc-slab-two-way') {
+      return { mx: read('mxKNMPerM'), crackingMoment: read('crackingMomentKNM') };
+    }
+    if (spExample.id === 'rc-column-eccentric') {
+      return { e0: read('e0Mm'), minAs: read('minTotalAsMm2') };
+    }
+    if (spExample.id === 'steel-column-buckling') {
+      return { slenderness: read('slenderness') };
+    }
+    if (spExample.id === 'masonry-pier') {
+      return { effectiveLength: read('effectiveLengthM'), capacity: read('capacityKN') };
+    }
+    if (spExample.id === 'footing-bearing') {
+      return { pAvg: read('pAvgKPa'), pMax: read('pMaxKPa') };
+    }
+    if (spExample.id === 'fire-rc-slab') {
+      return { requiredRating: read('requiredRatingMin'), actualResistance: read('actualResistanceMin') };
+    }
+    return {};
+  })();
+
+  const applySpExample = (exampleId: SpExampleId) => {
+    const ex = SP_EXAMPLES[exampleId];
+    const i = ex.inputs;
+    const s = (key: string) => String(i[key] ?? '');
+    if (exampleId === 'rc-slab-two-way') {
+      setLx(s('spanX'));
+      setLy(s('spanY'));
+      setSh(s('thickness'));
+      setScov(s('cover'));
+      setSq(s('load'));
+      setSMode(s('supportMode') === 'one-way' ? 'one-way' : 'four-sides');
+      setSConc(s('concrete') as ConcreteClassId);
+      setSGrade(s('rebar') === 'A400' ? 'A400' : 'A500C');
+    } else if (exampleId === 'rc-column-eccentric') {
+      setColN(s('N'));
+      setColM(s('M'));
+      setColB(s('b'));
+      setColH(s('h'));
+      setColL0(s('l0'));
+      setColCov(s('cover'));
+      setColAsProv(s('As'));
+      setSConc(s('concrete') as ConcreteClassId);
+      setSGrade(s('rebar') === 'A400' ? 'A400' : 'A500C');
+    } else if (exampleId === 'steel-column-buckling') {
+      setNsbN(s('N'));
+      setNsbLef(s('lef'));
+      setNsbA(s('A'));
+      setNsbImin(s('Imin'));
+      setNsbRy(s('Ry'));
+      setNsbCurve(s('curve') as SteelBucklingCurve);
+    } else if (exampleId === 'masonry-pier') {
+      setMasKind('pier');
+      setMasMat(s('material') as MasonryMaterialId);
+      setMasR(s('resistanceMPa'));
+      setMasB(s('widthMm'));
+      setMasH(s('heightMm'));
+      setMasWallH(s('wallHeightM'));
+      setMasSupport(s('support') as MasonrySupportMode);
+      setMasN(s('axialForceKN'));
+      setMasM(s('momentKNM'));
+    } else if (exampleId === 'footing-bearing') {
+      setNfbN(s('N'));
+      setNfbMx(s('Mx'));
+      setNfbMy(s('My'));
+      setNfbB(s('B'));
+      setNfbL(s('L'));
+      setNfbD(s('D'));
+      setNfbR(s('R'));
+    } else if (exampleId === 'fire-rc-slab') {
+      setFrKind('rc-slab');
+      setFrDegree(s('buildingDegree') as BuildingFireDegree);
+      setFrLoad(s('loadUtilization'));
+      setFrThickness(s('thicknessMm'));
+      setFrAxis(s('axisDistanceMm'));
+    }
+    setAppliedExampleId(exampleId);
+    onNotify('Пример из СП подставлен — поля заполнены, сравните расчёт с эталоном.');
+  };
 
   const buildSnapshot = async (projId: string, elementId?: string | null) => {
     if (!computed.ok) return null;
@@ -2436,6 +2538,15 @@ export function DesignerChecksWorkspace({
             )}
           </div>
         </div>
+      )}
+
+      {spExample && (
+        <SpExampleCard
+          example={spExample}
+          onApply={() => applySpExample(spExample.id)}
+          actualValues={spExampleActual}
+          applied={appliedExampleId === spExample.id}
+        />
       )}
 
       {mod === 'snow-wind-floor' && (

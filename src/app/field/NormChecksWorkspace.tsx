@@ -10,6 +10,8 @@ import {
 } from '../../core/structural/normChecks';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
+import { SP_EXAMPLES, type SpExampleId } from '../../core/calculations/spExamples';
+import { SpExampleCard } from '../shared/SpExampleCard';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 
@@ -31,6 +33,7 @@ export function NormChecksWorkspace({
 }) {
   const [kind, setKind] = useState<CheckKind>('rc-shear-crack');
   const [saving, setSaving] = useState(false);
+  const [appliedExampleId, setAppliedExampleId] = useState<SpExampleId | null>(null);
 
   // 1. RC shear & cracks
   const [qForce, setQForce] = useState('120');
@@ -135,6 +138,38 @@ export function NormChecksWorkspace({
     colN, colLef, colAcm2, colImin, colRy, colCurve,
     footN, footMx, footMy, footB, footL, footD, soilR,
   ]);
+
+  const normSpExample = kind === 'steel-buckling'
+    ? SP_EXAMPLES['steel-column-buckling']
+    : kind === 'footing'
+      ? SP_EXAMPLES['footing-bearing']
+      : null;
+
+  const applyNormSpExample = (exampleId: SpExampleId) => {
+    const example = SP_EXAMPLES[exampleId];
+    const i = example.inputs;
+    const s = (key: string) => String(i[key] ?? '');
+    if (exampleId === 'steel-column-buckling') {
+      setKind('steel-buckling');
+      setColN(s('N'));
+      setColLef(s('lef'));
+      setColAcm2(s('A'));
+      setColImin(s('Imin'));
+      setColRy(s('Ry'));
+      setColCurve(s('curve') as SteelBucklingCurve);
+    } else if (exampleId === 'footing-bearing') {
+      setKind('footing');
+      setFootN(s('N'));
+      setFootMx(s('Mx'));
+      setFootMy(s('My'));
+      setFootB(s('B'));
+      setFootL(s('L'));
+      setFootD(s('D'));
+      setSoilR(s('R'));
+    }
+    setAppliedExampleId(exampleId);
+    onNotify('Пример из СП подставлен — поля заполнены, сравните расчёт с эталоном.');
+  };
 
   const buildRecord = async (projId: string) => {
     if (!computed.ok) return null;
@@ -326,11 +361,24 @@ export function NormChecksWorkspace({
       </div>
 
       <div className="field-tab-bar" style={{ marginTop: 10 }}>
-        <button className={`field-tab-btn ${kind === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => setKind('rc-shear-crack')}>СП 63 · Срез и трещины</button>
-        <button className={`field-tab-btn ${kind === 'punching' ? 'active' : ''}`} onClick={() => setKind('punching')}>СП 63 · Продавливание</button>
-        <button className={`field-tab-btn ${kind === 'steel-buckling' ? 'active' : ''}`} onClick={() => setKind('steel-buckling')}>СП 16 · Стойка</button>
-        <button className={`field-tab-btn ${kind === 'footing' ? 'active' : ''}`} onClick={() => setKind('footing')}>СП 22 · Фундамент</button>
+        <button className={`field-tab-btn ${kind === 'rc-shear-crack' ? 'active' : ''}`} onClick={() => { setKind('rc-shear-crack'); setAppliedExampleId(null); }}>СП 63 · Срез и трещины</button>
+        <button className={`field-tab-btn ${kind === 'punching' ? 'active' : ''}`} onClick={() => { setKind('punching'); setAppliedExampleId(null); }}>СП 63 · Продавливание</button>
+        <button className={`field-tab-btn ${kind === 'steel-buckling' ? 'active' : ''}`} onClick={() => { setKind('steel-buckling'); setAppliedExampleId(null); }}>СП 16 · Стойка</button>
+        <button className={`field-tab-btn ${kind === 'footing' ? 'active' : ''}`} onClick={() => { setKind('footing'); setAppliedExampleId(null); }}>СП 22 · Фундамент</button>
       </div>
+
+      {normSpExample && (
+        <SpExampleCard
+          example={normSpExample}
+          onApply={() => applyNormSpExample(normSpExample.id)}
+          applied={appliedExampleId === normSpExample.id}
+          actualValues={computed.ok && computed.kind === 'steel-buckling'
+            ? { slenderness: computed.res.slenderness }
+            : computed.ok && computed.kind === 'footing'
+              ? { pAvg: computed.res.pAvgKPa, pMax: computed.res.pMaxKPa }
+              : {}}
+        />
+      )}
 
       {kind === 'rc-shear-crack' && (
         <div className="form-grid">

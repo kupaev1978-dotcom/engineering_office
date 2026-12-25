@@ -29,6 +29,8 @@ import {
 } from '../../core/structural/rcServiceability';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
+import { SP_EXAMPLES, type SpExampleId } from '../../core/calculations/spExamples';
+import { SpExampleCard } from '../shared/SpExampleCard';
 import { sectionRepository } from '../../infrastructure/database/sectionRepository';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -80,6 +82,8 @@ export function BeamBendingWorkspace({
   const [rcConcrete, setRcConcrete] = useState<ConcreteClassId>('B25');
   const [rcGrade, setRcGrade] = useState<'A400' | 'A500C'>('A500C');
   const [saving, setSaving] = useState(false);
+  const [appliedExampleId, setAppliedExampleId] = useState<SpExampleId | null>(null);
+  const spExample = SP_EXAMPLES['beam-simple'];
 
   const effectiveProjectId = projects.some(p => p.id === activeProjectId) ? (activeProjectId ?? '') : (projects[0]?.id ?? '');
 
@@ -320,6 +324,22 @@ export function BeamBendingWorkspace({
     });
   };
 
+  const applySpExample = () => {
+    const i = spExample.inputs;
+    setSupportKind(String(i.supportKind) as BeamSupportKind);
+    setSpanM(String(i.spanM));
+    setUniformLoad(String(i.uniformLoad));
+    setPointLoads([]);
+    setSectionSource('manual');
+    setManualEMPa(String(i.manualEMPa));
+    setManualICm4(String(i.manualICm4));
+    setManualWCm3(String(i.manualWCm3));
+    setSteelRyMPa(String(i.steelRyMPa));
+    setDeflLimitDenom(String(i.deflLimitDenom));
+    setAppliedExampleId(spExample.id);
+    onNotify('Подставлен пример из СП: шарнирная балка q = 12 кН/м, L = 6 м — сравните результат с эталоном.');
+  };
+
   const renderSvgDiagrams = () => {
     if (!analysis.ok) return null;
     const { samples, spanM: L, maxAbsMomentKNM, maxAbsShearKN, maxAbsDeflectionMm } = analysis.beam;
@@ -387,6 +407,16 @@ export function BeamBendingWorkspace({
         </div>
         <Activity size={19} />
       </div>
+
+      <SpExampleCard
+        example={spExample}
+        onApply={applySpExample}
+        applied={appliedExampleId === spExample.id}
+        actualValues={analysis.ok ? {
+          maxMoment: analysis.beam.maxAbsMomentKNM,
+          maxDeflection: analysis.beam.maxAbsDeflectionMm,
+        } : {}}
+      />
 
       <div className="form-grid">
         <label className="form-wide">

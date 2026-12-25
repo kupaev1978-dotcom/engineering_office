@@ -32,11 +32,19 @@ import type { StructuralLoadAssignment } from '../src/core/structural/loadAssign
 const TS = '2026-12-15T00:00:00.000Z';
 
 describe('iteration 2.5.5 verification benchmarks, status workflow, and mechanics', () => {
-  it('passes all 16 built-in engineering verification benchmarks', () => {
+  it('passes all built-in engineering verification benchmarks', () => {
     const report = runVerificationBenchmarkSuite();
-    expect(report.total).toBe(16);
+    expect(report.total).toBe(31);
     expect(report.failedCount).toBe(0);
     expect(report.allPassed).toBe(true);
+    const domains = new Set<string>(report.cases.map(c => c.domain));
+    for (const domain of ['beam-euler', 'thermal-sp50', 'stability-sp16', 'rc-slab', 'rc-column', 'masonry-sp15', 'foundation-sp22', 'fire-sp2', 'ventilation-sp60']) {
+      expect(domains.has(domain)).toBe(true);
+    }
+    expect(report.cases.map(c => c.id)).toEqual(expect.arrayContaining([
+      'SL-01', 'SL-02', 'RC-01', 'RC-02', 'MS-01', 'MS-02',
+      'FD-01', 'FD-02', 'FI-01', 'FI-02', 'VN-01', 'VN-02', 'VN-03', 'HL-01', 'HL-02',
+    ]));
   });
 
   it('distinguishes preliminary vs verified-RD status and resets verification on new snapshot', async () => {

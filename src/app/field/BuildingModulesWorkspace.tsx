@@ -50,6 +50,8 @@ import type { WorkVolumeItem } from '../../core/pto/model';
 import { createFieldCalculationRecord } from '../../core/field/calculationSnapshot';
 import { buildCalculationDocx, buildCalculationXlsx } from '../../core/calculations/calculationExport';
 import { exportCalculationReport } from '../calculations/reportExport';
+import { SP_EXAMPLES, type SpExampleId } from '../../core/calculations/spExamples';
+import { SpExampleCard } from '../shared/SpExampleCard';
 import { calculationRepository } from '../../infrastructure/database/calculationRepository';
 import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
@@ -77,6 +79,12 @@ const THERMAL_MATERIAL_CATEGORY_ORDER: readonly ThermalMaterialCategory[] = [
 type SubMod = 'thermal-sp50' | 'roof' | 'facade' | 'finish' | 'mep' | 'electric' | 'heat-loss' | 'ventilation' | 'water-supply' | 'checklist';
 const parseNum = (raw: string) => Number(raw.trim().replace(/\s+/g, '').replace(',', '.'));
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: d }) : '—');
+
+const THERMAL_EXAMPLE_LAYERS: WallThermalLayer[] = [
+  { name: 'Штукатурка 20 мм', thicknessMm: 20, lambdaWMK: 0.81, muMgMhPa: 0.12, densityKgM3: 1600, deltaWMaxPct: 2, hatch: 'plaster' },
+  { name: 'Газобетон D500 300 мм', thicknessMm: 300, lambdaWMK: 0.162, muMgMhPa: 0.11, densityKgM3: 500, deltaWMaxPct: 6, hatch: 'aerated' },
+  { name: 'Минвата 100 мм', thicknessMm: 100, lambdaWMK: 0.044, muMgMhPa: 0.32, densityKgM3: 100, deltaWMaxPct: 3, hatch: 'insulation' },
+];
 
 interface HeatLossRoomRow {
   id: string;
@@ -256,6 +264,7 @@ export function BuildingModulesWorkspace({
 }) {
   const [sub, setSub] = useState<SubMod>('thermal-sp50');
   const [saving, setSaving] = useState(false);
+  const [appliedExampleId, setAppliedExampleId] = useState<SpExampleId | null>(null);
   const thermalSvgRef = useRef<SVGSVGElement | null>(null);
 
   // SP 50.13330.2024 + SP 131.13330.2025 Thermal state
@@ -815,6 +824,86 @@ export function BuildingModulesWorkspace({
       return { ok: false as const, error: e instanceof Error ? e.message : 'Проверьте параметры.' };
     }
   }, [sub, layers, tIn, tOut, rhIn, rhOut, effectiveRReq, alphaIn, alphaOut, rHomog, enclosureType, activeMoistureClimate, rWidth, rLen, rPitch, rEave, rStep, rPurlin, fGross, fOpen, fThick, finArea, tileW, tileH, finWaste, mMedium, mFlow, mDia, elP, elPhases, elLen, elS, elCond, hlTout, hlRwall, hlRwin, hlRroof, hlSupply, hlReturn, hlReserve, hlHeater, hlRooms, vnSupplyT, vnExtractT, vnMaxV, vnZeta, vnRooms, vnMode, ndHeight, ndIn, ndOut, ndArea, ndMu, ndReqFlow, ndLoss, vnBranches, wsFixtures, wsConsumers, wsHourly, wsFixtureFlow, wsGeomHead, wsFreeHead, wsInletLen, wsNetLen, wsOtherWaste, wsGuarHead, wsMode, wsRisers, fwKind, fwVolume, fwJets, fwJetFlow, fwDia, fwRiserH, fwHorizL, fwHoseLen, fwHoseDia, fwFreeHead, fwZeta, fwGuarHead]);
+
+  useEffect(() => {
+    setAppliedExampleId(null);
+  }, [sub]);
+
+  useEffect(() => {
+    setAppliedExampleId(null);
+  }, [sub]);
+
+  const applyThermalExample = () => {
+    const example = SP_EXAMPLES['thermal-wall-sp50'];
+    const i = example.inputs;
+    const city = SP131_2025_CITIES.find(c => c.id === 'msk') ?? SP131_2025_CITIES[0];
+    handleCitySelect(city.id);
+    setBuildingCategory('cat1-residential');
+    setEnclosureType('wall');
+    setCondModeOverride('B');
+    setTIn(String(i.tIn ?? '20'));
+    setRhIn(String(i.rhIn ?? '55'));
+    setTOut(String(i.tOut ?? '-23'));
+    setRhOut(String(i.rhOut ?? '82'));
+    setTOt(String(i.tOt ?? '-1.7'));
+    setZOt(String(i.zOt ?? '202'));
+    setMpManual('1.0');
+    setRHomog(String(i.rHomog ?? '1.0'));
+    setAlphaIn(String(i.alphaIn ?? '8.7'));
+    setAlphaOut(String(i.alphaOut ?? '23'));
+    setRReqManual('');
+    setLayers(THERMAL_EXAMPLE_LAYERS);
+    setAppliedExampleId(example.id);
+    onNotify('Подставлен пример из СП 50: многослойная стена для Москвы — сравните R0 с эталоном.');
+  };
+
+  const applyHeatLossExample = () => {
+    const example = SP_EXAMPLES['heat-loss-room'];
+    const i = example.inputs;
+    setHlCityId('');
+    setHlTout(String(i.outdoorTemp ?? '-25'));
+    setHlRwall(String(i.wallResistance ?? '3.2'));
+    setHlRwin(String(i.windowResistance ?? '0.56'));
+    setHlRroof(String(i.roofResistance ?? '4.6'));
+    setHlSupply(String(i.supplyTemp ?? '95'));
+    setHlReturn(String(i.returnTemp ?? '85'));
+    setHlReserve(String(i.reservePercent ?? '15'));
+    setHlHeater(String(i.heaterKind ?? 'bi-metal') as HeaterKind);
+    setHlRooms([{
+      id: 'sp-example-hl',
+      name: '101 · Кабинет',
+      indoorTempC: String(i.indoorTemp ?? '20'),
+      volumeM3: String(i.volumeM3 ?? '48'),
+      wallAreaM2: String(i.wallAreaM2 ?? '14'),
+      windowAreaM2: String(i.windowAreaM2 ?? '3.2'),
+      roofAreaM2: String(i.roofAreaM2 ?? '24'),
+      infiltrationAch: String(i.infiltrationAch ?? '0.3'),
+      ventilationAch: String(i.ventilationAch ?? '1'),
+    }]);
+    setAppliedExampleId(example.id);
+    onNotify('Подставлен пример из СП: теплопотери кабинета 101 — сравните результат с эталоном.');
+  };
+
+  const applyVentilationExample = () => {
+    const example = SP_EXAMPLES['ventilation-air-exchange'];
+    const i = example.inputs;
+    setVnMode('exchange');
+    setVnSupplyT(String(i.supplyTemp ?? '18'));
+    setVnExtractT(String(i.extractTemp ?? '26'));
+    setVnMaxV(String(i.maxVelocity ?? '4'));
+    setVnZeta(String(i.localLossCoeff ?? '2'));
+    setVnRooms([{
+      id: 'sp-example-vn',
+      name: String(i.roomName ?? '101 · Кабинет'),
+      volumeM3: String(i.volumeM3 ?? '48'),
+      supplyAch: String(i.supplyAch ?? '3'),
+      exhaustAch: String(i.exhaustAch ?? '3'),
+      heatGainW: String(i.heatGainW ?? '300'),
+      ductLengthM: String(i.ductLengthM ?? '12'),
+    }]);
+    setAppliedExampleId(example.id);
+    onNotify('Подставлен пример из СП 60: воздухообмен помещения 48 м³ — сравните расход и воздуховод с эталоном.');
+  };
 
   const buildSnapshotRecord = async (projId: string) => {
     if (!computed.ok || computed.kind === 'checklist') return null;
@@ -1574,6 +1663,15 @@ export function BuildingModulesWorkspace({
             <b>Нормативы СП 131.13330.2025 (табл. 5.1, 7.1, 11.1) и СП 50.13330.2024 (табл. 1–3, разд. 8).</b> По умолчанию применены расчётные теплотехнические характеристики для <b>условий эксплуатации Б</b> (в запас, прим. к табл. 2); при необходимости переключите на режим А или «Авто» и обновите λ слоёв. Все значения справочные и редактируются вручную.
           </div>
 
+          <SpExampleCard
+            example={SP_EXAMPLES['thermal-wall-sp50']}
+            onApply={applyThermalExample}
+            applied={appliedExampleId === 'thermal-wall-sp50'}
+            actualValues={computed.ok && computed.kind === 'thermal-sp50'
+              ? { rTotal: computed.res.rTotal, rNormRequired: sp50Req.rNormRequired }
+              : {}}
+          />
+
           <div className="thermal-search-box">
             <div className="field-inline-head">
               <label style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1920,6 +2018,14 @@ export function BuildingModulesWorkspace({
 
       {sub === 'heat-loss' && (
         <>
+          <SpExampleCard
+            example={SP_EXAMPLES['heat-loss-room']}
+            onApply={applyHeatLossExample}
+            applied={appliedExampleId === 'heat-loss-room'}
+            actualValues={computed.ok && computed.kind === 'heat-loss'
+              ? { totalLoss: computed.res.rooms[0]?.totalLossW, devices: computed.res.rooms[0]?.deviceCount }
+              : {}}
+          />
           <div className="form-grid">
             <CityClimatePicker
               label="Город (СП 131 · расчётная температура холодного периода)"
@@ -1984,6 +2090,18 @@ export function BuildingModulesWorkspace({
             <button className={`field-tab-btn ${vnMode === 'natural-draft' ? 'active' : ''}`} onClick={() => setVnMode('natural-draft')}>Естественная тяга</button>
             <button className={`field-tab-btn ${vnMode === 'branch-balance' ? 'active' : ''}`} onClick={() => setVnMode('branch-balance')}>Увязка ветвей</button>
           </div>
+          {vnMode === 'exchange' && (
+            <SpExampleCard
+              example={SP_EXAMPLES['ventilation-air-exchange']}
+              onApply={applyVentilationExample}
+              applied={appliedExampleId === 'ventilation-air-exchange'}
+              actualValues={computed.ok && computed.kind === 'ventilation' ? {
+                supplyFlow: computed.res.rooms[0]?.supplyFlowM3PerHour,
+                heatGainFlow: computed.res.rooms[0]?.heatGainFlowM3PerHour,
+                diameter: computed.res.rooms[0]?.designDiameterMm,
+              } : {}}
+            />
+          )}
           {vnMode === 'exchange' ? (
             <>
               <div className="form-grid">
