@@ -285,6 +285,7 @@ describe('Excel-мост и обмен с 1С', () => {
 
   it('читает xlsx обратно и импортирует примеры всех реестров через шаблоны', async () => {
     let importedVor: WorkVolumeItem | null = null;
+    let importedVorId = '';
     for (const kind of REGISTRY_KINDS) {
       const spec = REGISTRY_SPECS[kind];
       const headers = spec.columns.map(column => ({ value: column.title, style: 'header' as const }));
@@ -309,6 +310,7 @@ describe('Excel-мост и обмен с 1С', () => {
       if (kind === 'vor') importedVor = outcome.records[0] as WorkVolumeItem;
       if (kind === 'vor') {
         const item = outcome.records[0] as WorkVolumeItem;
+        importedVorId = item.id;
         expect(item.name).toBe('Монтаж монолитного перекрытия Пм-1');
         expect(item.unitLabel).toBe('м³');
         expect(item.plannedQuantity).toBe(125.5);
@@ -316,7 +318,7 @@ describe('Excel-мост и обмен с 1С', () => {
       }
       if (kind === 'schedule') {
         const task = outcome.records[0] as WorkScheduleTask;
-        expect(task.workItemId).toBe('w1');
+        expect(task.workItemId).toBe(importedVorId);
         expect(task.startDate).toBe('2026-06-01');
         expect(task.endDate).toBe('2026-06-15');
       }
