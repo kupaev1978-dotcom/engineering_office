@@ -1,7 +1,7 @@
 import type { CalculationTask } from './model';
 import { getCalculationVerificationSummary } from './operations';
 import { runVerificationBenchmarkSuite, type VerificationBenchmarkCase, type VerificationBenchmarkSuiteReport } from './verificationBenchmarks';
-import { collectNormEditions, type NormEditionUse } from './normEditions';
+import { collectNormEditions, collectNormWarnings, type NormEditionUse } from './normEditions';
 
 export interface VerificationBenchmarkRef {
   id: string;
@@ -105,7 +105,7 @@ export function assessScopeWarnings(task: CalculationTask): string[] {
     if (area !== null && perimeter !== null && perimeter > 0) {
       const reducedThickness = (10 * area) / perimeter;
       if (reducedThickness > 20) {
-        out.push(`Приведённая толщина металла t_пр = ${reducedThickness.toFixed(1)} мм > 20 мм — за пределами табличной аппроксимации СП 2.13130 / СП 433.1325800.2016; уточните по сертификату огнезащиты.`);
+        out.push(`Приведённая толщина металла t_пр = ${reducedThickness.toFixed(1)} мм > 20 мм — за пределами табличной аппроксимации СП 2.13130 / СП 433.1325800.2019; уточните по сертификату огнезащиты.`);
       }
     }
   }
@@ -114,6 +114,8 @@ export function assessScopeWarnings(task: CalculationTask): string[] {
     if (message.severity === 'info') continue;
     if (SCOPE_MESSAGE_PATTERN.test(message.message)) out.push(message.message);
   }
+
+  for (const warning of collectNormWarnings(task)) out.push(warning);
 
   return [...new Set(out)];
 }

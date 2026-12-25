@@ -724,7 +724,7 @@ export function buildElementPassportPrintHtml(args: {
   const editionsHtml = passport.normEditions.length
     ? `<table><thead><tr><th>Обозначение</th><th>Редакция</th><th>Пункты</th><th>Статус</th></tr></thead><tbody>${
       passport.normEditions.map(e => `<tr><td>${esc(e.designation)}</td><td>${esc(e.edition)}</td><td>${esc(e.clauses.join('; ') || e.title || '—')}</td><td>${esc(e.status)}</td></tr>`).join('')
-    }</tbody></table><p class="muted">Редакции приведены по снимкам проверок и справочнику модулей; актуальность сверяйте по разделу «Нормативная база».</p>`
+    }</tbody></table><p class="muted">Редакции приведены с учётом изменений по каталогу нормативной базы (актуальность 25.12.2026); предупреждения о заменённых документах — в разделе границ применимости.</p>`
     : '<p>Нормативные документы по связанным проверкам не зафиксированы.</p>';
 
   const scopeHtml = s.scopeWarnings.length

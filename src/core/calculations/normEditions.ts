@@ -1,38 +1,53 @@
 import type { CalculationStep, CalculationTask } from './model';
+import {
+  NORM_CATALOG,
+  NORM_CATALOG_ACTUALITY_LABEL,
+  extractNormReferences,
+  findNormCatalogEntry,
+  formatNormDate,
+  formatNormEdition,
+  getCurrentNormCatalogEntry,
+  type NormCatalogEntry,
+} from '../norms/normCatalog';
+
+export interface SpEditionRegistryEntry {
+  /** Действующая редакция с учётом изменений: «СП 63.13330.2018 (с Изм. № 1, 2)». */
+  edition: string;
+  title: string;
+  designation: string;
+  status: NormCatalogEntry['status'];
+  verified: boolean;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  supersededBy?: string;
+  amendmentsSummary: string;
+}
 
 /**
  * Справочник действующих редакций СП, применяемых расчётными модулями.
- * Ключ — обозначение без года издания («СП 63.13330»); редакция указана
- * справочно по данным модулей и подлежит сверке с разделом «Нормативная база».
+ * Строится из встроенного каталога нормативной базы (актуальность 25.12.2026).
+ * Ключ — обозначение без года издания («СП 63.13330»).
  */
-export const SP_EDITION_REGISTRY: Record<string, { edition: string; title: string }> = {
-  'СП 2.13130': { edition: 'СП 2.13130.2020', title: 'Обеспечение огнестойкости объектов защиты' },
-  'СП 10.13130': { edition: 'СП 10.13130.2020', title: 'Внутренний противопожарный водопровод' },
-  'СП 14.13330': { edition: 'СП 14.13330.2018 (с изм.)', title: 'Строительство в сейсмических районах' },
-  'СП 15.13330': { edition: 'СП 15.13330.2020 (с изм.)', title: 'Каменные и армокаменные конструкции' },
-  'СП 16.13330': { edition: 'СП 16.13330.2017 (с изм.)', title: 'Стальные конструкции' },
-  'СП 17.13330': { edition: 'СП 17.13330.2017 (с изм.)', title: 'Кровли' },
-  'СП 20.13330': { edition: 'СП 20.13330.2016 (с изм.)', title: 'Нагрузки и воздействия' },
-  'СП 22.13330': { edition: 'СП 22.13330.2016 (с изм.)', title: 'Основания зданий и сооружений' },
-  'СП 24.13330': { edition: 'СП 24.13330.2021', title: 'Свайные фундаменты' },
-  'СП 28.13330': { edition: 'СП 28.13330.2017 (с изм.)', title: 'Защита строительных конструкций от коррозии' },
-  'СП 30.13330': { edition: 'СП 30.13330.2020', title: 'Внутренний водопровод и канализация зданий' },
-  'СП 31.13330': { edition: 'СП 31.13330.2021', title: 'Водоснабжение. Наружные сети и сооружения' },
-  'СП 44.13330': { edition: 'СП 44.13330.2011 (с изм.)', title: 'Административные и бытовые здания' },
-  'СП 45.13330': { edition: 'СП 45.13330.2017', title: 'Земляные сооружения, основания и фундаменты' },
-  'СП 48.13330': { edition: 'СП 48.13330.2019', title: 'Организация строительства' },
-  'СП 50.13330': { edition: 'СП 50.13330.2024', title: 'Тепловая защита зданий' },
-  'СП 60.13330': { edition: 'СП 60.13330.2020', title: 'Отопление, вентиляция и кондиционирование воздуха' },
-  'СП 63.13330': { edition: 'СП 63.13330.2018 (с изм.)', title: 'Бетонные и железобетонные конструкции' },
-  'СП 64.13330': { edition: 'СП 64.13330.2017 (с изм.)', title: 'Деревянные конструкции' },
-  'СП 70.13330': { edition: 'СП 70.13330.2012 (с изм.)', title: 'Несущие и ограждающие конструкции' },
-  'СП 76.13330': { edition: 'СП 76.13330.2016', title: 'Электротехнические устройства' },
-  'СП 126.13330': { edition: 'СП 126.13330.2017', title: 'Геодезические работы в строительстве' },
-  'СП 131.13330': { edition: 'СП 131.13330.2025', title: 'Строительная климатология' },
-  'СП 164.1325800': { edition: 'СП 164.1325800.2014', title: 'Усиление железобетонных конструкций композитными материалами' },
-  'СП 433.1325800': { edition: 'СП 433.1325800.2016', title: 'Огнезащита стальных конструкций' },
-  'СП 468.1325800': { edition: 'СП 468.1325800.2019', title: 'Бетонные и железобетонные конструкции. Правила сохранения и восстановления' },
-};
+export const SP_EDITION_REGISTRY: Record<string, SpEditionRegistryEntry> = (() => {
+  const registry: Record<string, SpEditionRegistryEntry> = {};
+  for (const item of NORM_CATALOG) {
+    if (item.type !== 'SP' || registry[item.key]) continue;
+    const current = getCurrentNormCatalogEntry(item.key);
+    if (!current) continue;
+    registry[item.key] = {
+      edition: formatNormEdition(current),
+      title: current.title,
+      designation: current.designation,
+      status: current.status,
+      verified: current.verified,
+      effectiveFrom: current.effectiveFrom,
+      effectiveTo: current.effectiveTo,
+      supersededBy: current.supersededBy,
+      amendmentsSummary: current.amendments.map(a => a.number ? `Изм. № ${a.number}` : (a.order ?? '')).filter(Boolean).join('; '),
+    };
+  }
+  return registry;
+})();
 
 const VERIFICATION_LABELS: Record<string, string> = {
   verified: 'Проверен',
@@ -61,18 +76,157 @@ export function extractSpDesignations(text: string): string[] {
 export interface NormEditionUse {
   /** Обозначение без года: «СП 63.13330». */
   designation: string;
-  /** Редакция с годом: «СП 63.13330.2018 (с изм.)». */
+  /** Редакция с учётом изменений: «СП 63.13330.2018 (с Изм. № 1, 2)». */
   edition: string;
   title: string;
   /** Пункты и ссылки, где документ применён в шагах расчёта. */
   clauses: string[];
   /** Статус проверки редакции по снимку/модулю. */
   status: string;
+  /** Машиночитаемый статус: действует, заменён, устаревшая редакция или требует сверки. */
+  statusCode?: 'active' | 'superseded' | 'outdated' | 'unverified';
+  /** Действующая редакция по каталогу (если в расчёте указана устаревшая). */
+  currentEdition?: string;
+  /** Текст предупреждения о замене/устаревшей редакции. */
+  warning?: string;
+}
+
+interface ResolvedReference {
+  key: string;
+  entry: NormCatalogEntry | null;
+  current: NormCatalogEntry | null;
+  statusCode: 'active' | 'superseded' | 'outdated' | 'unverified' | null;
+  warning: string | null;
+}
+
+function withYear(key: string, year: string): string {
+  return key.startsWith('ГОСТ') ? `${key}-${year}` : `${key}.${year}`;
+}
+
+function resolveReference(key: string, year: string | null, designation: string): ResolvedReference {
+  const current = getCurrentNormCatalogEntry(key);
+  if (!current) return { key, entry: null, current: null, statusCode: null, warning: null };
+  const exact = year ? findNormCatalogEntry(designation) : current;
+  if (exact && (exact.status === 'superseded' || exact.status === 'cancelled')) {
+    const replacement = exact.supersededBy ?? current.designation;
+    const since = current.effectiveFrom ? ` (действует с ${formatNormDate(current.effectiveFrom)})` : '';
+    return {
+      key,
+      entry: exact,
+      current,
+      statusCode: 'superseded',
+      warning: `Документ ${exact.designation} заменён${exact.supersededBy ? ` на ${exact.supersededBy}` : ''}${since}; в расчёте использована недействующая редакция — обновите ссылки и пересчитайте по ${replacement}.`,
+    };
+  }
+  if (exact && exact.designation !== current.designation) {
+    return {
+      key,
+      entry: exact,
+      current,
+      statusCode: 'outdated',
+      warning: `В расчёте указана редакция ${exact.designation}; действующая редакция — ${formatNormEdition(current)}${current.effectiveFrom ? ` (введена ${formatNormDate(current.effectiveFrom)})` : ''}. Обновите ссылки и пересчитайте по действующей редакции.`,
+    };
+  }
+  if (!exact && year && current.designation !== designation) {
+    return {
+      key,
+      entry: null,
+      current,
+      statusCode: 'outdated',
+      warning: `В расчёте указана редакция ${designation}; действующая редакция — ${formatNormEdition(current)}${current.effectiveFrom ? ` (введена ${formatNormDate(current.effectiveFrom)})` : ''}. Обновите ссылки и пересчитайте по действующей редакции.`,
+    };
+  }
+  const entry = exact ?? current;
+  return {
+    key,
+    entry,
+    current,
+    statusCode: entry.verified ? 'active' : 'unverified',
+    warning: null,
+  };
+}
+
+/** Годы редакций, упомянутые в строке (например, «СП 131.13330.2020» или «2020»). */
+function extractEditionYear(text: string): string | null {
+  const match = text.match(/\b((?:19|20)\d{2})\b/);
+  return match ? match[1] : null;
+}
+
+/** Собирает предупреждения о заменённых и устаревших редакциях, использованных в расчёте. */
+export function collectNormWarnings(
+  task: Pick<CalculationTask, 'currentSnapshot' | 'inputs' | 'title'>,
+): string[] {
+  const warnings = new Set<string>();
+  const snap = task.currentSnapshot;
+
+  const compactText = (value: string) => value.toLowerCase().replace(/[\s.\-–—]/g, '');
+  const stepsText = (snap?.steps ?? []).map(step => step.clauseRef ?? '').join(' ');
+  const considerWithReplacementCheck = (refs: ReturnType<typeof extractNormReferences>, sourceText: string) => {
+    const compactSource = compactText(sourceText);
+    for (const ref of refs) {
+      const resolved = resolveReference(ref.key, ref.year, ref.designation);
+      if (!resolved.warning) continue;
+      const replacement = resolved.entry?.supersededBy;
+      if (replacement) {
+        const replacementRef = extractNormReferences(replacement)[0];
+        if (replacementRef && compactSource.includes(compactText(replacementRef.designation))) continue;
+      }
+      warnings.add(resolved.warning);
+    }
+  };
+
+  for (const doc of snap?.normativeDocuments ?? []) {
+    const text = `${doc.designation} ${doc.edition ?? ''}`;
+    const refs = extractNormReferences(text);
+    for (const ref of refs) {
+      let { year, designation } = ref;
+      if (!year) {
+        const editionYear = extractEditionYear(doc.edition ?? '');
+        if (editionYear && findNormCatalogEntry(withYear(ref.key, editionYear))) {
+          year = editionYear;
+          designation = withYear(ref.key, editionYear);
+        }
+      }
+      const resolved = resolveReference(ref.key, year, designation);
+      if (!resolved.warning) continue;
+      const replacement = resolved.entry?.supersededBy;
+      if (replacement) {
+        const replacementRef = extractNormReferences(replacement)[0];
+        if (replacementRef && compactText(stepsText).includes(compactText(replacementRef.designation))) continue;
+      }
+      warnings.add(resolved.warning);
+    }
+  }
+
+  for (const step of snap?.steps ?? []) {
+    const clauseRef = (step.clauseRef ?? '').trim();
+    if (!clauseRef) continue;
+    considerWithReplacementCheck(extractNormReferences(clauseRef), clauseRef);
+  }
+
+  considerWithReplacementCheck(extractNormReferences(task.title ?? ''), task.title ?? '');
+
+  return [...warnings];
+}
+
+function statusForEntry(entry: NormCatalogEntry, current: NormCatalogEntry | null, resolvedStatus: ResolvedReference['statusCode']): { status: string; statusCode: NormEditionUse['statusCode'] } {
+  if (resolvedStatus === 'superseded') {
+    const target = entry.supersededBy ?? current?.designation;
+    return { status: target ? `Заменён — действует ${target}` : 'Заменён', statusCode: 'superseded' };
+  }
+  if (resolvedStatus === 'outdated' && current) {
+    return { status: `Устаревшая редакция — действует ${current.designation}`, statusCode: 'outdated' };
+  }
+  if (resolvedStatus === 'unverified' || !entry.verified) {
+    return { status: `Справочно (требует сверки, каталог от ${NORM_CATALOG_ACTUALITY_LABEL})`, statusCode: 'unverified' };
+  }
+  return { status: `Справочно (каталог от ${NORM_CATALOG_ACTUALITY_LABEL})`, statusCode: 'active' };
 }
 
 /**
  * Собирает перечень нормативных документов и их редакций для расчёта:
  * из снимка (normativeDocuments) и из ссылок шагов (clauseRef).
+ * Редакции выводятся с учётом изменений по встроенному каталогу нормативной базы.
  */
 export function collectNormEditions(
   task: Pick<CalculationTask, 'currentSnapshot' | 'inputs' | 'title'>,
@@ -81,42 +235,100 @@ export function collectNormEditions(
   const map = new Map<string, NormEditionUse>();
 
   for (const doc of snap?.normativeDocuments ?? []) {
-    const key = normalizeSpDesignation(doc.designation) ?? doc.designation;
-    const reg = SP_EDITION_REGISTRY[key];
+    const refs = extractNormReferences(`${doc.designation} ${doc.edition ?? ''}`);
+    const ref = refs[0];
+    const key = ref?.key ?? normalizeSpDesignation(doc.designation) ?? doc.designation;
+    let year = ref?.year ?? null;
+    let designation = ref?.designation ?? doc.designation;
+    if (ref && !year) {
+      const editionYear = extractEditionYear(doc.edition ?? '');
+      if (editionYear && findNormCatalogEntry(withYear(ref.key, editionYear))) {
+        year = editionYear;
+        designation = withYear(ref.key, editionYear);
+      }
+    }
+    const resolved = ref ? resolveReference(ref.key, year, designation) : { key, entry: null, current: null, statusCode: null, warning: null };
+    const entry = resolved.entry ?? resolved.current;
+    const statusBase = VERIFICATION_LABELS[doc.verification] ?? (doc.verification?.trim() || 'Не проверен');
+    let status = statusBase;
+    let statusCode: NormEditionUse['statusCode'];
+    let warning: string | undefined;
+    if (resolved.statusCode === 'superseded' || resolved.statusCode === 'outdated') {
+      const target = resolved.current?.designation ?? resolved.entry?.supersededBy;
+      status = resolved.statusCode === 'superseded'
+        ? (target ? `Заменён — действует ${target}` : 'Заменён')
+        : `Устаревшая редакция — действует ${target ?? 'новая редакция'}`;
+      statusCode = resolved.statusCode;
+      warning = resolved.warning ?? undefined;
+    } else if (doc.verification === 'derived' && entry) {
+      const info = statusForEntry(entry, resolved.current, resolved.statusCode);
+      status = info.status;
+      statusCode = info.statusCode;
+    } else if (doc.verification === 'verified') {
+      statusCode = 'active';
+    } else if (doc.verification === 'superseded') {
+      statusCode = 'superseded';
+    } else {
+      statusCode = entry ? (entry.verified ? 'active' : 'unverified') : 'unverified';
+    }
     map.set(key, {
       designation: key,
-      edition: doc.edition?.trim() || reg?.edition || 'редакция не указана',
-      title: reg?.title ?? '',
+      edition: doc.edition?.trim() || (entry ? formatNormEdition(entry) : 'редакция не указана'),
+      title: entry?.title ?? '',
       clauses: [],
-      status: VERIFICATION_LABELS[doc.verification] ?? (doc.verification?.trim() || 'Не проверен'),
+      status,
+      statusCode,
+      currentEdition: resolved.current ? formatNormEdition(resolved.current) : undefined,
+      warning,
     });
   }
 
   for (const step of snap?.steps ?? []) {
     const clauseRef = (step.clauseRef ?? '').trim();
     if (!clauseRef) continue;
-    for (const key of extractSpDesignations(clauseRef)) {
-      let entry = map.get(key);
-      if (!entry) {
-        const reg = SP_EDITION_REGISTRY[key];
-        entry = {
-          designation: key,
-          edition: reg?.edition ?? 'редакция не указана — сверьте с нормативной базой',
-          title: reg?.title ?? '',
+    for (const ref of extractNormReferences(clauseRef)) {
+      const resolved = resolveReference(ref.key, ref.year, ref.designation);
+      const entry = resolved.entry ?? resolved.current;
+      let use = map.get(ref.key);
+      if (!use) {
+        let edition: string;
+        if (resolved.statusCode === 'superseded' && resolved.entry) edition = formatNormEdition(resolved.entry);
+        else if (resolved.current) edition = formatNormEdition(resolved.current);
+        else edition = 'редакция не указана — сверьте с нормативной базой';
+        const statusInfo = entry
+          ? statusForEntry(entry, resolved.current, resolved.statusCode)
+          : { status: VERIFICATION_LABELS.unverified, statusCode: 'unverified' as const };
+        use = {
+          designation: ref.key,
+          edition,
+          title: entry?.title ?? '',
           clauses: [],
-          status: reg ? VERIFICATION_LABELS.derived : VERIFICATION_LABELS.unverified,
+          status: statusInfo.status,
+          statusCode: statusInfo.statusCode,
+          currentEdition: resolved.current ? formatNormEdition(resolved.current) : undefined,
+          warning: resolved.warning ?? undefined,
         };
-        map.set(key, entry);
+        map.set(ref.key, use);
       }
-      if (!entry.clauses.includes(clauseRef)) entry.clauses.push(clauseRef);
+      if (!use.clauses.includes(clauseRef)) use.clauses.push(clauseRef);
+      if (use && (resolved.statusCode === 'superseded' || resolved.statusCode === 'outdated') && use.statusCode !== resolved.statusCode) {
+        const target = resolved.current?.designation ?? resolved.entry?.supersededBy;
+        use.status = resolved.statusCode === 'superseded'
+          ? (target ? `Заменён — действует ${target}` : 'Заменён')
+          : `Устаревшая редакция — действует ${target ?? 'новая редакция'}`;
+        use.statusCode = resolved.statusCode;
+        use.warning = resolved.warning ?? use.warning;
+        use.currentEdition = resolved.current ? formatNormEdition(resolved.current) : use.currentEdition;
+        if (resolved.entry) use.edition = formatNormEdition(resolved.entry);
+      }
     }
   }
 
   for (const entry of map.values()) {
     if (entry.clauses.length === 0) {
-      const fromTitle = extractSpDesignations(task.title ?? '');
-      for (const key of fromTitle) {
-        if (key === entry.designation) entry.clauses.push('упомянут в наименовании расчёта');
+      const fromTitle = extractNormReferences(task.title ?? '');
+      for (const ref of fromTitle) {
+        if (ref.key === entry.designation) entry.clauses.push('упомянут в наименовании расчёта');
       }
     }
   }
@@ -130,11 +342,18 @@ export function deriveNormDocumentsFromSteps(
 ): Array<{ id: string; designation: string; edition: string; verification: string }> {
   const found = new Map<string, { id: string; designation: string; edition: string; verification: string }>();
   for (const step of steps) {
-    for (const key of extractSpDesignations(step.clauseRef ?? '')) {
-      if (found.has(key)) continue;
-      const reg = SP_EDITION_REGISTRY[key];
-      if (!reg) continue;
-      found.set(key, { id: `sp:${key}`, designation: key, edition: reg.edition, verification: 'derived' });
+    for (const ref of extractNormReferences(step.clauseRef ?? '')) {
+      if (found.has(ref.key)) continue;
+      const target = ref.year
+        ? findNormCatalogEntry(ref.designation) ?? getCurrentNormCatalogEntry(ref.key)
+        : getCurrentNormCatalogEntry(ref.key);
+      if (!target) continue;
+      found.set(ref.key, {
+        id: `${target.type === 'SP' ? 'sp' : 'gost'}:${ref.key}`,
+        designation: ref.key,
+        edition: formatNormEdition(target),
+        verification: 'derived',
+      });
     }
   }
   return [...found.values()];

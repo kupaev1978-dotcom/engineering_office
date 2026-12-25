@@ -117,7 +117,7 @@ describe('fire resistance check (SP 2.13130)', () => {
 
     expect(res.steps).toHaveLength(4);
     expect(res.steps[0].clauseRef).toBe('СП 2.13130');
-    expect(res.steps.slice(1).every(s => s.clauseRef === 'СП 2.13130; СП 433.1325800.2016')).toBe(true);
+    expect(res.steps.slice(1).every(s => s.clauseRef === 'СП 2.13130; СП 433.1325800.2019')).toBe(true);
     expect(res.steps[1].formula).toContain('t_пр = 10·A/P_обогр');
     expect(res.steps[2].stepTitle).toBe('Подбор огнезащитного покрытия');
     expect(res.steps[2].result).toContain('δ =');

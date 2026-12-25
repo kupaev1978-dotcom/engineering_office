@@ -100,7 +100,7 @@ function Sp20Section() {
 
   return (
     <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
-      <div className="card-title"><div><span className="kicker">СП 20.13330.2016 · СНЕГ И ВЕТЕР</span><h3>Район по городу и снеговая нагрузка на покрытие</h3></div></div>
+      <div className="card-title"><div><span className="kicker">СП 20.13330.2016 (с Изм. № 1–6) · СНЕГ И ВЕТЕР</span><h3>Район по городу и снеговая нагрузка на покрытие</h3></div></div>
       <div className="form-grid" style={{ marginTop: 12 }}>
         <label>Поиск города<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Например: Москва, Новосибирск, Сочи…" /></label>
         <label>Город (справочник 91 город)

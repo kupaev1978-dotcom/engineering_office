@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Edit3, Layers, Plus, Trash2 } from 'lucide-react';
+import { Edit3, Layers, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { NormDocument, NormVerification, NormativeProfile } from '../../core/norms/model';
+import { NORM_CATALOG_ACTUALITY_LABEL, NORM_CATALOG_SOURCE_NOTE, formatNormDate, normStatusLabel } from '../../core/norms/normCatalog';
 import { normativeRepository } from '../../infrastructure/database/calculationRepository';
 import { ReferenceBasePanel } from './ReferenceBasePanel';
+import { NormCatalogPanel } from './NormCatalogPanel';
 
 const VERIFICATION_LABELS: Record<NormVerification, string> = {
   unverified: 'Не проверен',
@@ -11,9 +13,10 @@ const VERIFICATION_LABELS: Record<NormVerification, string> = {
 };
 
 export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => void }) {
-  const [view, setView] = useState<'reference' | 'registry'>('reference');
+  const [view, setView] = useState<'catalog' | 'reference' | 'registry'>('catalog');
   const [documents, setDocuments] = useState<NormDocument[]>([]);
   const [profiles, setProfiles] = useState<NormativeProfile[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [type, setType] = useState<'SP' | 'GOST' | 'OTHER'>('SP');
@@ -130,21 +133,37 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
   const toggleDocInProfile = (id: string) =>
     setSelectedDocIds(old => (old.includes(id) ? old.filter(x => x !== id) : [...old, id]));
 
+  const syncBuiltInCatalog = async () => {
+    setSyncing(true);
+    try {
+      const result = await normativeRepository.syncCatalogDocuments();
+      await refresh();
+      onNotify(`Встроенный каталог синхронизирован: добавлено ${result.added}, обновлено ${result.updated}, всего ${result.total} документов.`);
+    } catch {
+      onNotify('Не удалось синхронизировать встроенный каталог.');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
     <>
       <div className="page-heading">
         <div>
           <div className="breadcrumb">Общие справочники</div>
           <h1>Нормативная база и профили</h1>
-          <p>Реестр СП, ГОСТ, изменения, дата актуальности копии, применяемые пункты и профили. Оформление отчётов учитывает ГОСТ Р 21.101-2026.</p>
+          <p>Каталог СП и ГОСТ с действующими редакциями и изменениями (актуальность {NORM_CATALOG_ACTUALITY_LABEL}), реестр документов, дата актуальности копии, применяемые пункты и профили. Оформление отчётов учитывает ГОСТ Р 21.101-2026.</p>
         </div>
       </div>
 
       <div className="info-banner" style={{ marginBottom: 14 }}>
-        <b>СПДС / ГОСТ Р 21.101-2026:</b> каждый расчётный снимок фиксирует применённую редакцию норм и не пересчитывается автоматически при изменении справочника. Полные тексты стандартов добавляются пользователем при наличии прав использования.
+        <b>СПДС / ГОСТ Р 21.101-2026:</b> каждый расчётный снимок фиксирует применённую редакцию норм и не пересчитывается автоматически при изменении справочника. Встроенный каталог актуален на {NORM_CATALOG_ACTUALITY_LABEL}; при использовании заменённого документа расчёт выводит предупреждение в блоке границ применимости. {NORM_CATALOG_SOURCE_NOTE}
       </div>
 
       <div className="quick-chip-row" style={{ marginBottom: 14 }}>
+        <button type="button" className="quick-chip" style={view === 'catalog' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('catalog')}>
+          Каталог норм и изменений
+        </button>
         <button type="button" className="quick-chip" style={view === 'reference' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('reference')}>
           Справочники СП 20, сортаменты, коэффициенты и допуски
         </button>
@@ -153,8 +172,31 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
         </button>
       </div>
 
-      {view === 'reference' ? <ReferenceBasePanel /> : (
+      {view === 'catalog' && <NormCatalogPanel />}
+
+      {view === 'reference' && <ReferenceBasePanel />}
+
+      {view === 'registry' && (
       <>
+      <section className="surface-card settings-section">
+        <div className="card-title">
+          <div>
+            <span className="kicker">ВСТРОЕННЫЙ РЕЕСТР · КАТАЛОГ ОТ {NORM_CATALOG_ACTUALITY_LABEL}</span>
+            <h3>Заполнить реестр документами из каталога</h3>
+          </div>
+          <RefreshCw size={18} />
+        </div>
+        <p className="muted-copy" style={{ marginTop: 8 }}>
+          Переносит встроенный каталог СП и ГОСТ в личный реестр для профилей и снимков расчётов. Пользовательские документы не изменяются;
+          записи каталога обновляются до версии от {NORM_CATALOG_ACTUALITY_LABEL}. В реестре сейчас встроенных записей: {documents.filter(doc => doc.builtIn).length}.
+        </p>
+        <div className="section-actions" style={{ marginTop: 12 }}>
+          <button className="primary-button" disabled={syncing} onClick={() => void syncBuiltInCatalog()}>
+            <RefreshCw size={15} /> {syncing ? 'Синхронизация…' : 'Заполнить / обновить встроенный реестр'}
+          </button>
+        </div>
+      </section>
+
       <section className="surface-card settings-section">
         <div className="card-title"><div><span className="kicker">РЕЕСТР ДОКУМЕНТОВ</span><h3>{editingDocId ? 'Редактировать документ' : 'Добавить нормативный документ'}</h3></div></div>
         <div className="form-grid">
@@ -179,7 +221,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
 
       <section className="surface-card settings-section">
         <div className="card-title"><div><span className="kicker">ДОКУМЕНТЫ</span><h3>Записи · {documents.length}</h3></div></div>
-        {documents.length === 0 ? <p className="muted-copy">Реестр пока пуст. Документы добавляются вручную; автоматическое заполнение не выполняется.</p> : (
+        {documents.length === 0 ? <p className="muted-copy">Реестр пока пуст. Нажмите «Заполнить / обновить встроенный реестр», чтобы перенести документы из каталога, или добавьте документ вручную.</p> : (
           <div className="table-wrap">
             <table className="data-table">
               <thead><tr><th>Тип</th><th>Обозначение</th><th>Наименование / пункты</th><th>Редакция и поправки</th><th>Статус</th><th></th></tr></thead>
@@ -187,10 +229,17 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
                 {documents.map(doc => (
                   <tr key={doc.id}>
                     <td>{doc.type === 'SP' ? 'СП' : doc.type === 'GOST' ? 'ГОСТ' : 'Другой'}</td>
-                    <td><b>{doc.designation}</b>{doc.effectiveFrom && <small className="muted-copy">введён {doc.effectiveFrom}</small>}{doc.copyVerifiedAt && <small className="muted-copy">копия от {doc.copyVerifiedAt}</small>}</td>
-                    <td>{doc.title}{doc.clauses && <small className="muted-copy">Пункты: {doc.clauses}</small>}{doc.usedInModules?.length ? <small className="muted-copy">Модули: {doc.usedInModules.join(', ')}</small> : null}</td>
-                    <td>{doc.edition}{doc.amendments && <small className="muted-copy">{doc.amendments}</small>}{doc.sourceUrl && <small className="muted-copy">Источник: {doc.sourceUrl}</small>}</td>
                     <td>
+                      <b>{doc.designation}</b>{doc.builtIn && <span className="status-pill" style={{ marginLeft: 6 }}>каталог</span>}
+                      {doc.effectiveFrom && <small className="muted-copy">введён {formatNormDate(doc.effectiveFrom)}</small>}
+                      {doc.effectiveTo && <small className="muted-copy">действовал до {formatNormDate(doc.effectiveTo)}</small>}
+                      {doc.copyVerifiedAt && <small className="muted-copy">копия от {formatNormDate(doc.copyVerifiedAt)}</small>}
+                      {doc.supersededBy && <small className="muted-copy">заменён на {doc.supersededBy}</small>}
+                    </td>
+                    <td>{doc.title}{doc.clauses && <small className="muted-copy">Пункты: {doc.clauses}</small>}{doc.usedInModules?.length ? <small className="muted-copy">Модули: {doc.usedInModules.join(', ')}</small> : null}</td>
+                    <td>{doc.edition}{doc.amendments && <small className="muted-copy">{doc.amendments}</small>}{doc.sourceUrl && <small className="muted-copy">Источник: {doc.sourceUrl}</small>}{doc.notes && <small className="muted-copy">{doc.notes}</small>}</td>
+                    <td>
+                      {doc.status && <div style={{ marginBottom: 6 }}><span className={`status-pill ${doc.verification === 'verified' && doc.status === 'active' ? 'verified' : doc.status === 'active' ? 'warning' : 'superseded'}`}>{normStatusLabel(doc.status)}{doc.status === 'superseded' && doc.supersededBy ? ` → ${doc.supersededBy}` : ''}</span></div>}
                       <select
                         aria-label={`Статус ${doc.designation}`}
                         value={doc.verification}

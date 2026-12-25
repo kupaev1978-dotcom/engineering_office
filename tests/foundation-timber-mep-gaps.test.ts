@@ -242,7 +242,7 @@ describe('СП 14 · сейсмика с кручением и СП 2.13130/468/
       memberKind: 'steel', buildingDegree: 'II', loadUtilization: 0.7,
       areaCm2: 32.7, heatedPerimeterCm: 95,
     });
-    expect(steel.steps.some(s => s.clauseRef?.includes('СП 433.1325800.2016'))).toBe(true);
+    expect(steel.steps.some(s => s.clauseRef?.includes('СП 433.1325800.2019'))).toBe(true);
     expect(steel.passes).toBe(true);
   });
 });

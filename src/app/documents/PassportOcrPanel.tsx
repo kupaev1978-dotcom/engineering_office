@@ -410,7 +410,7 @@ export function PassportOcrPanel({
           </label>
           <label>
             ГОСТ / ТУ <ConfidenceBadge status={badge('standard')} />
-            <input value={form.standard} onChange={event => patchForm({ standard: event.target.value })} placeholder="ГОСТ 7473-2010" />
+            <input value={form.standard} onChange={event => patchForm({ standard: event.target.value })} placeholder="ГОСТ 7473-2026" />
           </label>
           <label>
             Дата поставки <ConfidenceBadge status={badge('date')} />
