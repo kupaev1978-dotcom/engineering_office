@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Compass, Download, Edit3, FilePlus2, FileText, Flame, Import, Lock, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
+import { Camera, Compass, Download, Edit3, FilePlus2, FileSpreadsheet, FileText, Flame, Import, Lock, PackageCheck, Plus, Thermometer, Trash2, Upload } from 'lucide-react';
 import type { CalculationTask } from '../../core/calculations/model';
 import type { ConstructionElement, Project, ProjectRegistry } from '../../core/projects/model';
 import type { ConcreteClassId } from '../../core/field/rebar';
@@ -99,6 +99,24 @@ import { escHtml, fmt, parseNum, stamp, uid } from './documentsFormat';
 import { useTeamMemberForProject } from './useTeamMemberForProject';
 import { DocumentsHubCards } from './DocumentsHubCards';
 import { DocumentsNoProjectPanels } from './DocumentsNoProjectPanels';
+import { EstimateRatePicker } from '../shared/EstimateRatePicker';
+import {
+  ESTIMATE_BASE_REGION_ID,
+  ESTIMATE_COEFFICIENTS,
+  ESTIMATE_RATES,
+  ESTIMATE_SOURCE_NOTE,
+  REGIONAL_INDEXES,
+  estimateUnitRate,
+  findEstimateRate,
+  findRegionalIndex,
+} from '../../core/norms/estimateRates';
+import {
+  buildEstimateObjectSummary,
+  buildEstimateXlsx,
+  calculateEstimate,
+  recalculateWorkItemsForEstimate,
+  type EstimateSettings,
+} from '../../core/pto/estimate';
 
 /** Экраны раздела и их области доступа вынесены в documentsConfig.ts. */
 
@@ -186,6 +204,9 @@ export function DocumentsWorkspace({
   const [normMat, setNormMat] = useState('');
   const [actualMat, setActualMat] = useState('0');
   const [unitRate, setUnitRate] = useState('');
+  const [selectedRateId, setSelectedRateId] = useState('');
+  const [estimateRegionId, setEstimateRegionId] = useState(ESTIMATE_BASE_REGION_ID);
+  const [estimateCoeffRaw, setEstimateCoeffRaw] = useState('1');
   const [workElementId, setWorkElementId] = useState('');
   const [workNote, setWorkNote] = useState('');
   const [ksFromDate, setKsFromDate] = useState('');
@@ -274,6 +295,44 @@ export function DocumentsWorkspace({
   const summary = useMemo(() => summarizeWorkSchedule(workItems), [workItems]);
   const geoSummary = useMemo(() => summarizeGeodeticSurvey(geodeticPoints), [geodeticPoints]);
   const staleVorItems = useMemo(() => findStaleWorkItems(workItems, projectSolids), [workItems, projectSolids]);
+
+  useEffect(() => {
+    setEstimateRegionId(ESTIMATE_BASE_REGION_ID);
+    setEstimateCoeffRaw('1');
+    try {
+      const raw = window.localStorage.getItem(`eo-estimate-settings-${projectId}`);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { regionId?: unknown; coefficient?: unknown };
+      if (typeof parsed.regionId === 'string' && REGIONAL_INDEXES.some(entry => entry.id === parsed.regionId)) {
+        setEstimateRegionId(parsed.regionId);
+      }
+      if (typeof parsed.coefficient === 'number' && Number.isFinite(parsed.coefficient) && parsed.coefficient > 0) {
+        setEstimateCoeffRaw(String(parsed.coefficient));
+      }
+    } catch { /* игнорируем повреждённые настройки сметы */ }
+  }, [projectId]);
+
+  const estimateCoefficient = useMemo(() => {
+    const parsed = parseNum(estimateCoeffRaw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  }, [estimateCoeffRaw]);
+  const estimateRegion = useMemo(() => findRegionalIndex(estimateRegionId), [estimateRegionId]);
+  const estimateSettings = useMemo<EstimateSettings>(
+    () => ({ regionId: estimateRegion.id, coefficient: estimateCoefficient }),
+    [estimateRegion.id, estimateCoefficient],
+  );
+  const estimateSummary = useMemo(
+    () => calculateEstimate(workItems, estimateSettings),
+    [workItems, estimateSettings],
+  );
+  const estimateLinesById = useMemo(
+    () => new Map(estimateSummary.lines.map(line => [line.item.id, line] as const)),
+    [estimateSummary],
+  );
+  const estimateObjectRows = useMemo(
+    () => buildEstimateObjectSummary(workItems, registry, estimateSettings),
+    [workItems, registry, estimateSettings],
+  );
 
   const refresh = async () => {
     if (!projectId) {
@@ -430,12 +489,17 @@ export function DocumentsWorkspace({
     const completed = parseNum(completedQty || '0');
     const normM = normMat.trim() ? parseNum(normMat) : planned;
     const actM = actualMat.trim() ? parseNum(actualMat) : completed;
-    const rate = unitRate.trim() ? parseNum(unitRate) : null;
+    const selectedRate = selectedRateId ? findEstimateRate(selectedRateId) : undefined;
+    const rate = unitRate.trim()
+      ? parseNum(unitRate)
+      : selectedRate
+        ? estimateUnitRate(selectedRate, estimateRegion.index, estimateCoefficient)
+        : null;
     const item: WorkVolumeItem = {
       id: uid(), projectId, elementId: workElementId || null,
       code: code.trim() || `ВОР-${workItems.length + 1}`, name: workName.trim(), unitLabel,
       plannedQuantity: planned, completedQuantity: completed, normativeMaterialQty: normM, actualMaterialQty: actM,
-      unitRateCost: rate, sourceSolidId: null, sourceSolidRevision: null, note: workNote.trim(),
+      unitRateCost: rate, rateCode: selectedRate ? selectedRate.id : null, sourceSolidId: null, sourceSolidRevision: null, note: workNote.trim(),
       createdAt: now, updatedAt: now, revision: 1,
     };
     const v = validateWorkVolumeItem(item);
@@ -443,7 +507,7 @@ export function DocumentsWorkspace({
     setBusy(true);
     try {
       await ptoRepository.saveWorkItem(item);
-      setWorkName(''); setPlannedQty(''); setCompletedQty('0'); setNormMat(''); setActualMat('0'); setUnitRate(''); setWorkNote('');
+      setWorkName(''); setPlannedQty(''); setCompletedQty('0'); setNormMat(''); setActualMat('0'); setUnitRate(''); setSelectedRateId(''); setWorkNote('');
       setCode(`ВОР-${workItems.length + 2}`);
       await refresh();
       onNotify('Позиция ведомости объёмов сохранена.');
@@ -467,13 +531,54 @@ export function DocumentsWorkspace({
     } finally { setBusy(false); }
   };
 
-  const updateWorkFields = async (item: WorkVolumeItem, patch: Partial<Pick<WorkVolumeItem, 'plannedQuantity' | 'completedQuantity' | 'normativeMaterialQty' | 'actualMaterialQty' | 'unitRateCost'>>) => {
+  const updateWorkFields = async (item: WorkVolumeItem, patch: Partial<Pick<WorkVolumeItem, 'plannedQuantity' | 'completedQuantity' | 'normativeMaterialQty' | 'actualMaterialQty' | 'unitRateCost' | 'rateCode' | 'unitLabel'>>) => {
     const updated: WorkVolumeItem = { ...item, ...patch, updatedAt: stamp(), revision: item.revision + 1 };
     const v = validateWorkVolumeItem(updated);
     if (!v.valid) { onNotify(v.errors.join(' ')); return; }
     await ptoRepository.saveWorkItem(updated);
     await refresh();
     onNotify(`Обновлена позиция ${item.code}.`);
+  };
+
+  const selectItemRate = async (item: WorkVolumeItem, rateId: string) => {
+    const rate = rateId ? findEstimateRate(rateId) : undefined;
+    if (!rate) {
+      await updateWorkFields(item, { rateCode: null });
+      return;
+    }
+    await updateWorkFields(item, {
+      rateCode: rate.id,
+      unitLabel: rate.unit,
+      unitRateCost: estimateUnitRate(rate, estimateRegion.index, estimateCoefficient),
+    });
+  };
+
+  const persistEstimateSettings = (regionId: string, coefficient: number) => {
+    try {
+      window.localStorage.setItem(`eo-estimate-settings-${projectId}`, JSON.stringify({ regionId, coefficient }));
+    } catch { /* локальное хранилище недоступно — настройки остаются в сессии */ }
+  };
+
+  const applyEstimateSettings = async (nextRegionId: string, nextCoefficient: number) => {
+    const coefficient = Number.isFinite(nextCoefficient) && nextCoefficient > 0 ? nextCoefficient : 1;
+    const region = findRegionalIndex(nextRegionId);
+    if (region.id === estimateRegion.id && Math.abs(coefficient - estimateCoefficient) < 1e-9) return;
+    setEstimateRegionId(region.id);
+    setEstimateCoeffRaw(String(coefficient));
+    persistEstimateSettings(region.id, coefficient);
+    const updates = recalculateWorkItemsForEstimate(workItems, { regionId: region.id, coefficient });
+    if (updates.length === 0) {
+      onNotify(`Смета пересчитана: ${region.subject}, индекс ${region.index.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await ptoRepository.bulkSaveWorkItems(updates);
+      await refresh();
+      onNotify(`Расценки пересчитаны по субъекту «${region.subject}»: обновлено позиций ${updates.length}.`);
+    } catch (error) {
+      onNotify(error instanceof Error ? `Не удалось пересчитать смету: ${error.message}` : 'Не удалось пересчитать смету.');
+    } finally { setBusy(false); }
   };
 
   const addAcceptance = async () => {
@@ -495,6 +600,30 @@ export function DocumentsWorkspace({
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url; a.download = `vor-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
+  };
+
+  const exportEstimateXlsx = async () => {
+    if (!projectId || workItems.length === 0) return;
+    const projName = projects.find(p => p.id === projectId)?.name ?? 'Проект';
+    const objectName = registry?.objects?.find(obj => obj.projectId === projectId)?.name ?? '';
+    const today = new Date().toISOString().slice(0, 10);
+    const blob = buildEstimateXlsx({
+      projectName: projName,
+      objectName,
+      workItems,
+      settings: estimateSettings,
+      registry,
+      date: today,
+    });
+    const safe = projName.replace(/[^\p{L}\p{N}-]+/gu, '_') || 'project';
+    const fileName = `smeta-${safe}-${today}.xlsx`;
+    try {
+      const outcome = await deliverExportFile(blob, fileName, false, `Смета по объекту · ${projName}`);
+      if (outcome === 'shared') onNotify(`Файл ${fileName} отправлен.`);
+      else if (outcome === 'downloaded') onNotify(`Файл ${fileName} скачан.`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Не удалось выгрузить смету.');
+    }
   };
 
   const exportKs6aCsv = () => {
@@ -1158,6 +1287,108 @@ export function DocumentsWorkspace({
 
               <section className="surface-card settings-section">
                 <div className="card-title">
+                  <div>
+                    <span className="kicker">СМЕТА ПО ОБЪЕКТУ · УКРУПНЁННЫЕ РАСЦЕНКИ И РЕГИОНАЛЬНЫЕ ИНДЕКСЫ</span>
+                    <h3>Сметная стоимость, структура цены и сводка по объекту</h3>
+                    <p className="muted-copy">
+                      Укрупнённые расценки по видам работ с пересчётом по субъекту РФ и коэффициентом условий.
+                      Позиции ВОР, привязанные к справочнику, пересчитываются автоматически; ручные расценки сохраняются.
+                    </p>
+                  </div>
+                  <FileSpreadsheet size={19} />
+                </div>
+                <div className="form-grid" style={{ marginTop: 12 }}>
+                  <label className="form-wide">Субъект РФ (региональный индекс)
+                    <select
+                      value={estimateRegion.id}
+                      onChange={event => void applyEstimateSettings(event.target.value, estimateCoefficient)}
+                      disabled={busy || accessReadOnly}
+                    >
+                      {REGIONAL_INDEXES.map(entry => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.subject} · индекс {entry.index.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>Типовой коэффициент условий
+                    <select
+                      value={ESTIMATE_COEFFICIENTS.find(item => Math.abs(item.coefficient - estimateCoefficient) < 1e-9)?.id ?? 'custom'}
+                      onChange={event => {
+                        const preset = ESTIMATE_COEFFICIENTS.find(item => item.id === event.target.value);
+                        if (preset) void applyEstimateSettings(estimateRegion.id, preset.coefficient);
+                      }}
+                      disabled={busy || accessReadOnly}
+                    >
+                      {ESTIMATE_COEFFICIENTS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label} · ×{item.coefficient.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</option>
+                      ))}
+                      <option value="custom">Индивидуальный коэффициент</option>
+                    </select>
+                  </label>
+                  <label>Коэффициент условий работ
+                    <input
+                      inputMode="decimal"
+                      value={estimateCoeffRaw}
+                      onChange={event => setEstimateCoeffRaw(event.target.value)}
+                      onBlur={() => { void applyEstimateSettings(estimateRegion.id, estimateCoefficient); }}
+                      disabled={busy || accessReadOnly}
+                    />
+                  </label>
+                </div>
+                <div className="metric-grid" style={{ marginTop: 12 }}>
+                  <div className="metric-card"><span>Сметная стоимость (план)</span><b>{fmt(estimateSummary.plannedCostRub, 0)} ₽</b><small>Освоено: {fmt(estimateSummary.completedCostRub, 0)} ₽</small></div>
+                  <div className="metric-card"><span>Регион и индекс</span><b>{estimateRegion.index.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</b><small>{estimateRegion.subject} · коэффициент ×{estimateSummary.coefficient.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</small></div>
+                  <div className="metric-card"><span>Позиции по справочнику / вручную</span><b>{estimateSummary.baseLinkedItems} / {estimateSummary.manualItems}</b><small>без расценки: {estimateSummary.unpricedItems} · всего: {workItems.length}</small></div>
+                  <div className="metric-card"><span>Выполнено по смете</span><b>{estimateSummary.plannedCostRub > 0 ? `${fmt((estimateSummary.completedCostRub / estimateSummary.plannedCostRub) * 100, 1)}%` : '—'}</b><small>Смета без НДС, справочный уровень цен</small></div>
+                </div>
+                <div className="table-wrap" style={{ marginTop: 12 }}>
+                  <table className="data-table">
+                    <thead><tr><th>Статья затрат</th><th>Сумма, ₽</th><th>Доля, %</th></tr></thead>
+                    <tbody>
+                      {([
+                        ['Материалы', estimateSummary.structure.materialsRub, estimateSummary.structureSharesPct.materialsPct],
+                        ['Оплата труда', estimateSummary.structure.laborRub, estimateSummary.structureSharesPct.laborPct],
+                        ['Эксплуатация машин и механизмов', estimateSummary.structure.machineryRub, estimateSummary.structureSharesPct.machineryPct],
+                        ['Накладные расходы', estimateSummary.structure.overheadRub, estimateSummary.structureSharesPct.overheadPct],
+                        ['Сметная прибыль', estimateSummary.structure.profitRub, estimateSummary.structureSharesPct.profitPct],
+                        ['Ручные расценки (вне структуры)', estimateSummary.structure.manualRub, estimateSummary.structureSharesPct.manualPct],
+                      ] as const).map(([label, amount, share]) => (
+                        <tr key={label}><td>{label}</td><td>{fmt(amount, 2)}</td><td>{fmt(share, 1)}</td></tr>
+                      ))}
+                      <tr><td><b>Итого сметная стоимость</b></td><td><b>{fmt(estimateSummary.plannedCostRub, 2)}</b></td><td><b>{estimateSummary.plannedCostRub > 0 ? '100,0' : '—'}</b></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                {estimateObjectRows.length > 0 && (
+                  <div className="table-wrap" style={{ marginTop: 12 }}>
+                    <table className="data-table">
+                      <thead><tr><th>Сводка по объекту</th><th>Позиций</th><th>План, ₽</th><th>Освоено, ₽</th><th>Выполнение, %</th><th>Доля, %</th></tr></thead>
+                      <tbody>
+                        {estimateObjectRows.map(row => (
+                          <tr key={row.objectName}>
+                            <td><b>{row.objectName}</b></td>
+                            <td>{row.itemsCount}</td>
+                            <td>{fmt(row.plannedCostRub, 2)}</td>
+                            <td>{fmt(row.completedCostRub, 2)}</td>
+                            <td>{fmt(row.progressPct, 1)}</td>
+                            <td>{fmt(row.costSharePct, 1)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="section-actions" style={{ marginTop: 12 }}>
+                  <button type="button" className="primary-button" disabled={busy || workItems.length === 0} onClick={() => void exportEstimateXlsx()}>
+                    <FileSpreadsheet size={15} /> Смета и сводка по объекту (.xlsx)
+                  </button>
+                  <span className="muted-copy" style={{ alignSelf: 'center' }}>{ESTIMATE_SOURCE_NOTE}</span>
+                </div>
+              </section>
+
+              <section className="surface-card settings-section">
+                <div className="card-title">
                   <div><span className="kicker">ВЕДОМОСТЬ ОБЪЁМОВ РАБОТ</span><h3>Добавить позицию или загрузить из 3D-моделей</h3></div>
                   <button className="secondary-button" disabled={busy} onClick={() => void importFromSolids()}><Import size={15} /> Импорт из 3D-моделей</button>
                 </div>
@@ -1165,11 +1396,25 @@ export function DocumentsWorkspace({
                   <label>Код / шифр<input value={code} onChange={e => setCode(e.target.value)} /></label>
                   <label>Единица<select value={unitLabel} onChange={e => setUnitLabel(e.target.value as WorkUnitLabel)}>{WORK_UNIT_LABELS.map(u => <option key={u} value={u}>{u}</option>)}</select></label>
                   <label className="form-wide">Наименование работы / конструкции<input value={workName} onChange={e => setWorkName(e.target.value)} placeholder="Например, Бетонирование плиты перекрытия Пм-1" /></label>
+                  <EstimateRatePicker
+                    label="Расценка из справочника укрупнённых расценок (опц.)"
+                    wide
+                    value={selectedRateId || undefined}
+                    regionIndex={estimateRegion.index}
+                    coefficient={estimateCoefficient}
+                    onSelect={rate => {
+                      if (!rate) { setSelectedRateId(''); return; }
+                      setSelectedRateId(rate.id);
+                      setUnitLabel(rate.unit);
+                      setUnitRate(String(estimateUnitRate(rate, estimateRegion.index, estimateCoefficient)));
+                      if (!workName.trim()) setWorkName(rate.name);
+                    }}
+                  />
                   <label>Объём по плану<input inputMode="decimal" value={plannedQty} onChange={e => setPlannedQty(e.target.value)} placeholder="48.5" /></label>
                   <label>Выполнено факт<input inputMode="decimal" value={completedQty} onChange={e => setCompletedQty(e.target.value)} /></label>
                   <label>Норма расхода мат. (М-29)<input inputMode="decimal" value={normMat} onChange={e => setNormMat(e.target.value)} placeholder="Авто = план" /></label>
                   <label>Факт расхода материала<input inputMode="decimal" value={actualMat} onChange={e => setActualMat(e.target.value)} /></label>
-                  <label>Расценка за единицу (опц.)<input inputMode="decimal" value={unitRate} onChange={e => setUnitRate(e.target.value)} /></label>
+                  <label>Расценка за единицу (опц.)<input inputMode="decimal" value={unitRate} onChange={e => { setUnitRate(e.target.value); setSelectedRateId(''); }} /></label>
                   <label>Элемент проекта<select value={workElementId} onChange={e => setWorkElementId(e.target.value)}><option value="">Без привязки</option>{projectElements.map(el => <option key={el.id} value={el.id}>{el.code} · {el.name}</option>)}</select></label>
                   <label className="form-wide">Примечание<input value={workNote} onChange={e => setWorkNote(e.target.value)} placeholder="Основание: лист КЖ-5, накладная…" /></label>
                   <button className="primary-button" disabled={busy} onClick={() => void createWorkItem()}><Plus size={16} /> Добавить в ВОР</button>
@@ -1197,12 +1442,13 @@ export function DocumentsWorkspace({
                 {workItems.length === 0 ? <p className="muted-copy">Позиций пока нет. Добавьте вручную или импортируйте из 3D-моделей.</p> : (
                   <div className="table-wrap">
                     <table className="data-table">
-                      <thead><tr><th>Код</th><th>Работа</th><th>План</th><th>Факт (за период)</th><th>Норма / факт мат.</th><th>Расценка</th><th>Откл.</th><th></th></tr></thead>
+                      <thead><tr><th>Код</th><th>Работа</th><th>План</th><th>Факт (за период)</th><th>Норма / факт мат.</th><th>Расценка</th><th>Смета, ₽</th><th>Откл.</th><th></th></tr></thead>
                       <tbody>
                         {workItems.map(item => {
                           const diff = item.actualMaterialQty - item.normativeMaterialQty;
                           const pct = item.plannedQuantity > 0 ? Math.min(999, (item.completedQuantity / item.plannedQuantity) * 100) : 0;
                           const periodSum = sumAcceptancesForItem(acceptances, item.id, ksFromDate || undefined, ksToDate || undefined);
+                          const estimateLine = estimateLinesById.get(item.id);
                           return (
                             <tr key={item.id} data-record-id={item.id}>
                               <td>{item.code}</td>
@@ -1227,9 +1473,31 @@ export function DocumentsWorkspace({
                                 </div>
                               </td>
                               <td>
-                                <div className="inline-fact-edit">
-                                  <input aria-label={`Расценка ${item.code}`} type="number" step="1" placeholder="—" defaultValue={item.unitRateCost ?? ''} onBlur={e => { const raw = e.target.value.trim(); const v = raw === '' ? null : Number(raw); if ((v === null || (Number.isFinite(v) && v >= 0)) && v !== item.unitRateCost) void updateWorkFields(item, { unitRateCost: v }); }} />
+                                <div className="inline-fact-edit" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                                  <input aria-label={`Расценка ${item.code}`} type="number" step="1" placeholder="—" defaultValue={item.unitRateCost ?? ''} onBlur={e => { const raw = e.target.value.trim(); const v = raw === '' ? null : Number(raw); if ((v === null || (Number.isFinite(v) && v >= 0)) && v !== item.unitRateCost) void updateWorkFields(item, { unitRateCost: v, rateCode: null }); }} />
+                                  <select
+                                    aria-label={`Расценка из базы ${item.code}`}
+                                    value={item.rateCode ?? ''}
+                                    onChange={event => void selectItemRate(item, event.target.value)}
+                                    disabled={busy || accessReadOnly}
+                                    style={{ minWidth: 160 }}
+                                  >
+                                    <option value="">— ручная расценка —</option>
+                                    {ESTIMATE_RATES.map(rate => (
+                                      <option key={rate.id} value={rate.id}>{rate.code} · {rate.name} ({rate.unit})</option>
+                                    ))}
+                                  </select>
                                 </div>
+                              </td>
+                              <td>
+                                {estimateLine && estimateLine.appliedRateRub > 0 ? (
+                                  <>
+                                    <b>{fmt(estimateLine.plannedCostRub, 0)} ₽</b>
+                                    <small className="muted-copy">факт {fmt(estimateLine.completedCostRub, 0)} ₽</small>
+                                  </>
+                                ) : (
+                                  <span className="status-pill warning">нет расценки</span>
+                                )}
                               </td>
                               <td style={{ color: diff > 1e-6 ? '#ff8e86' : '#8be3bc' }}>{diff > 0 ? '+' : ''}{fmt(diff, 2)}</td>
                               <td style={{ display: 'flex', gap: 6 }}>

@@ -13,8 +13,9 @@ import {
   createConstructionNotice,
   type ConstructionNoticeRecord,
 } from '../pto/notices';
-import type { FieldInspectionRecord, WorkScheduleTask, WorkVolumeItem } from '../pto/model';
+import type { FieldInspectionRecord, WorkScheduleTask, WorkUnitLabel, WorkVolumeItem } from '../pto/model';
 import type { MaterialBatchRecord } from '../pto/workLogs';
+import { estimateUnitRate, matchEstimateRate, type EstimateRateEntry } from '../norms/estimateRates';
 import {
   STARTER_KITS_INDUSTRIAL,
 } from './starterKitsIndustrial';
@@ -81,7 +82,7 @@ export interface StarterKitStats {
 
 export function starterKitStats(kit: StarterKit): StarterKitStats {
   const durationDays = kit.works.reduce((sum, work) => sum + Math.max(1, work.durationDays), 0);
-  const estimatedCost = kit.works.reduce((sum, work) => sum + work.quantity * work.cost, 0);
+  const estimatedCost = kit.works.reduce((sum, work) => sum + work.quantity * starterKitWorkUnitCost(work), 0);
   return {
     works: kit.works.length,
     elements: kit.elements.length,
@@ -158,6 +159,16 @@ const round2 = (value: number) => Number(value.toFixed(2));
 const uid = () => globalThis.crypto.randomUUID();
 const ttkById = new Map(BUILTIN_TTK_TEMPLATES.map(template => [template.id, template]));
 
+/** Укрупнённая расценка из справочника для работы стартового набора. */
+export function starterKitWorkRate(work: { name: string; unit: WorkUnitLabel }): EstimateRateEntry {
+  return matchEstimateRate(work.name, work.unit);
+}
+
+/** Расценка за единицу для сметы стартового набора по базовому уровню цен (РФ, без НДС). */
+export function starterKitWorkUnitCost(work: { name: string; unit: WorkUnitLabel }): number {
+  return estimateUnitRate(starterKitWorkRate(work), 1, 1);
+}
+
 /** Собирает готовые записи проекта по стартовому набору: ВОР, график, КОКК, ППР, акты, ЖВК, извещения. */
 export function buildStarterKitRecords(kit: StarterKit, args: StarterKitBuildArgs): StarterKitRecordSet {
   const nowIso = new Date().toISOString();
@@ -170,6 +181,8 @@ export function buildStarterKitRecords(kit: StarterKit, args: StarterKitBuildArg
   const workItems: WorkVolumeItem[] = kit.works.map((work, index) => {
     const percent = Math.max(0, Math.min(100, work.completedPercent ?? 0));
     const completedQuantity = round2((work.quantity * percent) / 100);
+    const rate = starterKitWorkRate(work);
+    const unitCost = estimateUnitRate(rate, 1, 1);
     return {
       id: uid(),
       projectId: args.projectId,
@@ -181,10 +194,11 @@ export function buildStarterKitRecords(kit: StarterKit, args: StarterKitBuildArg
       completedQuantity,
       normativeMaterialQty: round2(work.quantity * 1.02),
       actualMaterialQty: round2(completedQuantity * 1.03),
-      unitRateCost: work.cost,
+      unitRateCost: unitCost,
+      rateCode: rate.id,
       sourceSolidId: null,
       sourceSolidRevision: null,
-      note: `Стартовый набор ${kit.code}`,
+      note: `Стартовый набор ${kit.code} · расценка ${rate.code}`,
       createdAt: nowIso,
       updatedAt: nowIso,
       revision: 1,

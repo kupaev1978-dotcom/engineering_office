@@ -18,6 +18,20 @@ import {
   searchCityClimate,
 } from '../../core/norms/cityClimate';
 import {
+  ESTIMATE_BASE_REGION_ID,
+  ESTIMATE_COEFFICIENTS,
+  ESTIMATE_RATE_GROUPS,
+  ESTIMATE_RATES,
+  ESTIMATE_SOURCE_NOTE,
+  REGIONAL_INDEXES,
+  estimateRateStructure,
+  estimateUnitRate,
+  findEstimateRate,
+  findRegionalIndex,
+  searchEstimateRates,
+  searchRegionalIndexes,
+} from '../../core/norms/estimateRates';
+import {
   DUCT_SOURCE_NOTE,
   FASTENER_ROWS,
   FASTENER_SOURCE_NOTE,
@@ -69,7 +83,7 @@ const HUMIDITY_ZONE_LABELS: Record<'dry' | 'normal' | 'wet', string> = {
 
 /** Нормативно-справочная база: СП 20 (снег и ветер по городам), климат по городам, сортаменты, коэффициенты и допуски. */
 export function ReferenceBasePanel() {
-  const [section, setSection] = useState<'sp20' | 'climate' | 'assortments' | 'coefficients' | 'tolerances'>('sp20');
+  const [section, setSection] = useState<'sp20' | 'climate' | 'rates' | 'assortments' | 'coefficients' | 'tolerances'>('sp20');
 
   return (
     <>
@@ -77,11 +91,11 @@ export function ReferenceBasePanel() {
         <div className="card-title">
           <div>
             <span className="kicker">НОРМАТИВНО-СПРАВОЧНАЯ БАЗА · СПРАВОЧНО</span>
-            <h3>Снег и ветер по СП 20, климат по городам, сортаменты, коэффициенты и допуски</h3>
+            <h3>Снег и ветер по СП 20, климат по городам, расценки, сортаменты, коэффициенты и допуски</h3>
             <p className="muted-copy">
               Снеговые и ветровые районы по городам России, климатические данные СП 131 и сейсмичность СП 14,
-              типовые сортаменты ЖБИ, труб, воздуховодов и крепежа, табличные коэффициенты и предельные отклонения
-              с указанием источника. Значения справочные — уточняйте по действующим редакциям СП, ГОСТ и проекту.
+              укрупнённые расценки с региональными индексами, типовые сортаменты ЖБИ, труб, воздуховодов и крепежа,
+              табличные коэффициенты и предельные отклонения с указанием источника. Значения справочные — уточняйте по действующим редакциям СП, ГОСТ и проекту.
             </p>
           </div>
           <BookOpen size={19} />
@@ -90,6 +104,7 @@ export function ReferenceBasePanel() {
           {([
             ['sp20', 'СП 20 · Снег и ветер'],
             ['climate', 'Климат по городам'],
+            ['rates', 'Расценки и индексы'],
             ['assortments', 'Сортаменты ЖБИ, труб, воздуховодов, крепежа'],
             ['coefficients', 'Табличные коэффициенты'],
             ['tolerances', 'Допуски'],
@@ -109,6 +124,7 @@ export function ReferenceBasePanel() {
 
       {section === 'sp20' && <Sp20Section />}
       {section === 'climate' && <CityClimateSection />}
+      {section === 'rates' && <EstimateRatesSection />}
       {section === 'assortments' && <AssortmentsSection />}
       {section === 'coefficients' && <CoefficientsSection />}
       {section === 'tolerances' && <TolerancesSection />}
@@ -319,6 +335,193 @@ function CityClimateSection() {
       <p className="muted-copy" style={{ marginTop: 8 }}>
         {CITY_CLIMATE_SOURCE_NOTE} Показано городов: {rows.length} из {CITY_CLIMATE.length}.
       </p>
+    </section>
+  );
+}
+
+function EstimateRatesSection() {
+  const [subTab, setSubTab] = useState<'rates' | 'regions'>('rates');
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<string>('all');
+  const [rateId, setRateId] = useState<string>(ESTIMATE_RATES[0].id);
+  const [regionId, setRegionId] = useState<string>(ESTIMATE_BASE_REGION_ID);
+  const [coeffRaw, setCoeffRaw] = useState('1');
+  const [regionQuery, setRegionQuery] = useState('');
+  const [regionSelectedId, setRegionSelectedId] = useState<string>('moscow');
+
+  const rates = useMemo(() => searchEstimateRates(query, group), [query, group]);
+  const selectedRate = findEstimateRate(rateId) ?? ESTIMATE_RATES[0];
+  const region = findRegionalIndex(regionId);
+  const coefficient = Math.max(0.01, num(coeffRaw) ?? 1);
+  const appliedRate = estimateUnitRate(selectedRate, region.index, coefficient);
+  const structure = estimateRateStructure(selectedRate, region.index, coefficient);
+  const selectedRegion = findRegionalIndex(regionSelectedId);
+  const regionRows = useMemo(() => searchRegionalIndexes(regionQuery), [regionQuery]);
+
+  return (
+    <section className="surface-card settings-section" style={{ marginBottom: 16 }}>
+      <div className="card-title">
+        <div>
+          <span className="kicker">УКРУПНЁННЫЕ РАСЦЕНКИ И РЕГИОНАЛЬНЫЕ ИНДЕКСЫ · СПРАВОЧНО</span>
+          <h3>База расценок по видам работ, структура цены и индексы субъектов РФ</h3>
+          <p className="muted-copy">
+            Справочник используется в ВОР для подбора расценки, пересчёта сметной стоимости по субъекту и показа структуры цены.
+            Укрупнённые расценки приведены в базовом уровне цен РФ без НДС; региональные индексы — к базовому уровню 1,0.
+          </p>
+        </div>
+      </div>
+      <div className="quick-chip-row" style={{ marginTop: 12 }}>
+        {([
+          ['rates', 'Расценки по видам работ'],
+          ['regions', 'Региональные индексы и коэффициенты'],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className="quick-chip"
+            style={subTab === id ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined}
+            onClick={() => setSubTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {subTab === 'rates' && (
+        <>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <label>Поиск по коду, работе или группе
+              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Например: бетонирование, кладка, кабель…" />
+            </label>
+            <label>Группа работ
+              <select value={group} onChange={e => setGroup(e.target.value)}>
+                <option value="all">Все группы ({ESTIMATE_RATES.length})</option>
+                {ESTIMATE_RATE_GROUPS.map(item => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="form-wide">Расценка для просмотра
+              <select value={selectedRate.id} onChange={e => setRateId(e.target.value)}>
+                {ESTIMATE_RATES.map(rate => (
+                  <option key={rate.id} value={rate.id}>{rate.code} · {rate.name} · {rate.unit}</option>
+                ))}
+              </select>
+            </label>
+            <label>Субъект РФ (региональный индекс)
+              <select value={region.id} onChange={e => setRegionId(e.target.value)}>
+                {REGIONAL_INDEXES.map(entry => (
+                  <option key={entry.id} value={entry.id}>{entry.subject} · {fmt(entry.index, 2)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Коэффициент условий работ
+              <input inputMode="decimal" value={coeffRaw} onChange={e => setCoeffRaw(e.target.value)} />
+            </label>
+          </div>
+
+          <div className="metric-grid" style={{ marginTop: 12 }}>
+            <div className="metric-card"><span>Базовая расценка</span><b>{fmt(selectedRate.baseRateRub, 2)} ₽/{selectedRate.unit}</b><small>{selectedRate.code} · {selectedRate.group}</small></div>
+            <div className="metric-card"><span>С учётом индекса и коэффициента</span><b>{fmt(appliedRate, 2)} ₽/{selectedRate.unit}</b><small>{region.subject} · ×{fmt(region.index, 2)} × ×{fmt(coefficient, 2)}</small></div>
+            <div className="metric-card"><span>Прямые затраты (материалы + труд + механизмы)</span><b>{fmt(structure.materialsRub + structure.laborRub + structure.machineryRub, 2)} ₽</b><small>Накладные {fmt(structure.overheadRub, 2)} ₽ · прибыль {fmt(structure.profitRub, 2)} ₽</small></div>
+          </div>
+
+          <h4 style={{ marginTop: 14 }}>Структура цены: {selectedRate.name}</h4>
+          <div className="table-wrap" style={{ marginTop: 6 }}>
+            <table className="data-table">
+              <thead><tr><th>Статья затрат</th><th>Доля, %</th><th>Сумма в расценке, ₽</th></tr></thead>
+              <tbody>
+                <tr><td>Материалы</td><td>{selectedRate.shares.materialsPct}</td><td>{fmt(structure.materialsRub, 2)}</td></tr>
+                <tr><td>Оплата труда</td><td>{selectedRate.shares.laborPct}</td><td>{fmt(structure.laborRub, 2)}</td></tr>
+                <tr><td>Эксплуатация машин и механизмов</td><td>{selectedRate.shares.machineryPct}</td><td>{fmt(structure.machineryRub, 2)}</td></tr>
+                <tr><td>Накладные расходы</td><td>{selectedRate.shares.overheadPct}</td><td>{fmt(structure.overheadRub, 2)}</td></tr>
+                <tr><td>Сметная прибыль</td><td>{selectedRate.shares.profitPct}</td><td>{fmt(structure.profitRub, 2)}</td></tr>
+                <tr><td><b>Итого</b></td><td><b>100</b></td><td><b>{fmt(appliedRate, 2)}</b></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>Код</th><th>Группа</th><th>Наименование работы</th><th>Ед.</th><th>База, ₽</th><th>Структура (М/Т/Мх/НР/П), %</th><th>Примечание</th><th /></tr></thead>
+              <tbody>
+                {rates.map(rate => (
+                  <tr key={rate.id}>
+                    <td><b>{rate.code}</b></td>
+                    <td>{rate.group}</td>
+                    <td>{rate.name}</td>
+                    <td>{rate.unit}</td>
+                    <td>{fmt(rate.baseRateRub, 2)}</td>
+                    <td>{rate.shares.materialsPct}/{rate.shares.laborPct}/{rate.shares.machineryPct}/{rate.shares.overheadPct}/{rate.shares.profitPct}</td>
+                    <td>{rate.note ?? '—'}</td>
+                    <td><button type="button" className="secondary-button compact-button" onClick={() => setRateId(rate.id)}>Структура</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Найдено расценок: {rates.length} из {ESTIMATE_RATES.length}. {ESTIMATE_SOURCE_NOTE}
+          </p>
+        </>
+      )}
+
+      {subTab === 'regions' && (
+        <>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <label>Поиск субъекта РФ или округа
+              <input value={regionQuery} onChange={e => setRegionQuery(e.target.value)} placeholder="Например: Москва, Крым, Сибирь…" />
+            </label>
+            <label>Субъект РФ
+              <select value={selectedRegion.id} onChange={e => setRegionSelectedId(e.target.value)}>
+                {REGIONAL_INDEXES.map(entry => (
+                  <option key={entry.id} value={entry.id}>{entry.subject} · {fmt(entry.index, 2)}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="metric-grid" style={{ marginTop: 12 }}>
+            <div className="metric-card"><span>Субъект РФ</span><b>{selectedRegion.subject}</b><small>{selectedRegion.federalDistrict}</small></div>
+            <div className="metric-card"><span>Региональный индекс</span><b>{fmt(selectedRegion.index, 2)}</b><small>к базовому уровню РФ (1,00)</small></div>
+            <div className="metric-card"><span>Пример пересчёта</span><b>{fmt(estimateUnitRate(selectedRate, selectedRegion.index, 1), 2)} ₽/{selectedRate.unit}</b><small>{selectedRate.code} при коэффициенте 1,0</small></div>
+          </div>
+          {selectedRegion.note && <div className="thermal-zone-note" style={{ marginTop: 8 }}>{selectedRegion.note}</div>}
+
+          <h4 style={{ marginTop: 14 }}>Региональные индексы субъектов РФ</h4>
+          <div className="table-wrap" style={{ marginTop: 6 }}>
+            <table className="data-table">
+              <thead><tr><th>Субъект РФ</th><th>Федеральный округ</th><th>Индекс</th><th>Примечание</th></tr></thead>
+              <tbody>
+                {regionRows.map(entry => (
+                  <tr key={entry.id}>
+                    <td><b>{entry.subject}</b></td>
+                    <td>{entry.federalDistrict}</td>
+                    <td>{fmt(entry.index, 2)}</td>
+                    <td>{entry.note ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <h4 style={{ marginTop: 14 }}>Коэффициенты условий производства работ</h4>
+          <div className="table-wrap" style={{ marginTop: 6 }}>
+            <table className="data-table">
+              <thead><tr><th>Условия работ</th><th>Коэффициент</th><th>Примечание</th></tr></thead>
+              <tbody>
+                {ESTIMATE_COEFFICIENTS.map(item => (
+                  <tr key={item.id}>
+                    <td><b>{item.label}</b></td>
+                    <td>{fmt(item.coefficient, 2)}</td>
+                    <td>{item.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted-copy" style={{ marginTop: 8 }}>
+            Показано субъектов: {regionRows.length} из {REGIONAL_INDEXES.length}. {ESTIMATE_SOURCE_NOTE}
+          </p>
+        </>
+      )}
     </section>
   );
 }

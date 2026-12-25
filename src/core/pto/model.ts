@@ -14,6 +14,8 @@ export interface WorkVolumeItem {
   normativeMaterialQty: number;
   actualMaterialQty: number;
   unitRateCost: number | null;
+  /** Код укрупнённой расценки из справочника; null/undefined — ручная расценка. */
+  rateCode?: string | null;
   sourceSolidId: string | null;
   sourceSolidRevision: number | null;
   note: string;

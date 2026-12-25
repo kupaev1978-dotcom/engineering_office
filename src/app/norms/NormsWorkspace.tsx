@@ -165,7 +165,7 @@ export function NormsWorkspace({ onNotify }: { onNotify: (message: string) => vo
           Каталог норм и изменений
         </button>
         <button type="button" className="quick-chip" style={view === 'reference' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('reference')}>
-          Справочники СП 20, сортаменты, коэффициенты и допуски
+          Справочники СП 20, климат, расценки, сортаменты и допуски
         </button>
         <button type="button" className="quick-chip" style={view === 'registry' ? { borderColor: '#60a5fa', color: '#ffffff' } : undefined} onClick={() => setView('registry')}>
           Реестр документов и профили · {documents.length}
