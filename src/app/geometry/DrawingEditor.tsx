@@ -3,7 +3,7 @@ import { Crosshair, Grid, MousePointer2, Plus, Save, Square, ZoomIn, ZoomOut, Mo
 import type { Project } from '../../core/projects/model';
 import type { Coordinate2D, Drawing2D, DrawingEntity, DrawingLayer } from '../../core/geometry/editor/model';
 import { createDrawing, distance, drawingToSvg, reviseDrawing, snapAdvanced } from '../../core/geometry/editor/operations';
-import { drawingToDxf, parseDxfToEntities } from '../../core/geometry/editor/dxf';
+import { drawingToDxf, parseDxfDocument } from '../../core/geometry/editor/dxf';
 import { buildGostSheetSvg, type GostSheetFormat, type GostTitleBlockForm } from '../../core/geometry/gostSheet';
 import { drawingRepository } from '../../infrastructure/database/drawingRepository';
 
@@ -335,10 +335,30 @@ export function DrawingEditor({ projects, activeProjectId, onNotify }: { project
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = parseDxfToEntities(text, activeLayer);
-      if (parsed.entities.length === 0) { onNotify('В DXF-файле не найдено 2D примитивов (POINT/LINE/LWPOLYLINE).'); return; }
-      commit([...entities, ...parsed.entities]);
-      onNotify(`Импортировано объектов DXF: ${parsed.entities.length}.${parsed.warnings.length ? ` (${parsed.warnings[0]})` : ''}`);
+      const parsed = parseDxfDocument(text);
+      if (parsed.entities.length === 0) {
+        onNotify(`В DXF-файле не найдено примитивов (POINT/LINE/LWPOLYLINE/CIRCLE/DIMENSION).${parsed.warnings.length ? ` ${parsed.warnings[0]}` : ''}`);
+        return;
+      }
+      const nextLayers = [...layers];
+      const layerIdMap = new Map<string, string>();
+      for (const layer of parsed.layers) {
+        const existing = nextLayers.find(item => item.name.trim().toLowerCase() === layer.name.trim().toLowerCase());
+        if (existing) {
+          layerIdMap.set(layer.id, existing.id);
+        } else {
+          const id = crypto.randomUUID();
+          layerIdMap.set(layer.id, id);
+          nextLayers.push({ ...layer, id, order: nextLayers.length });
+        }
+      }
+      if (nextLayers.length !== layers.length) setLayers(nextLayers);
+      const mapped = parsed.entities.map(entity => ({
+        ...entity,
+        layerId: entity.layerId ? (layerIdMap.get(entity.layerId) ?? activeLayer) : activeLayer,
+      }));
+      commit([...entities, ...mapped]);
+      onNotify(`Импортировано объектов DXF: ${mapped.length}; слоёв: ${parsed.layers.length}, блоков: ${parsed.blocks}, вставок: ${parsed.inserts}, размеров: ${parsed.dimensions}${parsed.warnings.length ? `. ${parsed.warnings[0]}` : ''}`);
     } catch {
       onNotify('Не удалось прочитать DXF-файл.');
     } finally {

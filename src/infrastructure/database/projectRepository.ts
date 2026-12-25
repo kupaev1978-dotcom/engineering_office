@@ -50,7 +50,7 @@ export const projectRepository = {
       database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups,
       database.ttkTemplates, database.kokkInspections, database.pprDocuments,
       database.idTransferActs, database.constructionNotices, database.testReports, database.installLogs,
-      database.supervisionEntries, database.prescriptions,
+      database.supervisionEntries, database.prescriptions, database.ifcModels,
     ], async () => {
       const [calcs, geoms, draws, secs, solids, cases, actions, combs, structs, assigns] = await Promise.all([
         database.calculations.where('projectId').equals(projectId).primaryKeys(),
@@ -106,6 +106,7 @@ export const projectRepository = {
         database.installLogs.where('projectId').equals(projectId).delete(),
         database.supervisionEntries.where('projectId').equals(projectId).delete(),
         database.prescriptions.where('projectId').equals(projectId).delete(),
+        database.ifcModels.where('projectId').equals(projectId).delete(),
       ]);
     });
   },

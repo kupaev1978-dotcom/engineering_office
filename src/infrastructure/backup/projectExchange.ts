@@ -43,7 +43,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     concretePourLogs, workAcceptances, materialBatches, geodeticMeasurements,
     executiveActs, projectParticipants, ptoScheduleItems, weldingLogs, drawingMarkups, ttkTemplates, kokkInspections, pprDocuments,
     idTransferActs, constructionNotices, testReports, installLogs,
-    supervisionEntries, prescriptions,
+    supervisionEntries, prescriptions, ifcModels,
   ] = await Promise.all([
     database.calculations.where('projectId').equals(projectId).toArray(),
     database.calculationRevisions.toArray(),
@@ -89,6 +89,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     database.installLogs.where('projectId').equals(projectId).toArray(),
     database.supervisionEntries.where('projectId').equals(projectId).toArray(),
     database.prescriptions.where('projectId').equals(projectId).toArray(),
+    database.ifcModels.where('projectId').equals(projectId).toArray(),
   ]);
 
   const calcIds = new Set(allCalcs.map(c => c.id));
@@ -148,6 +149,7 @@ export async function exportProjectPackage(registry: ProjectRegistry, projectId:
     installLogs,
     supervisionEntries,
     prescriptions,
+    ifcModels,
   };
 
   const attachmentEntries: Array<{ path: string; data: Uint8Array }> = [];
@@ -272,7 +274,7 @@ export async function mergeProjectPackage(file: Blob): Promise<ProjectMergeRepor
     database.executiveActs, database.projectParticipants,
     database.ptoScheduleItems, database.weldingLogs, database.drawingMarkups,
     database.ttkTemplates, database.kokkInspections, database.pprDocuments, database.idTransferActs, database.constructionNotices, database.testReports, database.installLogs,
-    database.supervisionEntries, database.prescriptions,
+    database.supervisionEntries, database.prescriptions, database.ifcModels,
   ], async () => {
     await mergeTable(database.projects, pkg.registry.projects);
     await mergeTable(database.objects, pkg.registry.objects);
@@ -321,6 +323,7 @@ export async function mergeProjectPackage(file: Blob): Promise<ProjectMergeRepor
     await mergeTable(database.installLogs, pkg.installLogs);
     await mergeTable(database.supervisionEntries, pkg.supervisionEntries);
     await mergeTable(database.prescriptions, pkg.prescriptions);
+    await mergeTable(database.ifcModels, pkg.ifcModels);
     for (const transfer of pkg.idTransferActs) {
       const existing = await database.idTransferActs.get(transfer.projectId);
       const decision = shouldReplace(existing ? { id: existing.projectId, revision: existing.revision, updatedAt: existing.updatedAt } : undefined, { id: transfer.projectId, revision: transfer.revision, updatedAt: transfer.updatedAt });

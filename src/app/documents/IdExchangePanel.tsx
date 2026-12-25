@@ -42,6 +42,7 @@ import { ptoRepository } from '../../infrastructure/database/ptoRepository';
 import { deliverExportFile } from '../../infrastructure/export/ooxml';
 import { loadPdfFontBytes } from '../../infrastructure/export/pdf';
 import { base64ToBytes, bytesToBase64, sha256Hex } from '../../infrastructure/media/imageCompression';
+import { convertDwgToDxf, dwgConverterInstructions } from '../../core/geometry/editor/dwg';
 
 interface IdExchangeSource {
   workItems: WorkVolumeItem[];
@@ -110,6 +111,10 @@ export function IdExchangePanel({
   const [previewSchemeId, setPreviewSchemeId] = useState<string | null>(null);
   const [apiConfig, setApiConfig] = useState<ApiConfig>({ endpointUrl: '', token: '', format: 'xml' });
   const [lastSend, setLastSend] = useState<ApiSendResult | null>(null);
+  const [dwgConverterUrl, setDwgConverterUrl] = useState('');
+  const [dwgConverterToken, setDwgConverterToken] = useState('');
+  const dwgConverterUrlKey = `eo-dwg-converter-url:${projectId}`;
+  const dwgConverterTokenKey = `eo-dwg-converter-token:${projectId}`;
 
   const packageInputRef = useRef<HTMLInputElement>(null);
   const schemeInputRef = useRef<HTMLInputElement>(null);
@@ -188,6 +193,10 @@ export function IdExchangePanel({
     setInspection(null);
     setSchemeAnalysis({});
     setPreviewSchemeId(null);
+    try {
+      setDwgConverterUrl(window.localStorage.getItem(`eo-dwg-converter-url:${projectId}`) ?? '');
+      setDwgConverterToken(window.localStorage.getItem(`eo-dwg-converter-token:${projectId}`) ?? '');
+    } catch { /* localStorage может быть недоступен */ }
     try {
       const raw = window.localStorage.getItem(`eo-id-exchange-api:${projectId}`);
       if (raw) {
@@ -444,6 +453,59 @@ export function IdExchangePanel({
       onNotify(`Схема «${att.fileName}» удалена.`);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Не удалось удалить схему.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const patchDwgConverter = (patch: { url?: string; token?: string }) => {
+    if (patch.url !== undefined) {
+      setDwgConverterUrl(patch.url);
+      try { window.localStorage.setItem(dwgConverterUrlKey, patch.url); } catch { /* ignore */ }
+    }
+    if (patch.token !== undefined) {
+      setDwgConverterToken(patch.token);
+      try { window.localStorage.setItem(dwgConverterTokenKey, patch.token); } catch { /* ignore */ }
+    }
+  };
+
+  const convertSchemeDwg = async (att: FieldAttachment) => {
+    const url = dwgConverterUrl.trim();
+    if (!url) {
+      onNotify('Укажите URL конвертера DWG → DXF или загрузите DXF, сохранённый из DWG в настольной программе.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const converted = await convertDwgToDxf({
+        fileName: att.fileName,
+        bytes: base64ToBytes(att.dataBase64),
+        endpointUrl: url,
+        token: dwgConverterToken,
+      });
+      const dxfName = att.fileName.replace(/\.dwg$/i, '.dxf');
+      const dxfBytes = new TextEncoder().encode(converted.dxfText);
+      const analysis = analyzeSchemeFile(dxfName, dxfBytes);
+      const attachment: FieldAttachment = {
+        id: crypto.randomUUID(),
+        projectId,
+        ownerKind: 'scheme',
+        ownerId: projectId,
+        fileName: dxfName,
+        mimeType: 'application/dxf',
+        sizeBytes: dxfBytes.length,
+        sha256: await sha256Hex(dxfBytes),
+        dataBase64: bytesToBase64(dxfBytes),
+        createdAt: new Date().toISOString(),
+      };
+      await ptoRepository.saveAttachment(attachment);
+      setSchemeAnalysis(prev => ({ ...prev, [attachment.id]: analysis }));
+      await load(projectId);
+      await onChanged?.();
+      const warnings = [...converted.warnings, ...analysis.warnings];
+      onNotify(`DWG сконвертирован в DXF: примитивов ${analysis.entityCount ?? 0}, слоёв ${analysis.layerCount}, блоков ${analysis.blockCount}, размеров ${analysis.dimensionCount}.${warnings.length ? ` ${warnings[0]}` : ''}`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Не удалось сконвертировать DWG через указанный URL.');
     } finally {
       setBusy(false);
     }
@@ -733,12 +795,31 @@ export function IdExchangePanel({
             <span className="kicker">СХЕМЫ DWG / DXF</span>
             <h3>Импорт схем для комплекта ИД — {schemes.length}</h3>
             <p className="muted-copy">
-              DXF разбирается на примитивы (POINT, LINE, LWPOLYLINE, POLYLINE) с предпросмотром. Бинарный DWG
-              сохраняется как схема без разбора примитивов. Схемы включаются в пакет обмена и в ZIP-том ИД.
+              DXF разбирается полностью: слои (имя, цвет, видимость), блоки (INSERT с масштабом, поворотом и массивами),
+              линейные размеры, окружности/дуги и единицы чертежа с пересчётом в метры. Бинарный DWG сохраняется как схема
+              и конвертируется в DXF через указанный ниже HTTP-конвертер. Схемы включаются в пакет обмена и в ZIP-том ИД.
             </p>
           </div>
           <FileText size={18} />
         </div>
+        <div className="form-grid" style={{ marginTop: 10 }}>
+          <label className="form-wide">URL конвертера DWG → DXF (принимает DWG POST, возвращает DXF)
+            <input
+              value={dwgConverterUrl}
+              onChange={event => patchDwgConverter({ url: event.target.value })}
+              placeholder="https://converter.example.ru/api/dwg-to-dxf"
+            />
+          </label>
+          <label>Токен конвертера (Bearer, опционально)
+            <input
+              value={dwgConverterToken}
+              onChange={event => patchDwgConverter({ token: event.target.value })}
+              placeholder="Ключ доступа"
+              autoComplete="off"
+            />
+          </label>
+        </div>
+        <p className="muted-copy" style={{ marginTop: 6 }}>{dwgConverterInstructions()[1]}</p>
         <input
           ref={schemeInputRef}
           type="file"
@@ -776,10 +857,21 @@ export function IdExchangePanel({
                         {analysis?.entityCount !== null && analysis?.entityCount !== undefined
                           ? ` · примитивов: ${analysis.entityCount} (точек ${analysis.pointCount}, отрезков ${analysis.segmentCount}, полилиний ${analysis.polylineCount})`
                           : ''}
+                        {analysis && analysis.layerCount > 0 ? ` · слоёв ${analysis.layerCount}, блоков ${analysis.blockCount}, размеров ${analysis.dimensionCount}` : ''}
                         {analysis?.bounds ? ` · поле ${analysis.bounds.width} × ${analysis.bounds.height}` : ''}
                       </small>
                     </div>
                     <div className="section-actions">
+                      {att.fileName.toLowerCase().endsWith('.dwg') && (
+                        <button
+                          type="button"
+                          className="secondary-button compact-button"
+                          disabled={busy}
+                          onClick={() => void convertSchemeDwg(att)}
+                        >
+                          <RefreshCw size={14} /> DWG → DXF
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="secondary-button compact-button"

@@ -26,7 +26,7 @@ import type { ConstructionNoticeRecord } from './notices';
 import type { TestReportRecord } from './testReports';
 import type { KokkInspectionRecord } from './ttkKokk';
 import type { MaterialBatchRecord } from './workLogs';
-import { parseDxfToEntities } from '../geometry/editor/dxf';
+import { parseDxfDocument } from '../geometry/editor/dxf';
 import { readZip, createZip, utf8 } from '../../infrastructure/backup/zip';
 import { buildPdfA, type PdfBlock } from '../../infrastructure/export/pdf';
 import { base64ToBytes, bytesToBase64 } from '../../infrastructure/media/imageCompression';
@@ -761,12 +761,16 @@ export interface SchemeAnalysis {
   pointCount: number;
   segmentCount: number;
   polylineCount: number;
+  dimensionCount: number;
+  layerCount: number;
+  blockCount: number;
+  units: string;
   bounds: { width: number; height: number } | null;
   previewSvg: string | null;
   warnings: string[];
 }
 
-function schemePreviewSvg(entities: ReturnType<typeof parseDxfToEntities>['entities']): { svg: string | null; bounds: { width: number; height: number } | null } {
+function schemePreviewSvg(entities: ReturnType<typeof parseDxfDocument>['entities']): { svg: string | null; bounds: { width: number; height: number } | null } {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const entity of entities) {
@@ -806,21 +810,32 @@ function schemePreviewSvg(entities: ReturnType<typeof parseDxfToEntities>['entit
   return { svg: parts.join(''), bounds: { width: Math.round(widthM * 1000) / 1000, height: Math.round(heightM * 1000) / 1000 } };
 }
 
-/** Разбирает DXF (текстовый) или распознаёт DWG (бинарный) для импорта схем. */
+/** Разбирает DXF (слои, блоки, размеры, примитивы) или распознаёт DWG (бинарный формат) для импорта схем. */
 export function analyzeSchemeFile(fileName: string, bytes: Uint8Array): SchemeAnalysis {
   const lower = fileName.toLowerCase();
   const magic = bytes.length >= 6 ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) : '';
   const isDwg = lower.endsWith('.dwg') || magic === 'AC10';
   if (isDwg) {
+    const header = magic === 'AC10' && bytes.length >= 6
+      ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5])
+      : 'AC10';
+    const versionLabels: Record<string, string> = {
+      AC1009: 'R11/R12', AC1012: 'R13', AC1014: 'R14', AC1015: 'AutoCAD 2000', AC1018: 'AutoCAD 2004',
+      AC1021: 'AutoCAD 2007', AC1024: 'AutoCAD 2010', AC1027: 'AutoCAD 2013', AC1032: 'AutoCAD 2018',
+    };
     return {
       format: 'dwg',
       entityCount: null,
       pointCount: 0,
       segmentCount: 0,
       polylineCount: 0,
+      dimensionCount: 0,
+      layerCount: 0,
+      blockCount: 0,
+      units: 'unknown',
       bounds: null,
       previewSvg: null,
-      warnings: ['DWG — бинарный формат: файл сохранён как схема без разбора примитивов. Для построчного разбора пересохраните чертёж в DXF.'],
+      warnings: [`DWG (${versionLabels[header] ?? header}) — бинарный формат: файл сохранён как схема без разбора примитивов. Для разбора слоёв, блоков и размеров пересохраните чертёж в DXF через конвертер (ODA File Converter, AutoCAD SAVEAS DXF, LibreCAD) или подключите URL конвертера ниже.`],
     };
   }
   const warnings: string[] = [];
@@ -830,21 +845,25 @@ export function analyzeSchemeFile(fileName: string, bytes: Uint8Array): SchemeAn
   } catch {
     text = '';
   }
-  const parsed = parseDxfToEntities(text, 'layer-0');
-  const pointCount = parsed.entities.filter(entity => entity.kind === 'point').length;
-  const segmentCount = parsed.entities.filter(entity => entity.kind === 'segment' || entity.kind === 'dimension').length;
-  const polylineCount = parsed.entities.filter(entity => entity.kind === 'polyline').length;
-  warnings.push(...parsed.warnings);
-  if (parsed.entities.length === 0) {
-    warnings.push('В DXF не найдено примитивов POINT / LINE / LWPOLYLINE / POLYLINE.');
+  const document = parseDxfDocument(text);
+  const pointCount = document.entities.filter(entity => entity.kind === 'point').length;
+  const segmentCount = document.entities.filter(entity => entity.kind === 'segment' || entity.kind === 'dimension').length;
+  const polylineCount = document.entities.filter(entity => entity.kind === 'polyline').length;
+  warnings.push(...document.warnings);
+  if (document.entities.length === 0) {
+    warnings.push('В DXF не найдено примитивов POINT / LINE / LWPOLYLINE / POLYLINE / CIRCLE / DIMENSION.');
   }
-  const preview = schemePreviewSvg(parsed.entities);
+  const preview = schemePreviewSvg(document.entities);
   return {
     format: 'dxf',
-    entityCount: parsed.entities.length,
+    entityCount: document.entities.length,
     pointCount,
     segmentCount,
     polylineCount,
+    dimensionCount: document.dimensions,
+    layerCount: document.layers.length,
+    blockCount: document.blocks,
+    units: document.units,
     bounds: preview.bounds,
     previewSvg: preview.svg,
     warnings,
